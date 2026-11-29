@@ -1,0 +1,23 @@
+---
+name: review
+description: Work through the open review comments in a Scrubline session. Each comment is pinned to a timecode and a point in the frame; fix each one in the source on the session branch, check the frame, reply, and commit. Use when the user says they left comments or notes in Scrubline, or asks Claude to address the feedback.
+---
+
+# Work the Scrubline review comments
+
+Needs a session: if `scrubline_status` says there isn't one, run the `open` skill first.
+
+1. `scrubline_comments`: read the open comments (timecode, scene, element under the cursor, the point, the text).
+2. For each comment:
+   1. `scrubline_frame` at its time (and format) to see what it points at.
+   2. `scrubline_project` maps the scene to its source file. Fix the source: the generator if the project has one,
+      otherwise the scene HTML. Use `scrubline_set_override` only for small text, colour or timing tweaks.
+   3. `scrubline_frame` again to check the fix (look before and after, don't assume).
+   4. `scrubline_reply` saying what you changed, briefly. It resolves the comment unless you pass `resolve: false`
+      (do that when you need the user to decide something, and ask the question in the reply).
+3. Commit the round with `scrubline_checkpoint`, with a message listing the fixes. Comments and replies live in
+   `.scrubline/comments.json`, so they're committed with the work.
+4. Tell the user what you changed, that the studio has already reloaded, and which comments still need them.
+
+Studio edits the user made by hand (text, colours, retiming) are in `scrubline_overrides`. Leave them alone unless a
+comment asks you to fold them into the source.

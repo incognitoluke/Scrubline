@@ -87,7 +87,8 @@
     applyTiming();
     const t = qs.has("t") ? +qs.get("t") : +(ss.get("scrubline.t") || 0);
     if (FRAME_MODE) { seek(t); requestAnimationFrame(() => requestAnimationFrame(() => { window.__scrublineReady = true; })); return; }
-    loadAssets(); if (STATIC) { $("scrubline-live").textContent = "● demo · edits stay in this browser"; $("scrubline-live").classList.add("off"); } else live(); seek(t); renderTimeline(); renderInspector(); renderComments();
+    loadAssets(); if (!STATIC) api("git").then(renderGit).catch(() => {});
+    if (STATIC) { $("scrubline-live").textContent = "● demo · edits stay in this browser"; $("scrubline-live").classList.add("off"); } else live(); seek(t); renderTimeline(); renderInspector(); renderComments();
   }
 
   function fit() {
@@ -358,8 +359,31 @@
       S.comments = await api("comments"); renderComments(); renderTimeline(); renderPins(); }));
   }
   function showTab(which) {
-    $("scrubline-insp").hidden = which !== "insp"; $("scrubline-com").hidden = which !== "com";
-    $("scrubline-tab-insp").setAttribute("aria-selected", which === "insp"); $("scrubline-tab-com").setAttribute("aria-selected", which === "com");
+    for (const [k, pane] of [["insp", "scrubline-insp"], ["com", "scrubline-com"], ["git", "scrubline-gitp"]]) {
+      $(pane).hidden = which !== k; $("scrubline-tab-" + k).setAttribute("aria-selected", which === k);
+    }
+  }
+
+  // ------------------------------------------------------------ branch: the session's git branch, live (commits, uncommitted files, push state)
+  const ago = (iso) => { const s = (Date.now() - new Date(iso)) / 1000; return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " d ago"; };
+  const link = (href, label) => href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${label}</a>` : label;
+  function renderGit(g) {
+    if (!g) return;
+    S.git = g;
+    const badge = $("scrubline-git"); badge.hidden = false; $("scrubline-tab-git").hidden = false;
+    const dirty = g.changes.length;
+    badge.innerHTML = `<span class="br">⎇ ${esc(g.branch || "detached")}</span>${dirty ? `<span class="dirty">${dirty} uncommitted</span>` : ""}`;
+    badge.title = `${g.name} · ${g.branch || "detached HEAD"}${g.base ? " (from " + g.base + ")" : ""}`;
+    $("scrubline-git-n").hidden = !g.commits.length; $("scrubline-git-n").textContent = g.commits.length;
+    const sync = !g.github ? "local repo (no GitHub remote)" : !g.upstream ? "not pushed yet" : g.ahead || g.behind ? `${g.ahead ? g.ahead + " to push" : ""}${g.ahead && g.behind ? " · " : ""}${g.behind ? g.behind + " behind" : ""}` : "up to date with GitHub";
+    let h = `<div class="scrubline-field"><label>Repository</label><div class="scrubline-gitv">${link(g.github?.url, esc(g.name))}${g.project && g.project !== "." ? ` <span class="scrubline-small">· ${esc(g.project)}/</span>` : ""}</div></div>
+      <div class="scrubline-field"><label>Branch</label><div class="scrubline-gitv">${link(g.links?.branch, "⎇ " + esc(g.branch || "detached HEAD"))}${g.base ? ` <span class="scrubline-small">from ${esc(g.base)}</span>` : ""}</div>
+      <div class="scrubline-small">${esc(sync)}${g.links?.compare && g.upstream ? ` · ${link(g.links.compare, "compare on GitHub")}` : ""}</div></div>`;
+    h += `<div class="scrubline-field"><label>Uncommitted · ${dirty}</label>` + (dirty ? `<ul class="scrubline-files">${g.changes.slice(0, 60).map((c) => `<li><b class="st st-${esc(c.status[0])}">${esc(c.status)}</b>${esc(c.path)}</li>`).join("")}${dirty > 60 ? `<li class="scrubline-small">…and ${dirty - 60} more</li>` : ""}</ul>`
+      : `<p class="scrubline-sub">Nothing. Everything on screen is committed.</p>`) + `</div>`;
+    h += `<div class="scrubline-field"><label>Commits on this branch · ${g.commits.length}</label>` + (g.commits.length ? `<ul class="scrubline-commits">${g.commits.map((c) => `<li>${link(c.url, `<code>${c.short}</code>`)} ${esc(c.subject)}<span class="scrubline-small">${esc(c.author)} · ${ago(c.date)}</span></li>`).join("")}</ul>`
+      : `<p class="scrubline-sub">No commits yet. Claude commits each round of changes (a checkpoint), and they appear here.</p>`) + `</div>`;
+    $("scrubline-gitp").innerHTML = h;
   }
 
   // ------------------------------------------------------------ assets
@@ -381,7 +405,9 @@
     es.onopen = () => $("scrubline-live").classList.remove("off");
     es.onerror = () => $("scrubline-live").classList.add("off");
     es.onmessage = async (e) => {
-      const ev = JSON.parse(e.data); if (ev.type !== "change") return;
+      const ev = JSON.parse(e.data);
+      if (ev.type === "git") return renderGit(ev.git);
+      if (ev.type !== "change") return;
       const f = ev.files;
       if (f.some((p) => p === S.fmt.base + "index.html" || p.startsWith(S.fmt.base + "compositions/") || /^assets\/vendor\//.test(p))) {
         ss.set("scrubline.t", S.cur.toFixed(3)); location.reload(); return;
@@ -404,6 +430,8 @@
     $("scrubline-compose-text").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) sendComment(); e.stopPropagation(); });
     $("scrubline-tab-insp").addEventListener("click", () => showTab("insp"));
     $("scrubline-tab-com").addEventListener("click", () => showTab("com"));
+    $("scrubline-tab-git").addEventListener("click", () => showTab("git"));
+    $("scrubline-git").addEventListener("click", () => showTab("git"));
     $("scrubline-asset-scene").addEventListener("change", () => loadAssets(true));
     frame.addEventListener("click", (e) => {
       const f = frame.getBoundingClientRect(), px = (e.clientX - f.left) / S.k, py = (e.clientY - f.top) / S.k;

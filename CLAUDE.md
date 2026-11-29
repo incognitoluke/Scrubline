@@ -1,23 +1,30 @@
 # Scrubline: notes for Claude
 
-Scrubline is a live timeline studio for Hyperframes video projects, plus an MCP server so you can work on its review loop.
+Scrubline is a live timeline studio for Hyperframes video projects, packaged as a Claude Code plugin. Each editing session runs on the user's GitHub repo, on its own branch, and gets a private localhost studio link.
 Read `README.md` first.
 
 ## Layout
-- `src/server.mjs`: dependency-free Node server. It handles the API (`/api/project`, `/api/assets`, `/api/overrides`, `/api/comments`, `/api/events` SSE), serves the project and the UI, and watches files.
-- `src/mcp.mjs`: MCP tools (`scrubline_project`, `scrubline_comments`, `scrubline_frame`, `scrubline_reply`, `scrubline_overrides`, `scrubline_set_override`). They talk to the server over HTTP (`SCRUBLINE_URL`, default `http://localhost:4317`).
-- `public/app.js`: the studio. It has one master clock, scenes mounted from `<template>`s, and layers from `timeline.getChildren()`. Overrides (text, styles, tokens, timing) are applied live. `window.SCRUBLINE_STATIC` switches to the static demo mode (`tools/stage_demo.py`).
+- `.claude-plugin/`, `.mcp.json`, `skills/`: the plugin (marketplace and plugin manifests, MCP server config, and the `/scrubline:open` and `/scrubline:review` skills). Validate with `claude plugin validate .`.
+- `src/mcp.mjs`: MCP tools (`scrubline_open`, `scrubline_status`, `scrubline_checkpoint`, `scrubline_close`, `scrubline_project`, `scrubline_comments`, `scrubline_frame`, `scrubline_reply`, `scrubline_overrides`, `scrubline_set_override`). `scrubline_open` starts the studio in-process. Without a session, `SCRUBLINE_URL` and `SCRUBLINE_TOKEN` attach the tools to a studio started with `npm start`.
+- `src/mcp-stdio.mjs`: a minimal MCP stdio server. The plugin runs from a checkout without `npm install`, so the runtime must stay dependency-free.
+- `src/studio.mjs`: `createStudio()`. It serves the API (`/api/project`, `/api/session`, `/api/git`, `/api/assets`, `/api/overrides`, `/api/comments`, `/api/events` SSE), the project and the UI. It watches files, polls git, and enforces access (127.0.0.1, loopback `Host`, session token as a cookie, bearer header or `?k=`).
+- `src/git.mjs`: repo, branch, state, checkpoint, push and clone helpers (they shell out to `git`).
+- `src/server.mjs`: `npm start`, a standalone studio that prints its private link.
+- `public/app.js`: the studio. It has one master clock, scenes mounted from `<template>`s, and layers from `timeline.getChildren()`. Overrides (text, styles, tokens, timing) are applied live, and the Branch tab follows `git` SSE events. `window.SCRUBLINE_STATIC` switches to the static demo mode (`tools/stage_demo.py`).
 - `tools/overrides.py`: applies `overrides.json` to composition HTML. Both `tools/bake.py` and generators use it.
 - `examples/northstar-launch/`: the sample project (a fictional company). Keep it small, original and render-clean.
 
 ## Working on a project's review comments (with the MCP server connected)
+0. `scrubline_open` (once per session): give the user the `studio_link` exactly as returned.
 1. `scrubline_comments`: read the open comments.
 2. For each one, `scrubline_frame` at its time to see what it points at, and `scrubline_project` to find the scene file.
 3. Fix the source: the generator if there is one, otherwise the scene HTML. Use `scrubline_set_override` only for small text, colour or timing tweaks.
 4. Check again with `scrubline_frame`, then `scrubline_reply` saying what you changed.
+5. `scrubline_checkpoint` to commit the round on the session branch. Push only when the user asks.
 
 ## Rules
 - Keep element ids stable: layers, overrides, comments and retiming are keyed by them.
 - Hyperframes projects must stay deterministic: no `Math.random`, `Date.now` or network at render time. Run `npx hyperframes lint` in the project after changes.
-- The server has no dependencies; keep it that way. The UI is plain JS (no build step).
-- Test changes with `npm start` plus `npm run smoke` (MCP), and look at the studio in a browser (Playwright is fine).
+- The server and the MCP server have no runtime dependencies; keep it that way (the MCP SDK is a dev dependency, for the smoke test only). The UI is plain JS (no build step).
+- The studio must stay private: localhost only, with every route behind the session token.
+- Test changes with `npm run smoke` (a full session in a throwaway git repo, using the official MCP client), and look at the studio in a browser (Playwright is fine).

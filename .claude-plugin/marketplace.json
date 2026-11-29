@@ -1,0 +1,13 @@
+{
+  "name": "scrubline",
+  "owner": { "name": "Scrubline" },
+  "description": "Scrubline: a live timeline studio for Hyperframes video, with Claude in the loop.",
+  "plugins": [
+    {
+      "name": "scrubline",
+      "source": "./",
+      "description": "Start a private timeline-editing session on a GitHub repo; Claude's changes land on a branch the studio follows live.",
+      "category": "productivity"
+    }
+  ]
+}

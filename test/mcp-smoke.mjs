@@ -1,29 +1,99 @@
-// Smoke test for the Scrubline MCP server, acting as Claude would: list tools, read comments, grab a frame, reply.
-//   (studio server running)  npm run smoke  [-- out.png]
+// End-to-end smoke test, driving the MCP server the way Claude does, with the official MCP client.
+// It copies the sample project into a throwaway git repo (so your checkout's branch is never touched), then:
+// opens a session → checks the private link → reads comments → grabs a frame → edits → replies → checkpoints → closes.
+//
+//   npm run smoke  [-- out.png]
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { execFileSync } from "node:child_process";
+import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "scrubline-smoke-"));
+const repo = path.join(tmp, "film");
+fs.cpSync(path.join(here, "..", "examples", "northstar-launch"), path.join(repo, "video"), { recursive: true });
+const sh = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8" }).trim();
+sh("init", "-q", "-b", "main"); sh("config", "user.email", "smoke@example.com"); sh("config", "user.name", "Smoke");
+sh("remote", "add", "origin", "https://github.com/example/film.git");
+sh("add", "-A"); sh("commit", "-qm", "initial");
+
 const client = new Client({ name: "scrubline-smoke", version: "0.0.1" });
-await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(here, "..", "src", "mcp.mjs")], env: { ...process.env } }));
-const tools = (await client.listTools()).tools.map((t) => t.name);
-console.log("tools:", tools.join(", "));
-const proj = await client.callTool({ name: "scrubline_project", arguments: {} });
-console.log("project:", JSON.parse(proj.content[0].text).formats.map((f) => `${f.id} ${f.size} ${f.scenes.length} scenes`).join(" | "));
-const com = await client.callTool({ name: "scrubline_comments", arguments: {} });
-const open = com.content[0].text.startsWith("[") ? JSON.parse(com.content[0].text) : [];
-console.log("open comments:", open.length, open[0] ? `${open[0].at} ${open[0].scene} ${open[0].element}: ${open[0].comment}` : "");
-if (open[0]) {
-  const t = parseFloat(open[0].at.match(/\(([\d.]+)s\)/)[1]);
-  const fr = await client.callTool({ name: "scrubline_frame", arguments: { t, format: open[0].format, scale: 0.5 } });
-  const img = fr.content.find((c) => c.type === "image");
-  if (img && process.argv[2]) fs.writeFileSync(process.argv[2], Buffer.from(img.data, "base64"));
-  console.log("frame:", img ? `${img.mimeType}, ${Math.round(img.data.length * 0.75 / 1024)} KB` : "none", "·", fr.content.find((c) => c.type === "text")?.text);
-  const rep = await client.callTool({ name: "scrubline_reply", arguments: { id: open[0].id, reply: "Smoke test: I can see this frame. (No change made.)", resolve: false } });
-  console.log("reply:", JSON.parse(rep.content[0].text).replies.length, "reply on", open[0].id);
+await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(here, "..", "src", "mcp.mjs")],
+  env: { ...process.env, SCRUBLINE_PORT: "4391", SCRUBLINE_HOME: tmp }, stderr: "inherit" }));
+const call = async (name, args = {}) => {
+  const r = await client.callTool({ name, arguments: args });
+  if (r.isError) throw new Error(`${name}: ${r.content[0].text}`);
+  return r;
+};
+const json = (r) => JSON.parse(r.content.find((c) => c.type === "text").text);
+
+try {
+  const tools = (await client.listTools()).tools.map((t) => t.name);
+  console.log("tools:", tools.join(", "));
+
+  const noSession = await client.callTool({ name: "scrubline_comments", arguments: {} });
+  assert.ok(noSession.isError && /scrubline_open/.test(noSession.content[0].text), "tools need a session first");
+
+  const open = json(await call("scrubline_open", { repo, open_browser: false }));
+  console.log("open:", open.branch.name, "from", open.branch.from, "·", open.project_in_repo, "·", open.studio_link.replace(/k=.*/, "k=…"));
+  assert.equal(open.branch.name, "scrubline/video"); assert.equal(open.branch.from, "main");
+  assert.equal(sh("branch", "--show-current"), "scrubline/video");
+
+  // the link is private: no token → 401; wrong Host → 403; token → cookie → studio
+  const link = new URL(open.studio_link), origin = link.origin;
+  assert.equal((await fetch(origin + "/api/project")).status, 401);
+  assert.equal((await fetch(origin + "/studio/")).status, 401);
+  const rebound = await new Promise((ok, bad) => http.get({ host: "127.0.0.1", port: link.port, path: "/api/project", headers: { Host: "evil.example" } }, (r) => { r.resume(); ok(r.statusCode); }).on("error", bad));
+  assert.equal(rebound, 403);
+  const hop = await fetch(open.studio_link, { redirect: "manual" });
+  assert.equal(hop.status, 302); const ck = hop.headers.get("set-cookie").split(";")[0];
+  assert.equal((await fetch(origin + "/studio/", { headers: { Cookie: ck } })).status, 200);
+  console.log("link: private ✓ (401 without the key, 403 for other hosts, cookie after the link)");
+
+  const proj = json(await call("scrubline_project"));
+  console.log("project:", proj.formats.map((f) => `${f.id} ${f.size} ${f.scenes.length} scenes`).join(" | "));
+
+  const com = await call("scrubline_comments");
+  const list = com.content[0].text.startsWith("[") ? JSON.parse(com.content[0].text) : [];
+  console.log("open comments:", list.length, list[0] ? `${list[0].at} ${list[0].scene} ${list[0].element}: ${list[0].comment}` : "");
+
+  if (list[0]) {
+    const t = parseFloat(list[0].at.match(/\(([\d.]+)s\)/)[1]);
+    try {
+      const fr = await call("scrubline_frame", { t, format: list[0].format, scale: 0.5 });
+      const img = fr.content.find((c) => c.type === "image");
+      if (img && process.argv[2]) fs.writeFileSync(process.argv[2], Buffer.from(img.data, "base64"));
+      console.log("frame:", `${img.mimeType}, ${Math.round(img.data.length * 0.75 / 1024)} KB`);
+    } catch (e) { console.log("frame: skipped ·", e.message.split("\n")[0]); }
+    const rep = json(await call("scrubline_reply", { id: list[0].id, reply: "Smoke test: brought the card in on the beat.", resolve: true }));
+    assert.equal(rep.status, "resolved");
+  }
+
+  // an edit shows up as uncommitted, then as a commit on the branch
+  const scene = path.join(repo, "video", proj.formats[0].scenes[0].file);
+  fs.appendFileSync(scene, "\n<!-- smoke edit -->\n");
+  await new Promise((r) => setTimeout(r, 400));
+  const st = json(await call("scrubline_status"));
+  assert.ok(st.git.uncommitted >= 1, "edit is visible as uncommitted");
+  console.log("status:", st.git.branch, "·", st.git.uncommitted, "uncommitted");
+  const cp = json(await call("scrubline_checkpoint", { message: "Smoke: retime the first card" }));
+  assert.equal(cp.git.uncommitted, 0); assert.equal(cp.git.commits_on_branch, 1);
+  assert.match(cp.git.links.compare, /github\.com\/example\/film\/compare\/main\.\.\.scrubline\/video/);
+  console.log("checkpoint:", cp.commit.short, cp.commit.subject, "·", cp.git.commits_on_branch, "commit on branch");
+
+  const g = await (await fetch(origin + "/api/git", { headers: { Cookie: ck } })).json();
+  assert.equal(g.commits[0].subject, "Smoke: retime the first card");
+
+  console.log("close:", (await call("scrubline_close")).content[0].text);
+  assert.ok(await fetch(origin + "/api/project").then(() => false, () => true), "studio is down after close");
+  console.log("OK");
+} finally {
+  await client.close();
+  fs.rmSync(tmp, { recursive: true, force: true });
 }
-await client.close();
 process.exit(0);

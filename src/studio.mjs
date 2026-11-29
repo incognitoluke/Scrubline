@@ -1,0 +1,222 @@
+// Scrubline studio server: serves an HTML-video project (Hyperframes) + the studio UI, stores overrides and
+// timecode comments, pushes live-reload events when project files change (Claude's edits or yours), and reports
+// the session's git branch (commits, uncommitted changes) so the studio follows the branch Claude works on.
+//
+// Private by default: it listens on 127.0.0.1 only, and every request needs the session's secret link
+// (the `?k=` token becomes an HttpOnly cookie on first visit). No dependencies beyond Node 20+.
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
+import * as G from "./git.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const UI = path.join(HERE, "..", "public");
+
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json",
+  ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml",
+  ".ttf": "font/ttf", ".otf": "font/otf", ".woff": "font/woff", ".woff2": "font/woff2", ".mp3": "audio/mpeg", ".wav": "audio/wav",
+  ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".glb": "model/gltf-binary", ".gltf": "model/gltf+json" };
+const IGNORED = /(^|\/)(\.git|node_modules|\.hyperframes|renders|dist)(\/|$)/;
+
+const readJSON = (f, dflt) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return dflt; } };
+const writeJSON = (f, v) => fs.writeFileSync(f, JSON.stringify(v, null, 2) + "\n");
+const send = (res, code, body, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
+const body = (req) => new Promise((ok, bad) => { let s = ""; req.on("data", (c) => (s += c)); req.on("end", () => { try { ok(s ? JSON.parse(s) : {}); } catch (e) { bad(e); } }); });
+const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+
+/** Is this folder a Hyperframes project root (an index.html with the main composition)? */
+export const isProject = (dir) => { try { return /data-composition-id="main"/.test(fs.readFileSync(path.join(dir, "index.html"), "utf8")); } catch { return false; } };
+
+/** Hyperframes projects inside a repo (up to 3 levels down), as paths relative to the repo root ("" = the root itself). */
+export function findProjects(root) {
+  const out = [];
+  const walk = (dir, depth) => {
+    if (isProject(dir)) { out.push(path.relative(root, dir)); return; }     // a project's format folders are not separate projects
+    if (depth >= 3) return;
+    let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const d of ents) if (d.isDirectory() && !d.name.startsWith(".") && !IGNORED.test(d.name)) walk(path.join(dir, d.name), depth + 1);
+  };
+  walk(root, 0);
+  return out;
+}
+
+/**
+ * Start a studio. Returns { url, port, token, project, repo, close() }.
+ *   project  absolute path of the Hyperframes project
+ *   repo     absolute repo root (optional; enables the branch panel)
+ *   base     branch to compare the session branch with (optional)
+ *   host     interface to listen on (default 127.0.0.1)
+ *   port     preferred port (default 4317; falls back to a free one)
+ *   token    session secret (default: random). Pass token: false to turn auth off (static demos, tests).
+ */
+export async function createStudio({ project, repo = null, base = null, host = "127.0.0.1", port = 4317, token, log = () => {} } = {}) {
+  const PROJECT = path.resolve(project);
+  if (!isProject(PROJECT)) throw new Error(`${PROJECT} is not a Hyperframes project (no index.html with data-composition-id="main")`);
+  const TOKEN = token === false ? null : token || crypto.randomBytes(18).toString("base64url");
+  const OVERRIDES = path.join(PROJECT, "overrides.json");            // applied live by the studio and at build time by the generators
+  const COMMENTS = path.join(PROJECT, ".scrubline", "comments.json");
+  const session = { repo, base, started: new Date().toISOString() };
+
+  // ---- project discovery: every folder (root or one level down) whose index.html is a root composition is a "format"
+  function formats() {
+    const out = [];
+    const cands = [""].concat(fs.readdirSync(PROJECT, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith(".") && d.name !== "node_modules" && d.name !== "dist").map((d) => d.name + "/"));
+    for (const b of cands) {
+      const f = path.join(PROJECT, b, "index.html");
+      if (!fs.existsSync(f)) continue;
+      const h = fs.readFileSync(f, "utf8");
+      const m = h.match(/data-composition-id="main"[^>]*?data-duration="([\d.]+)"[^>]*?data-width="(\d+)"[^>]*?data-height="(\d+)"/);
+      if (!m) continue;
+      const scenes = [...h.matchAll(/data-composition-id="([\w-]+)" data-composition-src="([^"]+)" data-start="([\d.]+)" data-duration="([\d.]+)"/g)]
+        .map((s) => ({ cid: s[1], src: s[2], start: +s[3], dur: +s[4] }));
+      const w = +m[2], hgt = +m[3];
+      out.push({ id: b ? b.replace(/\/$/, "") : (w >= hgt ? "landscape" : "portrait"), base: b, width: w, height: hgt, duration: +m[1], scenes });
+    }
+    return out;
+  }
+
+  // ---- assets each scene references
+  function assets() {
+    const used = new Map();
+    for (const fm of formats()) for (const s of fm.scenes) {
+      const f = path.join(PROJECT, fm.base, s.src);
+      if (!fs.existsSync(f)) continue;
+      for (const m of fs.readFileSync(f, "utf8").matchAll(/(assets\/[^"')\s]+\.(?:jpg|jpeg|png|webp|gif|svg|mp4|webm|mov|mp3|wav|glb))/g)) {
+        const k = m[1]; if (!used.has(k)) used.set(k, new Set()); used.get(k).add(s.cid);
+      }
+    }
+    // frame sequences (dir/f000.jpg, f001.jpg, ...) collapse into one entry showing their first frame
+    const out = new Map();
+    for (const [p, sc] of used) {
+      const seq = p.match(/^(.*\/)f\d{2,}\.(jpg|png|webp)$/);
+      const key = seq ? seq[1] : p;
+      let size = 0; try { size = fs.statSync(path.join(PROJECT, p)).size; } catch {}
+      const e = out.get(key) || { path: p, size: 0, scenes: new Set(), frames: 0, sequence: !!seq };
+      e.size += size; e.frames += 1; sc.forEach((x) => e.scenes.add(x)); if (seq && p < e.path) e.path = p;
+      out.set(key, e);
+    }
+    return [...out.values()].map((e) => ({ path: e.path, size: e.size, scenes: [...e.scenes].sort(), ...(e.sequence ? { sequence: e.frames } : {}) }))
+      .sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  // ---- live reload (server-sent events) + branch state
+  const clients = new Set();
+  const broadcast = (ev) => { const s = `data: ${JSON.stringify(ev)}\n\n`; for (const c of clients) c.write(s); };
+  let pending = new Set(), timer = null;
+  const watcher = fs.watch(PROJECT, { recursive: true }, (_e, f) => {
+    if (!f) return; f = f.split(path.sep).join("/");
+    if (IGNORED.test(f)) return;
+    pending.add(f);
+    clearTimeout(timer); timer = setTimeout(() => { broadcast({ type: "change", files: [...pending] }); pending = new Set(); pollGit(); }, 250);
+  });
+  let gitState = null, gitKey = "", polling = false;
+  async function pollGit() {
+    if (!repo || polling) return; polling = true;
+    try {
+      const s = await G.state(repo, session.base);
+      s.project = path.relative(repo, PROJECT) || ".";
+      const k = JSON.stringify(s);
+      if (k !== gitKey) { gitKey = k; gitState = s; broadcast({ type: "git", git: s }); }
+    } catch (e) { log("git: " + e.message); } finally { polling = false; }
+  }
+  const gitTimer = repo ? setInterval(pollGit, 2000) : null;            // commits, branch switches and pushes don't touch the project files
+  const ping = setInterval(() => { for (const c of clients) c.write(": ping\n\n"); }, 25000);
+  if (repo) await pollGit();
+
+  // ---- static files with byte ranges (video seeking needs them)
+  function serveFile(req, res, file) {
+    let st; try { st = fs.statSync(file); } catch { return send(res, 404, { error: "not found" }); }
+    if (st.isDirectory()) return serveFile(req, res, path.join(file, "index.html"));
+    const type = TYPES[path.extname(file).toLowerCase()] || "application/octet-stream";
+    const range = req.headers.range;
+    if (range) {
+      const [a, z] = range.replace("bytes=", "").split("-"); const s = +a, e = z ? +z : st.size - 1;
+      res.writeHead(206, { "Content-Type": type, "Content-Range": `bytes ${s}-${e}/${st.size}`, "Accept-Ranges": "bytes", "Content-Length": e - s + 1, "Cache-Control": "no-store" });
+      return fs.createReadStream(file, { start: s, end: e }).pipe(res);
+    }
+    res.writeHead(200, { "Content-Type": type, "Content-Length": st.size, "Accept-Ranges": "bytes", "Cache-Control": "no-store" });
+    fs.createReadStream(file).pipe(res);
+  }
+  const inside = (root, p) => { const f = path.resolve(root, "." + p); return f === root || f.startsWith(root + path.sep) ? f : null; };
+
+  // ---- access: loopback Host only (blocks DNS rebinding), and the session token as ?k=, cookie or bearer header
+  let PORT = port;
+  const cookieName = () => `scrubline_${PORT}`;                       // cookies ignore ports, so each studio gets its own
+  const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+  const hostOk = (req) => host !== "127.0.0.1" && host !== "localhost" && host !== "::1" ? true : LOOPBACK.has(String(req.headers.host || "").replace(/:\d+$/, "").toLowerCase());
+  const cookie = (req) => { const m = String(req.headers.cookie || "").match(new RegExp(`(?:^|;\\s*)${cookieName()}=([^;]+)`)); return m ? m[1] : null; };
+  const authed = (req) => {
+    if (!TOKEN) return true;
+    const h = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "") || req.headers["x-scrubline-token"];
+    return [cookie(req), h].some((v) => v && same(v, TOKEN));
+  };
+  const DENIED = `<!doctype html><meta charset="utf-8"><title>Scrubline</title><body style="font:15px system-ui;background:#0a0a12;color:#ebebf3;display:grid;place-items:center;height:100vh;margin:0">
+<div style="max-width:420px"><b style="color:#2087ff;font-size:20px">Scrubline</b><p>This studio is private. Open it with the link Claude gave you when the session started (ask Claude for <i>the Scrubline link</i> if you lost it).</p></div>`;
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, "http://x"); const p = decodeURIComponent(url.pathname);
+    try {
+      if (!hostOk(req)) return send(res, 403, { error: "bad host" });
+      if (TOKEN && url.searchParams.has("k")) {                           // trade the link's token for a cookie, then drop it from the URL
+        if (!same(url.searchParams.get("k"), TOKEN)) return send(res, 401, DENIED, "text/html; charset=utf-8");
+        url.searchParams.delete("k");
+        res.writeHead(302, { "Set-Cookie": `${cookieName()}=${TOKEN}; Path=/; HttpOnly; SameSite=Strict`, Location: url.pathname + (url.search || ""), "Cache-Control": "no-store" });
+        return res.end();
+      }
+      if (p === "/favicon.ico") { res.writeHead(204); return res.end(); }
+      if (!authed(req)) return p.startsWith("/api/") ? send(res, 401, { error: "unauthorized" }) : send(res, 401, DENIED, "text/html; charset=utf-8");
+      if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin && !LOOPBACK.has(new URL(req.headers.origin).hostname.replace(/^::1$/, "[::1]")) && hostOk(req)) return send(res, 403, { error: "bad origin" });
+      if (p === "/" || p === "/studio") { res.writeHead(302, { Location: "/studio/" + (url.search || "") }); return res.end(); }
+      if (p === "/api/project") return send(res, 200, { name: path.basename(PROJECT), formats: formats() });
+      if (p === "/api/session") return send(res, 200, { project: PROJECT, repo, base: session.base, started: session.started, git: !!repo });
+      if (p === "/api/git") { if (!repo) return send(res, 200, null); await pollGit(); return send(res, 200, gitState); }
+      if (p === "/api/assets") return send(res, 200, assets());
+      if (p === "/api/overrides" && req.method === "GET") return send(res, 200, readJSON(OVERRIDES, { text: {}, styles: {}, tokens: {}, timing: {} }));
+      if (p === "/api/overrides" && req.method === "PUT") { const v = await body(req); writeJSON(OVERRIDES, { text: v.text || {}, styles: v.styles || {}, tokens: v.tokens || {}, timing: v.timing || {} }); return send(res, 200, { ok: true }); }
+      if (p === "/api/comments" && req.method === "GET") return send(res, 200, readJSON(COMMENTS, []));
+      if (p === "/api/comments" && req.method === "POST") {
+        const v = await body(req); const list = readJSON(COMMENTS, []);
+        const c = { id: crypto.randomUUID().slice(0, 8), t: +v.t, format: v.format, scene: v.scene, x: v.x, y: v.y, target: v.target || null,
+                    text: String(v.text || "").slice(0, 4000), author: v.author || "you", status: "open", created: new Date().toISOString(), replies: [] };
+        fs.mkdirSync(path.dirname(COMMENTS), { recursive: true });
+        list.push(c); writeJSON(COMMENTS, list); return send(res, 200, c);
+      }
+      const cm = p.match(/^\/api\/comments\/([\w-]+)$/);
+      if (cm && req.method === "PATCH") {
+        const v = await body(req); const list = readJSON(COMMENTS, []); const c = list.find((x) => x.id === cm[1]);
+        if (!c) return send(res, 404, { error: "no such comment" });
+        if (v.status) c.status = v.status;
+        if (v.reply) c.replies.push({ author: v.author || "claude", text: String(v.reply).slice(0, 4000), at: new Date().toISOString() });
+        writeJSON(COMMENTS, list); return send(res, 200, c);
+      }
+      if (p === "/api/events") {
+        res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
+        res.write(`data: ${JSON.stringify({ type: "hello" })}\n\n`);
+        if (gitState) res.write(`data: ${JSON.stringify({ type: "git", git: gitState })}\n\n`);
+        clients.add(res); req.on("close", () => clients.delete(res)); return;
+      }
+      if (p.startsWith("/studio/")) { const f = inside(UI, p.slice("/studio".length)); return f ? serveFile(req, res, f) : send(res, 403, {}); }
+      if (p.split("/").some((s) => s === ".git")) return send(res, 403, {});
+      const f = inside(PROJECT, p); return f ? serveFile(req, res, f) : send(res, 403, {});
+    } catch (e) { send(res, 500, { error: String(e.message || e) }); }
+  });
+
+  // listen on the preferred port, or the next free one
+  for (let i = 0; ; i++) {
+    const want = port === 0 ? 0 : (i < 20 ? port + i : 0);
+    try { await new Promise((ok, bad) => { server.once("error", bad); server.listen(want, host, () => { server.off("error", bad); ok(); }); }); break; }
+    catch (e) { if (e.code !== "EADDRINUSE" || want === 0) throw e; }
+  }
+  PORT = server.address().port;
+  const shown = host === "127.0.0.1" || host === "0.0.0.0" || host === "::" ? "localhost" : host;
+  const origin = `http://${shown}:${PORT}`;
+  return {
+    port: PORT, token: TOKEN, project: PROJECT, repo, origin,
+    url: origin + "/studio/" + (TOKEN ? "?k=" + TOKEN : ""),
+    git: () => (repo ? G.state(repo, session.base) : null),
+    notify: (ev) => broadcast(ev),
+    close: () => new Promise((ok) => { clearInterval(gitTimer); clearInterval(ping); watcher.close(); for (const c of clients) c.end(); server.close(() => ok()); server.closeAllConnections?.(); }),
+  };
+}

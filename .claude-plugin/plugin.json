@@ -1,0 +1,10 @@
+{
+  "name": "scrubline",
+  "displayName": "Scrubline",
+  "version": "0.2.0",
+  "description": "A private, live timeline studio for Hyperframes video projects. Start an editing session on a GitHub repo, get a localhost studio link, and watch Claude's changes land on a branch as you scrub, comment and review.",
+  "author": { "name": "Scrubline" },
+  "repository": "https://github.com/incognitoluke/Scrubline",
+  "license": "MIT",
+  "keywords": ["video", "hyperframes", "gsap", "timeline", "review", "mcp"]
+}

@@ -16,6 +16,7 @@
     <div class="scrubline-brand"><b>Scrubline</b><span id="scrubline-project">studio</span></div>
     <span class="scrubline-meta" id="scrubline-meta">Loading…</span>
     <span class="scrubline-live" id="scrubline-live" title="Reloads when project files change">● live</span>
+    <button class="scrubline-git" id="scrubline-git" type="button" hidden title="The branch this session works on"></button>
     <nav class="scrubline-formats" id="scrubline-formats" aria-label="Format"></nav>
   </header>
 
@@ -34,9 +35,10 @@
   </main>
 
   <aside class="scrubline-side" aria-label="Inspector and comments">
-    <div class="scrubline-tabs" role="tablist"><button role="tab" id="scrubline-tab-insp" aria-selected="true">Inspector</button><button role="tab" id="scrubline-tab-com" aria-selected="false">Comments <b id="scrubline-open-n">0</b></button></div>
+    <div class="scrubline-tabs" role="tablist"><button role="tab" id="scrubline-tab-insp" aria-selected="true">Inspector</button><button role="tab" id="scrubline-tab-com" aria-selected="false">Comments <b id="scrubline-open-n">0</b></button><button role="tab" id="scrubline-tab-git" aria-selected="false" hidden>Branch <b id="scrubline-git-n" hidden>0</b></button></div>
     <section id="scrubline-insp" class="scrubline-pane"></section>
     <section id="scrubline-com" class="scrubline-pane" hidden></section>
+    <section id="scrubline-gitp" class="scrubline-pane" hidden></section>
   </aside>
 
   <section class="scrubline-deck" aria-label="Timeline">

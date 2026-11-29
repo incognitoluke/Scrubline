@@ -47,7 +47,7 @@ button, input, textarea { font: inherit; color: inherit; }
 .scrubline-row { display: flex; gap: 8px; align-items: center; } .scrubline-row .scrubline-small { margin-right: auto; }
 
 .scrubline-tabs { display: flex; border-bottom: 1px solid var(--c-line); }
-.scrubline-tabs button { flex: 1; background: none; border: 0; padding: 11px; color: var(--c-mute); font-weight: 600; cursor: pointer; border-bottom: 2px solid transparent; }
+.scrubline-tabs button { flex: 1; background: none; border: 0; padding: 11px 6px; white-space: nowrap; color: var(--c-mute); font-weight: 600; cursor: pointer; border-bottom: 2px solid transparent; }
 .scrubline-tabs button[aria-selected="true"] { color: var(--c-fg); border-bottom-color: var(--c-accent); }
 .scrubline-tabs b { font: 700 10px var(--c-mono); background: var(--c-pin); color: #1a1200; border-radius: 999px; padding: 1px 6px; }
 .scrubline-pane { overflow: auto; padding: 14px; display: grid; gap: 14px; align-content: start; }
@@ -119,3 +119,18 @@ body.frame-mode .scrubline-frame { box-shadow: none; }
 .scrubline-row-t.moved .scrubline-bar-seg { outline: 1px dashed var(--c-pin); outline-offset: 1px; }
 .scrubline-rt-tip { position: absolute; z-index: 6; pointer-events: none; background: var(--c-raise); border: 1px solid var(--c-pin); color: var(--c-fg);
   font: 600 11px var(--c-mono); padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
+
+/* session branch (header badge + Branch tab) */
+.scrubline-git { display: inline-flex; gap: 8px; align-items: center; background: var(--c-raise); border: 1px solid var(--c-line); border-radius: 999px; padding: 4px 11px; font: 400 11.5px var(--c-mono); color: var(--c-fg); cursor: pointer; max-width: 360px; }
+.scrubline-git .br { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scrubline-git .dirty { color: var(--c-pin); white-space: nowrap; }
+.scrubline-tabs b[hidden] { display: none; }
+#scrubline-tab-git b { background: var(--c-line); color: var(--c-fg); }
+.scrubline-gitv { font: 400 12.5px var(--c-mono); word-break: break-all; }
+#scrubline-gitp a { color: var(--c-text); text-decoration: none; } #scrubline-gitp a:hover { text-decoration: underline; }
+.scrubline-files, .scrubline-commits { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font: 400 11.5px var(--c-mono); }
+.scrubline-files li { display: flex; gap: 8px; word-break: break-all; } .scrubline-files .st { min-width: 18px; color: var(--c-pin); font-weight: 400; }
+.scrubline-files .st-A, .scrubline-files .st-\? { color: var(--c-fx); } .scrubline-files .st-D { color: var(--c-media); }
+.scrubline-commits li { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; padding: 6px 0; border-bottom: 1px solid var(--c-line); font-family: var(--c-ui); font-size: 12.5px; }
+.scrubline-commits li .scrubline-small { grid-column: 2; }
+.scrubline-commits code { font: 400 11.5px var(--c-mono); color: var(--c-text); }
