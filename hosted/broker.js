@@ -265,9 +265,13 @@
     if (G.login) { el.className = live ? "b-live" : "b-live off"; el.textContent = live ? "● live" : "● offline"; return; }
     el.className = "b-live anon"; el.textContent = "Not signed in: updates when you return to this tab or press Refresh. Sign in for live updates.";
   }
+  // After installing the App, GitHub sends people to /auth/callback.html with no state; callback.js brings them back
+  // to the page saved here (this origin only) with ?installed=1.
+  const IK = "scrubline.installReturn";
   function needsInstall(show) {
     const n = $("b-install"); if (!n) return;
     n.hidden = !(show && C.appSlug);
+    if (show && C.appSlug) { try { localStorage.setItem(IK, location.href); } catch {} $("b-installed").hidden = true; }
     if (C.appSlug) n.innerHTML = `Scrubline can't reach ${esc(OWNER)}/${esc(NAME)} with your sign-in. <a href="https://github.com/apps/${esc(C.appSlug)}/installations/new" target="_blank" rel="noopener noreferrer">Install the Scrubline app on it</a>, then reload.`;
   }
   function openMenu() {
@@ -301,8 +305,24 @@
 
   // ---------------------------------------------------------------- start
   const fail = (html) => { $("b-main").innerHTML = `<div class="b-note">${html}</div>`; };
+  /** Back from installing the App (callback.js added ?installed=1, and &signin=1 when nobody was signed in). */
+  function installReturn() {
+    const installed = qs.get("installed") === "1", signin = qs.get("signin") === "1";
+    if (!installed && !signin) return false;
+    const u = new URL(location.href); u.searchParams.delete("installed"); u.searchParams.delete("signin");
+    history.replaceState(null, "", u.href);                                 // a reload doesn't repeat this
+    try { localStorage.removeItem(IK); } catch {}
+    if (installed) { $("b-installed").hidden = false; $("b-installed").textContent = "Scrubline app installed. Checking access…"; }
+    if (signin && !auth.get()) {                                           // a fresh sign-in, with state and PKCE (the install code is never used)
+      if (C.clientId) { signInWithGitHub(); return true; }
+      openMenu();
+    }
+    return false;
+  }
+  const installedOk = () => { const n = $("b-installed"); if (n && !n.hidden) { n.textContent = "Scrubline app installed."; setTimeout(() => { n.hidden = true; }, 8000); } };
   async function start() {
     wireBar(); renderBar(); renderLive();
+    if (installReturn()) return;
     if (!SCENES) return fail("This page only runs on the Scrubline studio's own domain.");
     if (!OWNER) return fail(`This is the Scrubline studio. Open it with a session link: <code>?repo=owner/name&amp;branch=…&amp;project=…</code> (Claude gives you one with <code>scrubline_open</code>).`);
     if (!linkOk) return fail("This link's repo, branch or project isn't valid.");
@@ -313,6 +333,7 @@
       return fail(esc(e.message));
     }
     G.defaultBranch = info.default_branch; G.private = !!info.private; BRANCH ||= info.default_branch;
+    needsInstall(false); installedOk();
     if (await token()) G.login = (await ghJSON("/user").catch(() => ({}))).login || null;
     renderBar(); renderLive();
     try { const h = await headSha(); G.head = h.sha; etag = h.etag; lastPoll = Date.now(); } catch (e) { return fail(esc(e.message)); }

@@ -6,7 +6,8 @@
 //   gh.raw     raw.githubusercontent.com: /<owner>/<name>/<ref>/<path>, honours Range, answers preflights 403, exposes
 //              no headers to scripts (as the real one does)
 //   gh.requests / gh.rawRequests   logs: { method, path, auth, status, range }
-//   gh.setPrivate(bool) · gh.setRemaining(n, { auth }) · gh.oauth (codes, refreshes)
+//   gh.setPrivate(bool) · gh.setRemaining(n, { auth }) · gh.setInstalled(bool) · gh.oauth (codes, exchanges, attempts, refreshes)
+//   An App token ("ghu_…") can't see a private repo while the App isn't installed on it (setInstalled(false)), as on GitHub.
 //
 // Tokens: "ghu_…" (from the OAuth exchange), "github_pat_…" and "test-token" are accepted, all as the login "reviewer".
 // Rate limit: 60 an hour without a token, 5000 with; a 304 doesn't count when authorized (as on GitHub).
@@ -31,10 +32,10 @@ export async function fakeGitHub({ bare, owner, name, defaultBranch = "main" }) 
     const [msg, an, ad, cd] = git(["log", "-1", "--format=%B%x00%an%x00%aI%x00%cI", sha]).split("\0");
     return { sha, html_url: `${html}/commit/${sha}`, commit: { message: msg.trim(), author: { name: an, date: ad }, committer: { date: cd } } };
   };
-  const state = { private: false, remaining: { anon: 60, auth: 5000 }, reset: Math.floor(Date.now() / 1000) + 3600 };
+  const state = { installed: true, private: false, remaining: { anon: 60, auth: 5000 }, reset: Math.floor(Date.now() / 1000) + 3600 };
   const tokens = new Set(["test-token"]);
   const validToken = (t) => tokens.has(t) || /^github_pat_/.test(t);
-  const oauth = { codes: new Map(), exchanges: [], refreshes: [] };
+  const oauth = { codes: new Map(), exchanges: [], attempts: [], refreshes: [] };
   const requests = [], rawRequests = [];
   const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept, If-None-Match, X-GitHub-Api-Version",
                  "Access-Control-Allow-Methods": "GET, PUT, OPTIONS",
@@ -74,6 +75,7 @@ export async function fakeGitHub({ bare, owner, name, defaultBranch = "main" }) 
       }
       if (url.pathname === "/login/oauth/access_token" && req.method === "POST") {
         const f = new URLSearchParams(await readBody(req));
+        oauth.attempts.push({ code: f.get("code"), grant: f.get("grant_type") || "authorization_code" });   // every exchange the function asks for
         if (f.get("client_id") !== CLIENT.id || f.get("client_secret") !== CLIENT.secret) return send(200, { error: "incorrect_client_credentials" });
         const issue = (expires) => { const t = "ghu_" + crypto.randomBytes(8).toString("hex"), r = "ghr_" + crypto.randomBytes(8).toString("hex"); tokens.add(t); return { access_token: t, expires_in: expires, refresh_token: r, refresh_token_expires_in: 15897600, token_type: "bearer", scope: "" }; };
         if (f.get("grant_type") === "refresh_token") { oauth.refreshes.push(f.get("refresh_token")); return send(200, issue(28800)); }
@@ -91,6 +93,7 @@ export async function fakeGitHub({ bare, owner, name, defaultBranch = "main" }) 
       const pre = `/repos/${owner}/${name}`;
       if (!url.pathname.startsWith(pre)) return send(404, { message: "Not Found" });
       if (state.private && !authed) return send(404, { message: "Not Found" });
+      if (state.private && !state.installed && bearer.startsWith("ghu_")) return send(404, { message: "Not Found" });   // the App isn't installed on it
       if ((authed ? state.remaining.auth : state.remaining.anon) <= 0) return send(403, { message: "API rate limit exceeded" });
       const p = decodeURIComponent(url.pathname.slice(pre.length));
       const accept = String(req.headers.accept || "");
@@ -187,6 +190,7 @@ export async function fakeGitHub({ bare, owner, name, defaultBranch = "main" }) 
   return {
     url: `http://localhost:${api.address().port}`, raw: `http://localhost:${raw.address().port}`, requests, rawRequests, oauth,
     setPrivate: (v) => { state.private = !!v; },
+    setInstalled: (v) => { state.installed = !!v; },
     setRemaining: (n, { auth = false } = {}) => { state.remaining[auth ? "auth" : "anon"] = n; },
     close: () => Promise.all([api, raw].map((s) => new Promise((ok) => { s.closeAllConnections?.(); s.close(() => ok()); }))),
   };
