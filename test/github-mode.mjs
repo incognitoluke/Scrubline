@@ -20,6 +20,9 @@
 //  11. studio edits are held and committed in batches: several edits → one commit after the idle timer; Save now; a
 //      comment saves pending edits first; a draft survives a reload (on the broker origin only); a remote change merges
 //      in live; a same-key conflict is shown, settled and committed; the 10-minute cap; edits on removed elements
+//  12. projects on other branches: the automatic scan when the default branch has none (deduped commits scanned once,
+//      the budget and "Check more"), "Look on a branch…", a review branch made from the branch the project is on and
+//      the studio opening on it, the warning for writing straight to that branch, and the signed-out budget
 //  10. back from installing the GitHub App: GitHub's callback with a code, an installation id and no state lands back on
 //      the studio without exchanging that code, and the install banner clears; signed out, a fresh sign-in starts; a
 //      return address on another origin goes to the broker's root; a forged callback (code, no state) is refused
@@ -58,6 +61,29 @@ run(tmp, "init", "-q", "-b", "main", emptySeed);
 for (const [k, v] of [["user.email", "dev@example.com"], ["user.name", "Dev"]]) run(emptySeed, "config", k, v);
 run(emptySeed, "add", "-A"); run(emptySeed, "commit", "-qm", "No film here");
 run(tmp, "clone", "-q", "--bare", emptySeed, emptyBare);
+// a repository whose default branch has no project; a Claude session built one on claude/video-abc (the newest branch).
+// Several branches share commits; twelve topic/* branches each have their own; the oldest, zz/late, has another project.
+const labSeed = path.join(tmp, "lab-seed"), labBare = path.join(tmp, "lab.git");
+{
+  fs.mkdirSync(labSeed); fs.writeFileSync(path.join(labSeed, "README.md"), "# Lab\n");
+  run(tmp, "init", "-q", "-b", "main", labSeed);
+  const at = (day) => ({ ...process.env, GIT_AUTHOR_DATE: `2026-11-${String(day).padStart(2, "0")}T12:00:00Z`, GIT_COMMITTER_DATE: `2026-11-${String(day).padStart(2, "0")}T12:00:00Z` });
+  const commit = (msg, day, ...extra) => execFileSync("git", ["-c", "user.email=d@x", "-c", "user.name=D", "commit", "-q", ...extra, "-m", msg], { cwd: labSeed, env: at(day) });
+  run(labSeed, "add", "-A"); commit("Lab", 1);
+  run(labSeed, "switch", "-q", "-c", "zz/late");
+  fs.cpSync(path.join(ROOT, "examples", "northstar-launch"), path.join(labSeed, "late-video"), { recursive: true });
+  run(labSeed, "add", "-A"); commit("An old experiment", 2);
+  run(labSeed, "switch", "-q", "main");
+  for (let i = 1; i <= 12; i++) { run(labSeed, "switch", "-q", "-c", `topic/t${String(i).padStart(2, "0")}`, "main"); commit(`topic ${i}`, 3 + i, "--allow-empty"); }
+  run(labSeed, "switch", "-q", "-c", "claude/video-abc", "main");
+  fs.cpSync(path.join(ROOT, "examples", "northstar-launch"), path.join(labSeed, "video"), { recursive: true });
+  run(labSeed, "add", "-A"); commit("A video for the lab", 28);
+  for (const b of ["claude/dup1", "claude/dup2", "feature/same"]) run(labSeed, "branch", b, "main");
+  run(labSeed, "branch", "claude/<i>y</i>", "claude/video-abc");
+  run(labSeed, "switch", "-q", "main");
+  run(tmp, "clone", "-q", "--bare", "--no-local", labSeed, labBare);
+  for (const l of run(labSeed, "for-each-ref", "--format=%(refname:short)", "refs/heads").split("\n")) run(labBare, "branch", "-f", l, run(labSeed, "rev-parse", l));
+}
 
 // the cloud session's clone: origin looks like GitHub, git talks to the bare repo; the session is pinned to BRANCH
 const film = path.join(tmp, "film");
@@ -67,7 +93,7 @@ for (const [k, v] of [["user.email", "claude@example.com"], ["user.name", "Claud
 run(film, "switch", "-q", "-c", BRANCH);
 
 // fake GitHub; the hosted studio built with a GitHub App configured; the local "Vercel"
-const gh = await fakeGitHub({ owner: "example", repos: { film: bare, empty: emptyBare, ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((i) => ["demo-" + i, emptyBare])) } });
+const gh = await fakeGitHub({ owner: "example", repos: { film: bare, empty: emptyBare, lab: labBare, ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((i) => ["demo-" + i, emptyBare])) } });
 const site = path.join(tmp, "site");
 execFileSync(process.execPath, [path.join(ROOT, "tools", "stage_hosted.mjs"), site], { env: { ...process.env, GITHUB_APP_CLIENT_ID: CLIENT.id, GITHUB_APP_SLUG: CLIENT.slug } });
 const srv = await hostedServer({ site, github: { api: gh.url, raw: gh.raw }, env: {
@@ -321,7 +347,7 @@ try {
     assert.ok(await p9.isVisible("#b-signout")); assert.ok(!(await p9.isVisible("#b-github")), "signed in: the menu says who, not another Sign in");
     await p9.click("#b-cancel");
     assert.equal(await p9.textContent(".d-group h3"), "example");
-    assert.equal(await p9.locator("#d-groups .d-item").count(), 8);
+    assert.equal(await p9.locator("#d-groups .d-item").count(), 9);
     assert.match(await p9.getAttribute("a.d-add", "href"), /^https:\/\/github\.com\/apps\/scrubline-test\/installations\/new$/);
     await shot(p9, "2-repositories");
     await p9.fill("#d-search", "fil");
@@ -573,6 +599,66 @@ try {
     await until("second batch at the cap", () => since(t0) === 2, 8000);
     console.log("  10-minute cap: committed while still editing ✓");
     await c11.close();
+  }
+
+  // ------------------------------------------------------------------ 12. projects on branches other than the default
+  {
+    const DASH = `${srv.broker}/?` + TEST("").slice(1);
+    const sha = (b) => run(labBare, "rev-parse", `refs/heads/${b}`);
+    const c12 = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    await c12.addInitScript((b) => { if (location.origin === b) try { localStorage.setItem("scrubline.auth", JSON.stringify({ kind: "pat", access: "github_pat_scan" })); } catch {} }, srv.broker);
+    const a0 = apiCalls().length;                                         // before navigating: the broker's /user call counts too
+    const p12 = await studio(c12, DASH + "#repo=example/lab");
+    // main has no project: the scan starts on its own, finds video/ on claude/video-abc, and stops at the budget (10)
+    await p12.waitForSelector(".d-proj");
+    await until("first pass done", () => p12.evaluate(() => /Check \d+ more branch/.test(document.getElementById("d-scan-actions").textContent)), 20000);
+    const calls = apiCalls().slice(a0), trees = calls.filter((c) => c.path.includes("/git/trees/"));
+    console.log(`12 other branches: ${calls.length} API calls (${calls.map((c) => c.path.replace(/\?.*/, "").replace("/repos/example/lab", "").replace(/[0-9a-f]{40}/, "<sha>")).join(", ")})`);
+    assert.equal(trees.length, 11, "main's tree + 10 branch scans (the budget)");
+    assert.equal(new Set(trees.map((c) => c.path)).size, trees.length, "no commit is scanned twice");
+    assert.ok(!trees.some((c) => c.path.includes(sha("main")) && c !== trees[0]), "branches at main's commit aren't scanned again");
+    assert.equal(calls.length, 16, "/user + repo + head + main's tree + branches + activity + 10 trees");
+    assert.equal(await p12.textContent(".d-proj .d-item b"), "video/");
+    assert.equal(await p12.textContent(".d-proj .d-where"), "on 2 branches");                   // claude/video-abc and claude/<i>y</i>, same commit
+    const chips = await p12.locator(".d-proj .d-chip b").allTextContents();
+    assert.deepEqual(chips.sort(), ["claude/<i>y</i>", "claude/video-abc"].sort());
+    assert.ok(!(await p12.innerHTML(".d-chips")).includes("<i>y</i>"), "branch names are text, not markup");
+    assert.match(await p12.textContent("#d-scan-actions"), /^Check 5 more branches$/);
+    const box = await p12.locator(".d-chip").first().boundingBox(); assert.ok(box.height >= 44, "chips are big enough to tap");
+    // "Look on a branch…": a branch beyond the budget
+    await p12.fill("#d-onbranch-input", "zz/late"); await p12.click("#d-onbranch button");
+    await until("found on zz/late", () => p12.evaluate(() => [...document.querySelectorAll(".d-proj .d-item b")].map((b) => b.textContent).join() === "late-video/,video/"));
+    assert.equal(await p12.textContent(".d-proj:has-text('late-video') .d-where"), "only on zz/late");
+    assert.match(await p12.textContent("#d-scan-actions"), /^Check 4 more branches$/);
+    // Check more: the rest, then nothing left to check
+    await p12.click("#d-scan-actions button");
+    await until("all checked", () => p12.evaluate(() => !document.getElementById("d-scan-actions").textContent && /Checked 19 branches/.test(document.getElementById("d-scan-status").textContent)), 20000);
+    console.log("  auto scan found video/ only on claude/video-abc (+1 alias) ✓ · budget 10, Check 5 more ✓ · Look on a branch zz/late ✓ · the rest checked ✓");
+    // open it: the review branch starts from the commit the project is on, and the studio has the project
+    await p12.click('.d-proj:has-text("video/") a.d-chip:has-text("claude/video-abc")');
+    await p12.waitForSelector("#d-open");
+    assert.match(await p12.textContent(".d-choice"), /Start a review branch: scrubline\/video\s*New, from claude\/video-abc\./);
+    assert.ok(!(await p12.locator('input[value="main"]').count()), "main doesn't have the project, so it isn't offered");
+    await p12.click('.d-choice:has(input[value="claude/video-abc"])');
+    assert.match(await p12.textContent("#d-warn"), /committed straight to claude\/video-abc/);
+    await p12.click('.d-choice:has(input[value="__review__"])'); assert.ok(!(await p12.isVisible("#d-warn")));
+    await p12.click("#d-open-go");
+    await p12.waitForURL((u) => u.searchParams.get("branch") === "scrubline/video" && u.searchParams.get("repo") === "example/lab", { timeout: 20000 });
+    assert.equal(sha("scrubline/video"), sha("claude/video-abc"), "the review branch starts where the project is, not at main");
+    await loaded(p12, { gitTab: false });
+    console.log("  review branch from claude/video-abc's commit, studio opened with the project ✓ · warning for writing straight to the source ✓");
+    await c12.close();
+
+    // signed out: a public repo still opens, with a budget of 3
+    const c12b = await browser.newContext(); const b0 = apiCalls().length; const q = await studio(c12b, DASH + "#repo=example/lab");
+    await until("signed-out pass done", () => q.evaluate(() => /Check \d+ more branch/.test(document.getElementById("d-scan-actions")?.textContent || "")), 20000);
+    const anon = apiCalls().slice(b0);
+    assert.equal(anon.filter((c) => c.path.includes("/git/trees/")).length, 4, "main's tree + 3 branch scans");
+    assert.ok(anon.every((c) => !c.auth));
+    assert.equal(anon.length, 8, "repo + head + main's tree + branches + activity + 3 trees");
+    assert.equal(await q.textContent(".d-proj .d-item b"), "video/", "session branches come first, newest first");
+    console.log(`  signed out: ${anon.length} API calls, 3 branch scans, video/ found ✓`);
+    await c12b.close();
   }
 
   assert.deepEqual(errors, [], "no page errors");

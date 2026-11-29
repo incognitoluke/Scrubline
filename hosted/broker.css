@@ -87,3 +87,13 @@ a.d-add { display: inline-flex; align-items: center; text-decoration: none; }
 .b-cf label { display: inline-flex; gap: 6px; align-items: center; min-height: 36px; cursor: pointer; }
 .b-cf code { font: 12px var(--mono); color: var(--fg); overflow-wrap: anywhere; }
 @media (max-width: 640px) { .b-save-note { display: none; } }
+
+/* projects found on other branches: chips per branch, wrapping, big enough to tap */
+.d-proj { display: grid; gap: 6px; }
+.d-where { color: var(--accent) !important; }
+.d-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 2px; }
+.d-chip { display: inline-flex; flex-direction: column; justify-content: center; min-height: 44px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--raise); color: var(--fg); text-decoration: none; max-width: 100%; }
+.d-chip b { font: 600 12px var(--mono); overflow-wrap: anywhere; } .d-chip span { font-size: 11px; color: var(--mute); }
+.d-chip:hover, .d-chip:focus-visible { border-color: var(--accent); }
+.d-scan:empty { display: none; } .d-scan-actions { flex-wrap: wrap; margin-top: 8px; } .d-scan-actions:empty { display: none; }

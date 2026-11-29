@@ -209,9 +209,41 @@ the scenes origin and the postMessage API are unchanged).
 |---|---|---|
 | signed out | one line on Scrubline, **Sign in with GitHub**, the pasted-token fallback, recent sessions | 0 |
 | `#` (signed in) | recent sessions; the repositories you can open, grouped by account, with search (over 6), **Add repositories** (`github.com/apps/<slug>/installations/new`) and "Open another repository (owner/name)" | 3: `/user`, `/user/installations`, one `/user/installations/{id}/repositories` page per installation per 100 repos. A pasted token: `/user` + `/user/repos` (up to 3 pages), since `/user/installations` only works with App tokens |
-| `#repo=o/n` | that repo's Hyperframes projects on the default branch, with size and length | 3: the repo, its default branch's head, the tree. Each candidate's `index.html` comes from raw (public) or the contents API (private, 1 each). Only loaded when the repo is picked |
-| `#repo=o/n&project=p` | **Start a review branch** `scrubline/<project-slug>` (the default), existing `scrubline/*` and `claude/*` branches with their last commit time, and the default branch with a warning that comments would be committed straight to it | 1 for the branch list + 1 per session branch (its last commit time; up to 12; cached by commit) |
-| Open | creates the review branch from the default branch's head (`POST /repos/{o}/{r}/git/refs`; `422` "already exists" means reuse it), then goes to `?repo=&branch=&project=`, the studio as before | 0–1 |
+| `#repo=o/n` | that repo's Hyperframes projects, grouped by folder, with size and length and the branches each is on (see "Projects on other branches") | 3 for the default branch: the repo, its head, the tree. Each candidate's `index.html` comes from raw (public) or the contents API (private, 1 each). Only loaded when the repo is picked. Other branches: below |
+| `#repo=o/n&project=p[&branch=b]` | **Start a review branch** `scrubline/<project-slug>` (the default; "New, from b"), existing `scrubline/*` and `claude/*` branches with their last push time, `b` itself ("where the project is"), and the default branch only if the project is on it. Picking `b` or the default branch warns that comments would be committed straight to it | the branch list and the activity feed (shared with the repo view, cached), + 1 for `b`'s head |
+| Open | creates the review branch from the head of the branch the project was found on, `b` (or the default branch) (`POST /repos/{o}/{r}/git/refs`; `422` "already exists" means reuse it), then goes to `?repo=&branch=&project=`, the studio as before | 0–1 |
+
+**Projects on other branches.** A Claude Code session usually builds a video on its own `claude/*` or `scrubline/*`
+branch before anything is merged, so the default branch often has no project yet.
+
+- **When**: automatically when the default branch has none; otherwise an **Also look on other branches** button, so the
+  common case stays at 3 calls.
+- **Order**: session branches (`scrubline/*`, `claude/*`) first, then the rest, each newest first. GitHub's branch list
+  carries no dates, so one call to the repository activity feed (`/repos/{o}/{r}/activity`, recent pushes per branch)
+  orders them; without it, GitHub's order is kept.
+- **Cost**: one call per branch scanned, the tree at its head (`git/trees/<commit>?recursive=1`, the same detection as
+  the default branch, cached per commit). A branch at a commit already scanned costs nothing, and a commit whose tree was
+  already read doesn't read its `index.html` again. **Budget**: 10 scans per pass signed in, 3 signed out (60 requests
+  an hour), then **Check N more branches**. Scanning stops early, with a note, when `X-RateLimit-Remaining` is low.
+- **Progress** ("Checking 4 of 10 branches…") shows while the page stays usable; results appear as they're found; the
+  scan stops when the user navigates away (`seq`) and picks up where it left off.
+- **Results** are grouped by folder: a project on several branches is listed once, labelled "on main", "only on
+  claude/abc-xyz" or "on 3 branches", with its branches as chips (default first, then newest, each with "last commit
+  … ago"). Each chip opens the project view with that branch as the source (`&branch=` in the hash).
+- **Look on a branch…** takes any branch name (checked like the broker checks one), for branches beyond the budget.
+- With nothing found, the empty message says how many branches were checked and offers **Check N more branches**.
+- Signed out, a public repo's view (`#repo=o/n`) works too, with the smaller budget; starting a review branch needs a
+  sign-in.
+
+Measured against the fake GitHub (public repo; signed in adds 1 for `/user`):
+
+| Branches | Project | First load, signed out / in | Each "Check more" (or "Also look") |
+|---|---|---|---|
+| 1 | on main | 3 / 4 | +1 (the branch list; no activity call for a single branch) |
+| 5 | only on a `claude/*` branch | 8 (3 scans) / 10 (all 4 scanned) | +1 |
+| 5 | on main too | 3 / 4 | +6 (branch list, activity, 4 trees) |
+| 30 | only on a `claude/*` branch | 8 / 16 (10 scans) | +10 (the last pass: what's left) |
+| 30 | on main too | 3 / 4 | +12 |
 
 - Projects are found as the broker finds them: a folder with an `index.html` whose root has
   `data-composition-id="main"` and a `compositions/` folder, skipping anything inside a project (its format folders),
