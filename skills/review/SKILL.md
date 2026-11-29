@@ -19,5 +19,9 @@ Needs a session: if `scrubline_status` says there isn't one, run the `open` skil
    `.scrubline/comments.json`, so they're committed with the work.
 4. Tell the user what you changed, that the studio has already reloaded, and which comments still need them.
 
+In github mode (cloud sessions; `scrubline_status` says `mode`), the comments come from GitHub: each tool pulls the
+branch first, `scrubline_reply` commits and pushes the reply on its own, and `scrubline_checkpoint` pushes, so the
+hosted studio shows your fixes. Nothing you haven't checkpointed is visible to the user.
+
 Studio edits the user made by hand (text, colours, retiming) are in `scrubline_overrides`. Leave them alone unless a
 comment asks you to fold them into the source.

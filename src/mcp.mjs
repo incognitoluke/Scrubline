@@ -7,6 +7,10 @@
 // As a Claude Code plugin this starts automatically (declared in .claude-plugin/plugin.json). Without the plugin:
 //   claude mcp add scrubline -- node /absolute/path/to/scrubline/src/mcp.mjs
 // To drive a studio you started yourself with `npm start`, set SCRUBLINE_URL and SCRUBLINE_TOKEN (printed by npm start).
+//
+// GitHub mode (default in cloud sessions, see docs/github-mode.md): the studio the user opens is the hosted one, which
+// reads the session branch from GitHub. This server keeps the clone in step with that branch (sync before reads,
+// commit and push after writes), and its own studio only serves scrubline_frame.
 // No dependencies (Playwright is optional, for scrubline_frame).
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -23,7 +27,32 @@ const text = (v) => ({ content: [{ type: "text", text: typeof v === "string" ? v
 const tc = (t) => { const m = Math.floor(t / 60); return `${String(m).padStart(2, "0")}:${(t - m * 60).toFixed(2).padStart(5, "0")}`; };
 
 // ---- the session: one studio per Claude session. External mode drives a studio started with `npm start`.
-let S = null;   // { studio?, origin, token, url, repo, project, branch, base }
+let S = null;   // { studio?, origin, token, url, repo, project, branch, base, mode }
+const CLOUD = process.env.CLAUDE_CODE_REMOTE === "true";
+const DEFAULT_MODE = /^(github|local)$/.test(process.env.SCRUBLINE_MODE || "") ? process.env.SCRUBLINE_MODE : CLOUD ? "github" : "local";
+const STUDIO_URL = (process.env.SCRUBLINE_STUDIO_URL || "https://incognitoluke.github.io/Scrubline/").replace(/\/?$/, "/");
+const MERGE_DRIVER = path.join(HERE, "merge-json.mjs");
+const GH = () => S?.mode === "github";
+const COMMENTS_FILE = () => path.relative(S.repo, path.join(S.project, ".scrubline", "comments.json")).split(path.sep).join("/");
+const OVERRIDES_FILE = () => path.relative(S.repo, path.join(S.project, "overrides.json")).split(path.sep).join("/");
+let lastSync = 0;
+/** GitHub mode: bring in what the hosted studio committed (comments, replies, edits) before reading. */
+async function syncIn(force = false) {
+  if (!GH() || (!force && Date.now() - lastSync < 3000)) return null;
+  const r = await G.sync(S.repo, S.branch); lastSync = Date.now();
+  if (r.merged) S.studio.notify({ type: "change", files: ["overrides.json", ".scrubline/comments.json"] });
+  return r;
+}
+/** GitHub mode: commit one Scrubline file and push it, so the hosted studio shows it on its next poll. */
+async function publish(file, message) {
+  if (!GH()) return null;
+  const c = await G.commitPaths(S.repo, [file], message);
+  if (c) await G.pushSynced(S.repo, S.branch);
+  lastSync = Date.now();
+  return c;
+}
+const hostedLink = (gh, branch, projectInRepo) =>
+  `${STUDIO_URL}?repo=${encodeURIComponent(gh.owner + "/" + gh.name)}&branch=${encodeURIComponent(branch)}${projectInRepo && projectInRepo !== "." ? "&project=" + encodeURIComponent(projectInRepo) : ""}`;
 if (process.env.SCRUBLINE_URL) {
   const origin = process.env.SCRUBLINE_URL.replace(/\/$/, ""), token = process.env.SCRUBLINE_TOKEN || "";
   S = { external: true, origin, token, url: `${origin}/studio/${token ? "?k=" + token : ""}` };
@@ -54,15 +83,19 @@ const server = createServer({ name: "scrubline", version: VERSION, instructions:
 server.tool("scrubline_open", {
   title: "Start an editing session",
   description: "Start (or resume) a Scrubline editing session: picks the GitHub repository and the Hyperframes project inside it, switches the working tree to the session branch " +
-    "(creating it from the current branch if needed), and starts a private studio on this computer. Returns the studio link: give it to the user as is. " +
-    "The link works only on this machine (localhost) and carries the session's secret. Calling it again with other arguments replaces the session.",
+    "(creating it from the current branch if needed), and starts the studio. Returns the studio link: give it to the user as is. " +
+    "mode=local: a private studio on this computer (localhost link with the session's secret). " +
+    "mode=github (the default in cloud sessions): the branch is pushed and the link opens the hosted studio, which reads the branch from GitHub, so it works in any browser with no checkout; " +
+    "the user's comments arrive as commits on the branch and the other tools sync them in. Calling it again with other arguments replaces the session.",
   properties: {
     repo: { type: "string", description: "The project's repository: a local path inside a git checkout (default: the current project directory), or a GitHub repo as owner/name or URL (cloned to ~/.scrubline/repos if needed)." },
     project: { type: "string", description: "Folder of the Hyperframes project, relative to the repo root (only needed when the repo has several; the error lists them)." },
-    branch: { type: "string", description: "Branch for this session's changes. Default: scrubline/<project name>. An existing branch (local or on origin) is resumed." },
-    open_browser: { type: "boolean", description: "Also open the link in the user's browser (default true)." },
+    branch: { type: "string", description: "Branch for this session's changes. Default: scrubline/<project name> (in github mode: the current branch, unless it's the default branch). An existing branch (local or on origin) is resumed." },
+    mode: { type: "string", enum: ["local", "github"], description: `local = a localhost studio on this computer; github = the hosted studio, backed by the branch on GitHub. Default here: ${DEFAULT_MODE}${CLOUD ? " (this is a cloud session)" : ""}.` },
+    open_browser: { type: "boolean", description: "Also open the link in the user's browser (default true; never in github mode)." },
   },
-}, async ({ repo, project, branch, open_browser = true }) => {
+}, async ({ repo, project, branch, mode = DEFAULT_MODE, open_browser = true }) => {
+  if (mode !== "local" && mode !== "github") throw new Error(`mode must be "local" or "github"`);
   // 1. the repository
   let dir, cloned = false;
   const gh = repo ? G.parseRepoRef(repo) : null;
@@ -84,18 +117,51 @@ server.tool("scrubline_open", {
   if (!isProject(proj)) throw new Error(`${proj} is not a Hyperframes project (no index.html with data-composition-id="main").`);
 
   // 3. the branch
-  let br = null;
-  if (root) br = await G.ensureBranch(root, branch || "scrubline/" + G.slug(path.basename(proj === root ? root : proj)));
+  let br = null, remote = null;
+  const fallback = "scrubline/" + G.slug(path.basename(proj === root ? root : proj));
+  if (mode === "github") {
+    if (!root) throw new Error(`GitHub mode needs a git repository with a GitHub remote, and ${proj} isn't in one. Use mode "local", or push the project to GitHub first.`);
+    remote = G.parseGitHub(await G.git(root, ["config", "--get", "remote.origin.url"], { allowFail: true }));
+    if (!remote) throw new Error(`GitHub mode needs the repo's origin to be on GitHub (${root} has ${(await G.git(root, ["config", "--get", "remote.origin.url"], { allowFail: true })) || "no origin"}). Use mode "local".`);
+    if (!branch) {                                                        // cloud sessions are often pinned to the branch they're on: stay there
+      const cur = await G.git(root, ["branch", "--show-current"], { allowFail: true });
+      branch = cur && cur !== await G.defaultBranch(root) ? cur : fallback;
+    }
+  }
+  if (root) br = await G.ensureBranch(root, branch || fallback);
 
   // 4. the studio (replacing any earlier one)
   if (S?.studio) await S.studio.close();
   const studio = await createStudio({ project: proj, repo: root, base: br?.base || null, port: +(process.env.SCRUBLINE_PORT || 4317), log: (m) => process.stderr.write(m + "\n") });
   S = { studio, origin: studio.origin, token: studio.token, url: studio.url, repo: root, project: proj, branch: br?.branch || null, base: br?.base || null };
+  S.mode = mode;
+  if (mode === "github") {
+    await G.installMergeDriver(root, proj, MERGE_DRIVER);
+    const inRepo = path.relative(root, proj).split(path.sep).join("/") || ".";
+    S.url = hostedLink(remote, br.branch, inRepo);                       // the local studio's link is never handed out in this mode
+    await syncIn(true);
+    await G.pushSynced(root, br.branch);
+    const g = await studio.git();
+    return text({
+      mode: "github",
+      studio_link: S.url,
+      tell_the_user: `Your Scrubline studio: ${S.url}\nIt opens in any browser and reads the branch ${br.branch} from GitHub, so you don't need a checkout. ` +
+        `Commenting (and any private repo) needs a GitHub fine-grained token with Contents read/write on ${remote.owner}/${remote.name}: paste it once into the studio's Sign in box; it stays in your browser.`,
+      repo: root, ...(cloned ? { cloned_to: root, note: "Edit the files under cloned_to (absolute paths)." } : {}),
+      project: proj, project_in_repo: inRepo,
+      branch: { name: br.branch, from: br.base, created: br.created, pushed: true },
+      git: summary(g),
+      next: "Edit files in the project on this branch, then scrubline_checkpoint (it pushes in github mode): the hosted studio shows a commit once it's pushed, not before. " +
+        "scrubline_comments reads the user's comments (it pulls them from GitHub first).",
+    });
+  }
   const opened = open_browser && openBrowser(studio.url);
   const g = root ? await studio.git() : null;
   return text({
+    mode: "local",
     studio_link: studio.url,
-    tell_the_user: `Your Scrubline studio is ready: ${studio.url}  (private: it only opens on this computer, and the link is the key, so don't share it)`,
+    tell_the_user: `Your Scrubline studio is ready: ${studio.url}  (private: it only opens on this computer, and the link is the key, so don't share it)` +
+      (CLOUD ? ". Note: this is a cloud session, so a localhost link won't open on your computer; mode \"github\" gives a link that does." : ""),
     opened_in_browser: !!opened,
     repo: root, ...(cloned ? { cloned_to: root, note: "Edit the files under cloned_to (absolute paths)." } : {}),
     project: proj, project_in_repo: root ? path.relative(root, proj) || "." : null,
@@ -110,24 +176,26 @@ server.tool("scrubline_status", {
   description: "The current session: studio link, repo, project, branch, commits on the branch and uncommitted changes. Use it to give the user the link again or check what's not committed yet.",
   annotations: { readOnlyHint: true },
 }, async () => {
-  const s = need();
-  return text({ studio_link: s.url, repo: s.repo ?? null, project: s.project ?? null, git: summary(await call("git")) });
+  const s = need(); await syncIn();
+  return text({ mode: s.mode || "local", studio_link: s.url, repo: s.repo ?? null, project: s.project ?? null, git: summary(await call("git")) });
 });
 
 server.tool("scrubline_checkpoint", {
   title: "Commit a checkpoint",
   description: "Commit everything changed in the repo on the session branch (your edits plus the user's studio edits and comments), so it shows in the studio's Branch panel. " +
-    "Optionally push the branch to GitHub so it can be reviewed or opened as a pull request. Use a short message that says what changed and why.",
-  properties: { message: { type: "string", description: "Commit message" }, push: { type: "boolean", description: "Push the branch to origin afterwards (default false)" } },
+    "Optionally push the branch to GitHub so it can be reviewed or opened as a pull request (in github mode it pushes by default, because the hosted studio reads the branch from GitHub). Use a short message that says what changed and why.",
+  properties: { message: { type: "string", description: "Commit message" }, push: { type: "boolean", description: "Push the branch to origin afterwards (default: false in local mode, true in github mode)" } },
   required: ["message"],
-}, async ({ message, push = false }) => {
+}, async ({ message, push }) => {
+  push ??= GH();
   const s = need();
   if (!s.repo) throw new Error(s.external ? "Checkpoints need a session started with scrubline_open." : "This project isn't in a git repo, so there's nothing to commit to.");
   const cur = await G.git(s.repo, ["branch", "--show-current"], { allowFail: true });
   if (s.branch && cur !== s.branch) throw new Error(`The working tree is on ${cur || "a detached HEAD"}, not the session branch ${s.branch}. Switch back (git switch ${s.branch}) or call scrubline_open again.`);
+  await syncIn(true);
   const commit = await G.commitAll(s.repo, message);
   let pushed = null;
-  if (push) pushed = await G.push(s.repo);
+  if (push) pushed = GH() ? await G.pushSynced(s.repo, s.branch) : await G.push(s.repo);
   const g = await s.studio.git();
   s.studio.notify({ type: "git", git: { ...g, project: path.relative(s.repo, s.project) || "." } });
   return text({ commit: commit || "nothing to commit", pushed: pushed ? `origin/${pushed}` : false, git: summary(g) });
@@ -147,6 +215,7 @@ server.tool("scrubline_project", {
   description: "The video project open in Scrubline: each format (e.g. 16:9, 9:16) with its size, length and scenes (id, start, duration, source file). Use it to map a timecode to the scene file to edit.",
   annotations: { readOnlyHint: true },
 }, async () => {
+  need(); await syncIn();
   const p = await call("project");
   return text({ name: p.name, path: S.project ?? null, studio: S.url, formats: p.formats.map((f) => ({ id: f.id, size: `${f.width}x${f.height}`, duration: f.duration,
     scenes: f.scenes.map((s) => ({ id: s.cid, start: s.start, end: +(s.start + s.dur).toFixed(3), file: f.base + s.src })) })) });
@@ -158,6 +227,7 @@ server.tool("scrubline_comments", {
   properties: { status: { type: "string", enum: ["open", "resolved", "all"], description: "Which comments to return (default open)" } },
   annotations: { readOnlyHint: true },
 }, async ({ status = "open" }) => {
+  need(); await syncIn(true);
   const list = (await call("comments")).filter((c) => status === "all" || c.status === status).sort((a, b) => a.t - b.t);
   if (!list.length) return text(status === "open" ? "No open comments." : "No comments.");
   return text(list.map((c) => ({ id: c.id, at: `${tc(c.t)} (${c.t}s)`, format: c.format, scene: c.scene, element: c.target, point: [c.x, c.y], comment: c.text, status: c.status, replies: c.replies })));
@@ -168,13 +238,18 @@ server.tool("scrubline_reply", {
   description: "Reply to a review comment (shown in the studio under the comment) and optionally mark it resolved. Say what you changed.",
   properties: { id: { type: "string" }, reply: { type: "string" }, resolve: { type: "boolean", description: "Mark the comment resolved (default true)" } },
   required: ["id", "reply"],
-}, async ({ id, reply, resolve = true }) => text(await call("comments/" + id, { method: "PATCH", body: JSON.stringify({ reply, author: "claude", ...(resolve ? { status: "resolved" } : {}) }) })));
+}, async ({ id, reply, resolve = true }) => {
+  need(); await syncIn(true);
+  const c = await call("comments/" + id, { method: "PATCH", body: JSON.stringify({ reply, author: "claude", ...(resolve ? { status: "resolved" } : {}) }) });
+  const pub = await publish(COMMENTS_FILE(), `Scrubline: reply to comment ${id}${resolve ? " (resolved)" : ""}`);
+  return text(pub ? { ...c, pushed: pub.short } : c);
+});
 
 server.tool("scrubline_overrides", {
   title: "Studio edits",
   description: "Text, colour and brand-token edits the user made in the studio (overrides.json). They show live in the studio and the generators apply them at build time. Fold them into the source when you next edit, or leave them as overrides.",
   annotations: { readOnlyHint: true },
-}, async () => text(await call("overrides")));
+}, async () => { need(); await syncIn(); return text(await call("overrides")); });
 
 server.tool("scrubline_set_override", {
   title: "Set a studio edit",
@@ -182,6 +257,7 @@ server.tool("scrubline_set_override", {
   properties: { kind: { type: "string", enum: ["text", "color", "token", "timing"] }, key: { type: "string" }, value: { type: "string" } },
   required: ["kind", "key"],
 }, async ({ kind, key, value }) => {
+  need(); await syncIn(true);
   const o = await call("overrides");
   const bucket = kind === "text" ? (o.text ||= {}) : kind === "token" ? (o.tokens ||= {}) : kind === "timing" ? (o.timing ||= {}) : (o.styles ||= {});
   if (value == null || value === "") delete bucket[key];
@@ -189,6 +265,7 @@ server.tool("scrubline_set_override", {
   else if (kind === "timing") { const v = parseFloat(value); if (isNaN(v)) throw new Error("timing value must be seconds, e.g. 0.326"); bucket[key] = v; }
   else bucket[key] = value;
   await call("overrides", { method: "PUT", body: JSON.stringify(o) });
+  await publish(OVERRIDES_FILE(), `Scrubline: ${value == null || value === "" ? "clear" : "set"} ${kind} override ${key}`);
   return text(o);
 });
 
@@ -208,7 +285,7 @@ server.tool("scrubline_frame", {
   required: ["t"],
   annotations: { readOnlyHint: true },
 }, async ({ t, format, scale = 0.5 }) => {
-  const s = need();
+  const s = need(); await syncIn();
   const { chromium } = loadPlaywright();
   const p = await call("project"); const f = p.formats.find((x) => x.id === format) || p.formats[0];
   if (!browser) { try { browser = await chromium.launch(); } catch (e) { browser = await chromium.launch({ executablePath: process.env.SCRUBLINE_CHROMIUM || "/opt/pw-browsers/chromium" }).catch(() => { throw e; }); } }

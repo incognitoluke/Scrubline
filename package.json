@@ -1,6 +1,6 @@
 {
   "name": "scrubline-studio",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "A private, live timeline studio for code-built video (Hyperframes) on a GitHub branch, with a Claude Code plugin so Claude can open sessions, read your comments, grab frames and commit the edits.",
   "type": "module",
@@ -11,7 +11,9 @@
     "start": "node src/server.mjs",
     "mcp": "node src/mcp.mjs",
     "smoke": "node test/mcp-smoke.mjs",
-    "demo": "python3 tools/stage_demo.py examples/northstar-launch demo-build"
+    "demo": "python3 tools/stage_demo.py examples/northstar-launch demo-build",
+    "test:github": "node test/github-mode.mjs",
+    "build:hosted": "node tools/stage_hosted.mjs"
   },
   "optionalDependencies": {
     "playwright": "1.56.1"

@@ -12,6 +12,7 @@ Video made as code (HTML, CSS and GSAP timelines, rendered with [Hyperframes](ht
 - **Live reload.** When Claude (or you) changes project files, the studio follows, keeping the playhead.
 - **On your GitHub repo, on its own branch.** Each editing session works on a branch (`scrubline/<project>`). The studio shows the branch's commits and uncommitted files as they happen, with links to GitHub.
 - **Private.** The studio runs on your computer, listens on localhost only, and opens only with the session's secret link.
+- **Or hosted, from GitHub.** When Claude works in the cloud, the link opens a hosted studio that reads the branch straight from GitHub: any browser, no clone, no terminal. Comments become commits that Claude pulls in ([GitHub mode](#github-mode-cloud-sessions)).
 - **Assets panel.** Every file the current scene uses.
 
 ![Scrubline studio](docs/scrubline-studio.png)
@@ -35,6 +36,8 @@ Or just ask: *"Open this project in Scrubline."* Claude then does the following:
 2. Switches the working tree to the session branch `scrubline/<project>`, creating it from your current branch. Reopening later resumes the same branch.
 3. Starts the studio and gives you its link, for example `http://localhost:4317/studio/?k=…`. The link also opens in your browser.
 
+In a cloud session (Claude Code on the web, or any remote machine), step 2 stays on the branch the session works on, pushes it, and step 3 gives you the hosted studio's link instead: see [GitHub mode](#github-mode-cloud-sessions).
+
 From there, ask for changes, or leave comments on the frame (press C, then click) and run `/scrubline:review`. Claude fixes each comment in the source, checks the frame, replies on the comment, and commits the round to the branch (`scrubline_checkpoint`). The studio follows all of it live: edits reload the picture, and commits show up in the **Branch** tab. When you're happy, ask Claude to push the branch and open a pull request.
 
 The plugin has no npm dependencies. Node 20+ and `git` are all it needs. To grab frames (`scrubline_frame`), Claude also needs Playwright with Chromium: run `npm i playwright && npx playwright install chromium` in this folder or in your project.
@@ -45,7 +48,24 @@ The plugin has no npm dependencies. Node 20+ and `git` are all it needs. To grab
 - Every request needs the session's secret. The `?k=` in the link becomes an HttpOnly, SameSite=Strict cookie on your first visit, then is dropped from the address bar.
 - Requests whose `Host` isn't localhost are refused, which blocks DNS-rebinding pages.
 - The link dies when the session ends (`scrubline_close`, or when Claude Code exits). Each session gets a new secret.
-- The studio needs Claude Code running on your own computer. In a cloud session the link points at the cloud machine, so it won't open for you.
+- That's local mode. In a cloud session, use GitHub mode (the default there): the hosted studio has no secret link of its own; GitHub's permissions decide who can view (read access) and comment (write access).
+
+## GitHub mode (cloud sessions)
+
+When Claude Code isn't on your computer, a localhost studio can't reach you. In GitHub mode the branch on GitHub is the meeting point instead (full spec: [`docs/github-mode.md`](docs/github-mode.md)):
+
+- `scrubline_open` (GitHub mode is its default when `CLAUDE_CODE_REMOTE=true`; or pass `mode: "github"`) stays on the session's branch, pushes it, and returns a link to the **hosted studio**: `https://incognitoluke.github.io/Scrubline/?repo=owner/name&branch=…&project=…`.
+- The hosted studio is a static page. It reads the project from that branch through the GitHub API, and a service worker serves the project's files, so the film plays exactly as it does locally. It follows the branch: when Claude pushes, it reloads on the new commit.
+- Viewing a public repo needs nothing. To comment or edit (and to open a private repo), press **Sign in** and paste a [fine-grained token](https://github.com/settings/personal-access-tokens/new) with *Contents: Read and write* on that repo. It stays in your browser and is only sent to GitHub. Each comment, reply and edit is a commit on the branch.
+- Claude's tools pull those commits in before reading (keeping Claude's uncommitted work), push replies right away, and `scrubline_checkpoint` pushes by default. Concurrent comments merge by id (a small git merge driver), not as conflicts.
+- The studio shows committed, pushed work only. Uncommitted edits stay in the cloud session until a checkpoint.
+
+**Set up the hosted studio once:** in this repo's Settings → Pages, set *Source* to **GitHub Actions**. `.github/workflows/pages.yml` then deploys `public/` on every push to `main`. To host it elsewhere, run `npm run build:hosted` (→ `_site/`), put that folder on any HTTPS static host, and point Claude at it with `SCRUBLINE_STUDIO_URL`.
+
+| Variable | Default | |
+|---|---|---|
+| `SCRUBLINE_MODE` | `github` in cloud sessions, else `local` | default `mode` for `scrubline_open` |
+| `SCRUBLINE_STUDIO_URL` | `https://incognitoluke.github.io/Scrubline/` | where the hosted studio lives |
 
 ### Without Claude
 
@@ -111,9 +131,9 @@ Or register it without the env vars and let Claude start sessions with `scrublin
 
 | Tool | Purpose |
 |---|---|
-| `scrubline_open` | start or resume a session: repo (path, `owner/name` or URL), project, branch; returns the private studio link |
+| `scrubline_open` | start or resume a session: repo (path, `owner/name` or URL), project, branch, mode (`local` or `github`); returns the studio link |
 | `scrubline_status` | the link again, the branch, its commits and uncommitted files |
-| `scrubline_checkpoint` | commit everything on the session branch, and optionally push it |
+| `scrubline_checkpoint` | commit everything on the session branch, and push it (optional in local mode, default in github mode) |
 | `scrubline_close` | stop the studio (the branch stays) |
 | `scrubline_project` | formats, sizes, scenes with start, end and source file |
 | `scrubline_comments` | open (or all) comments: timecode, scene, element, point, text, replies |
@@ -163,13 +183,16 @@ skills/review/        /scrubline:review, which works through the comments
 src/mcp.mjs           MCP server for Claude (sessions, branch, comments, frames)
 src/mcp-stdio.mjs     minimal MCP-over-stdio implementation (no dependencies)
 src/studio.mjs        studio server (overrides, comments, assets, live reload, branch state, access control)
-src/git.mjs           git helpers (branch, state, checkpoint, push, clone)
+src/git.mjs           git helpers (branch, state, checkpoint, push, clone, github-mode sync)
+src/merge-json.mjs    merge driver for comments.json / overrides.json (github mode)
 src/server.mjs        `npm start`: a standalone studio
-public/               the studio UI (index.html, app.js, app.css)
+public/               the studio UI (index.html, app.js, app.css); github.js + sw.js for the hosted studio
 tools/overrides.py    apply overrides.json to composition HTML (for generators)
 tools/bake.py         bake overrides into a render-ready copy of a project
 tools/stage_demo.py   package a static, hostable demo
-test/mcp-smoke.mjs    end-to-end session test, using the official MCP client
+tools/stage_hosted.mjs build the hosted studio (GitHub mode) into _site/
+test/mcp-smoke.mjs    end-to-end session test, local mode, using the official MCP client
+test/github-mode.mjs  end-to-end github mode: MCP + hosted studio in Chromium + test/fake-github.mjs
 examples/northstar-launch/   sample project
 ```
 
@@ -181,7 +204,7 @@ examples/northstar-launch/   sample project
 - Scripted values (3D cameras, counters) show as one layer and can't be dragged yet.
 - One person at a time; the last write wins. Comments are a JSON file in the project, so they're versioned with it.
 - The studio follows the working tree, so it shows whatever branch is checked out. Don't switch branches in that checkout during a session; use a separate clone or worktree for other work.
-- The studio runs where Claude Code runs. Cloud sessions can't hand you a link that opens on your computer.
+- Local mode's studio runs where Claude Code runs. Cloud sessions use GitHub mode instead, which only shows pushed commits and needs a GitHub token to comment.
 - `scrubline_frame` needs Playwright, and Chromium with WebGL for 3D scenes.
 - Some static hosts refuse `.glb` 3D models or block `data:` URLs. Serve models in a format your host allows.
 

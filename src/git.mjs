@@ -61,7 +61,7 @@ export const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").r
  */
 export async function ensureBranch(root, branch) {
   const cur = await git(root, ["branch", "--show-current"], { allowFail: true });
-  const base = (cur && !cur.startsWith("scrubline/")) ? cur : await defaultBranch(root);
+  const base = (cur && cur !== branch && !cur.startsWith("scrubline/")) ? cur : await defaultBranch(root);
   if (cur === branch) return { branch, base, created: false };
   const exists = await git(root, ["rev-parse", "--verify", "--quiet", "refs/heads/" + branch], { allowFail: true });
   if (exists) { await git(root, ["switch", branch]); return { branch, base, created: false }; }
@@ -75,7 +75,7 @@ export async function ensureBranch(root, branch) {
 export async function state(root, base) {
   const [branch, remoteUrl, head, porcelain, upstream] = await Promise.all([
     git(root, ["branch", "--show-current"], { allowFail: true }),
-    git(root, ["remote", "get-url", "origin"], { allowFail: true }),
+    git(root, ["config", "--get", "remote.origin.url"], { allowFail: true }),
     git(root, ["log", "-1", "--format=%H%x00%s%x00%an%x00%cI"], { allowFail: true }),
     git(root, ["status", "--porcelain=v1", "-uall"], { allowFail: true }),
     git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], { allowFail: true }),
@@ -118,4 +118,62 @@ export async function push(root) {
   const branch = await git(root, ["branch", "--show-current"]);
   await git(root, ["push", "-u", "origin", branch]);
   return branch;
+}
+
+// ---- GitHub mode: the branch on GitHub is shared with the hosted studio, so the clone keeps in step with it.
+
+/** Commit only these paths (other changes stay uncommitted). Returns the new commit, or null if they didn't change. */
+export async function commitPaths(root, paths, message) {
+  await git(root, ["add", "--", ...paths]);
+  const staged = await git(root, ["diff", "--cached", "--quiet", "--", ...paths], { allowFail: true });
+  if (staged !== null) return null;
+  await git(root, ["commit", "-m", message, "--", ...paths]);
+  const [sha, subject] = (await git(root, ["log", "-1", "--format=%H%x00%s"])).split("\0");
+  return { sha, short: sha.slice(0, 7), subject };
+}
+
+/**
+ * Bring in commits pushed to origin/<branch> since the last sync (the studio's comments and edits), keeping
+ * uncommitted work (--autostash). Returns { fetched, merged } where merged is the number of commits brought in.
+ */
+export async function sync(root, branch) {
+  const f = await git(root, ["fetch", "--quiet", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { allowFail: true });
+  if (f === null) return { fetched: false, merged: 0 };                // not on the remote yet, or offline
+  const remote = `refs/remotes/origin/${branch}`;
+  const n = +(await git(root, ["rev-list", "--count", `HEAD..${remote}`], { allowFail: true }) || 0);
+  if (!n) return { fetched: true, merged: 0 };
+  const ok = await git(root, ["merge", "--no-edit", "--autostash", "-m", `Merge the studio's changes from origin/${branch}`, remote], { allowFail: true });
+  if (ok === null) {
+    await git(root, ["merge", "--abort"], { allowFail: true });
+    throw new Error(`Couldn't merge origin/${branch} into the session branch (conflicting edits). Resolve it with git in ${root}, then try again.`);
+  }
+  return { fetched: true, merged: n };
+}
+
+/** Push the branch; if GitHub has moved on (the studio committed meanwhile), sync and try again. */
+export async function pushSynced(root, branch, tries = 3) {
+  let last = "";
+  for (let i = 0; i < tries; i++) {
+    try { await git(root, ["push", "--quiet", "-u", "origin", `HEAD:refs/heads/${branch}`]); return branch; }
+    catch (e) { last = e.message; if (!/rejected|non-fast-forward|fetch first|stale info/i.test(last)) break; await sync(root, branch); }
+  }
+  throw new Error(`Couldn't push ${branch} to GitHub: ${last}`);
+}
+
+/**
+ * Register the JSON merge driver for this project's Scrubline files, in the clone's own config (never committed):
+ * comments merge by id and replies are unioned, so the studio and Claude can write at the same time.
+ */
+export async function installMergeDriver(root, project, driverPath) {
+  const rel = path.relative(root, project).split(path.sep).join("/");
+  const pre = rel ? rel + "/" : "";
+  await git(root, ["config", "merge.scrubline-json.name", "Scrubline JSON (comments by id, overrides by key)"]);
+  await git(root, ["config", "merge.scrubline-json.driver", `node ${JSON.stringify(driverPath)} %O %A %B %P`]);
+  const gitDir = path.resolve(root, await git(root, ["rev-parse", "--git-common-dir"]));
+  const f = path.join(gitDir, "info", "attributes");
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const want = [`/${pre}overrides.json merge=scrubline-json`, `/${pre}.scrubline/comments.json merge=scrubline-json`];
+  const have = fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "";
+  const add = want.filter((l) => !have.split("\n").includes(l));
+  if (add.length) fs.appendFileSync(f, (have && !have.endsWith("\n") ? "\n" : "") + add.join("\n") + "\n");
 }

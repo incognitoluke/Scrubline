@@ -1,5 +1,5 @@
 // End-to-end smoke test, driving the MCP server the way Claude does, with the official MCP client.
-// It copies the sample project into a throwaway git repo (so your checkout's branch is never touched), then:
+// Local mode (GitHub mode has its own test: test/github-mode.mjs). It copies the sample project into a throwaway git repo (so your checkout's branch is never touched), then:
 // opens a session → checks the private link → reads comments → grabs a frame → edits → replies → checkpoints → closes.
 //
 //   npm run smoke  [-- out.png]
@@ -24,7 +24,7 @@ sh("add", "-A"); sh("commit", "-qm", "initial");
 
 const client = new Client({ name: "scrubline-smoke", version: "0.0.1" });
 await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(here, "..", "src", "mcp.mjs")],
-  env: { ...process.env, SCRUBLINE_PORT: "4391", SCRUBLINE_HOME: tmp }, stderr: "inherit" }));
+  env: { ...process.env, CLAUDE_CODE_REMOTE: "", SCRUBLINE_MODE: "local", SCRUBLINE_PORT: "4391", SCRUBLINE_HOME: tmp }, stderr: "inherit" }));
 const call = async (name, args = {}) => {
   const r = await client.callTool({ name, arguments: args });
   if (r.isError) throw new Error(`${name}: ${r.content[0].text}`);
@@ -40,6 +40,7 @@ try {
   assert.ok(noSession.isError && /scrubline_open/.test(noSession.content[0].text), "tools need a session first");
 
   const open = json(await call("scrubline_open", { repo, open_browser: false }));
+  assert.equal(open.mode, "local");
   console.log("open:", open.branch.name, "from", open.branch.from, "·", open.project_in_repo, "·", open.studio_link.replace(/k=.*/, "k=…"));
   assert.equal(open.branch.name, "scrubline/video"); assert.equal(open.branch.from, "main");
   assert.equal(sh("branch", "--show-current"), "scrubline/video");

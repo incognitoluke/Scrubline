@@ -32,7 +32,8 @@
       if (c) { if (v.status) c.status = v.status; if (v.reply) c.replies.push({ author: v.author || "you", text: v.reply, at: new Date().toISOString() }); store.set("comments", list); } return c; }
     return {};
   }
-  const api = (p, o = {}) => STATIC ? staticApi(p, o) : fetch("/api/" + p, { headers: { "Content-Type": "application/json" }, ...o }).then((r) => r.json());
+  // window.SCRUBLINE_API: an adapter that stands in for the server (the hosted studio's GitHub adapter, public/github.js)
+  const api = (p, o = {}) => window.SCRUBLINE_API ? window.SCRUBLINE_API(p, o) : STATIC ? staticApi(p, o) : fetch("/api/" + p, { headers: { "Content-Type": "application/json" }, ...o }).then((r) => r.json());
   const KIND_COLOR = { text: "var(--c-text)", "3d": "var(--c-3d)", fx: "var(--c-fx)", media: "var(--c-media)", shape: "var(--c-shape)" };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   if (FRAME_MODE) document.body.classList.add("frame-mode");
@@ -332,7 +333,8 @@
   }
   async function sendComment() {
     const text = $("scrubline-compose-text").value.trim(); if (!text || !S.draft) return;
-    await api("comments", { method: "POST", body: JSON.stringify({ ...S.draft, text }) });
+    try { await api("comments", { method: "POST", body: JSON.stringify({ ...S.draft, text }) }); }
+    catch (e) { $("scrubline-compose-where").textContent = "Not saved: " + e.message; return; }
     $("scrubline-compose").hidden = true; S.draft = null; setCommenting(false);
     S.comments = await api("comments"); renderComments(); renderTimeline(); renderPins(); showTab("com");
   }
@@ -379,7 +381,8 @@
     let h = `<div class="scrubline-field"><label>Repository</label><div class="scrubline-gitv">${link(g.github?.url, esc(g.name))}${g.project && g.project !== "." ? ` <span class="scrubline-small">· ${esc(g.project)}/</span>` : ""}</div></div>
       <div class="scrubline-field"><label>Branch</label><div class="scrubline-gitv">${link(g.links?.branch, "⎇ " + esc(g.branch || "detached HEAD"))}${g.base ? ` <span class="scrubline-small">from ${esc(g.base)}</span>` : ""}</div>
       <div class="scrubline-small">${esc(sync)}${g.links?.compare && g.upstream ? ` · ${link(g.links.compare, "compare on GitHub")}` : ""}</div></div>`;
-    h += `<div class="scrubline-field"><label>Uncommitted · ${dirty}</label>` + (dirty ? `<ul class="scrubline-files">${g.changes.slice(0, 60).map((c) => `<li><b class="st st-${esc(c.status[0])}">${esc(c.status)}</b>${esc(c.path)}</li>`).join("")}${dirty > 60 ? `<li class="scrubline-small">…and ${dirty - 60} more</li>` : ""}</ul>`
+    if (g.hosted) h += `<div class="scrubline-field"><label>Uncommitted</label><p class="scrubline-sub">Not visible from GitHub. Claude's edits show here once they're committed and pushed (a checkpoint).</p></div>`;
+    else h += `<div class="scrubline-field"><label>Uncommitted · ${dirty}</label>` + (dirty ? `<ul class="scrubline-files">${g.changes.slice(0, 60).map((c) => `<li><b class="st st-${esc(c.status[0])}">${esc(c.status)}</b>${esc(c.path)}</li>`).join("")}${dirty > 60 ? `<li class="scrubline-small">…and ${dirty - 60} more</li>` : ""}</ul>`
       : `<p class="scrubline-sub">Nothing. Everything on screen is committed.</p>`) + `</div>`;
     h += `<div class="scrubline-field"><label>Commits on this branch · ${g.commits.length}</label>` + (g.commits.length ? `<ul class="scrubline-commits">${g.commits.map((c) => `<li>${link(c.url, `<code>${c.short}</code>`)} ${esc(c.subject)}<span class="scrubline-small">${esc(c.author)} · ${ago(c.date)}</span></li>`).join("")}</ul>`
       : `<p class="scrubline-sub">No commits yet. Claude commits each round of changes (a checkpoint), and they appear here.</p>`) + `</div>`;
@@ -401,21 +404,25 @@
 
   // ------------------------------------------------------------ live reload: Claude edits files, the studio follows
   function live() {
+    const status = (on) => $("scrubline-live").classList.toggle("off", !on);
+    // window.SCRUBLINE_LIVE: the hosted studio polls GitHub instead of the server's event stream
+    if (window.SCRUBLINE_LIVE) return window.SCRUBLINE_LIVE(onEvent, status);
     const es = new EventSource("/api/events");
-    es.onopen = () => $("scrubline-live").classList.remove("off");
-    es.onerror = () => $("scrubline-live").classList.add("off");
-    es.onmessage = async (e) => {
-      const ev = JSON.parse(e.data);
-      if (ev.type === "git") return renderGit(ev.git);
-      if (ev.type !== "change") return;
-      const f = ev.files;
-      if (f.some((p) => p === S.fmt.base + "index.html" || p.startsWith(S.fmt.base + "compositions/") || /^assets\/vendor\//.test(p))) {
-        ss.set("scrubline.t", S.cur.toFixed(3)); location.reload(); return;
-      }
-      if (f.includes("overrides.json")) { S.overrides = await api("overrides"); applyOverrides(); applyTiming(); renderInspector(); renderTimeline(); const sc = sceneAt(S.cur); repaint(sc ? sc.cid : ""); }
-      if (f.some((p) => p.endsWith(".scrubline/comments.json"))) { S.comments = await api("comments"); renderComments(); renderTimeline(); renderPins(); }
-      if (f.some((p) => p.startsWith("assets/"))) loadAssets();
-    };
+    es.onopen = () => status(true);
+    es.onerror = () => status(false);
+    es.onmessage = (e) => onEvent(JSON.parse(e.data));
+  }
+  async function onEvent(ev) {
+    if (ev.type === "reload") { ss.set("scrubline.t", S.cur.toFixed(3)); location.reload(); return; }
+    if (ev.type === "git") return renderGit(ev.git);
+    if (ev.type !== "change") return;
+    const f = ev.files;
+    if (f.some((p) => p === S.fmt.base + "index.html" || p.startsWith(S.fmt.base + "compositions/") || /^assets\/vendor\//.test(p))) {
+      ss.set("scrubline.t", S.cur.toFixed(3)); location.reload(); return;
+    }
+    if (f.includes("overrides.json")) { S.overrides = await api("overrides"); applyOverrides(); applyTiming(); renderInspector(); renderTimeline(); const sc = sceneAt(S.cur); repaint(sc ? sc.cid : ""); }
+    if (f.some((p) => p.endsWith(".scrubline/comments.json"))) { S.comments = await api("comments"); renderComments(); renderTimeline(); renderPins(); }
+    if (f.some((p) => p.startsWith("assets/"))) loadAssets();
   }
 
   // ------------------------------------------------------------ input
