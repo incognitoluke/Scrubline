@@ -34,15 +34,59 @@ export function parseRepoRef(ref) {
   return null;
 }
 
-/** Clone a GitHub repo into ~/.scrubline/repos/<owner>/<name> (or fetch it if it's already there). Returns the path. */
+/**
+ * Clone a GitHub repo into ~/.scrubline/repos/<owner>/<name>, or fetch it if it's already there. Returns the path.
+ * The clone is partial and checks nothing out (--filter=blob:none --no-checkout): Scrubline finds the project from the
+ * trees (projectsAt) and checks out only its folder (sparseCheckout), so the rest of the repo, which may hold code the
+ * video has nothing to do with, never lands on disk.
+ */
 export async function cloneOrFetch(gh) {
   const dir = path.join(process.env.SCRUBLINE_HOME || path.join(os.homedir(), ".scrubline"), "repos", gh.owner, gh.name);
-  if (fs.existsSync(path.join(dir, ".git"))) { await git(dir, ["fetch", "--prune", "origin"], { allowFail: true }); return dir; }
+  if (fs.existsSync(path.join(dir, ".git"))) { await git(dir, ["fetch", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*"], { allowFail: true }); return dir; }
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   // try the user's normal auth first (ssh config or credential helper), then plain https
-  const ssh = await git(path.dirname(dir), ["clone", `git@github.com:${gh.owner}/${gh.name}.git`, dir], { allowFail: true });
-  if (ssh === null) await git(path.dirname(dir), ["clone", `${gh.url}.git`, dir]);
+  const opts = ["clone", "--quiet", "--filter=blob:none", "--no-checkout"];
+  const ssh = await git(path.dirname(dir), [...opts, `git@github.com:${gh.owner}/${gh.name}.git`, dir], { allowFail: true });
+  if (ssh === null) { fs.rmSync(dir, { recursive: true, force: true }); await git(path.dirname(dir), [...opts, `${gh.url}.git`, dir]); }
   return dir;
+}
+
+/** Hyperframes projects (folders, "" = the root) in a commit, read from git's trees: nothing is checked out. */
+export async function projectsAt(root, ref) {
+  const files = ((await git(root, ["ls-tree", "-r", "--name-only", ref], { allowFail: true })) || "").split("\n").filter(Boolean);
+  const dirs = files.filter((p) => /(^|\/)index\.html$/.test(p)).map((p) => p.replace(/\/?index\.html$/, ""))
+    .filter((d) => !/(^|\/)(node_modules|dist|\.[^/]*)(\/|$)/.test(d) && d.split("/").length <= 3)
+    .sort((a, b) => (a ? a.split("/").length : 0) - (b ? b.split("/").length : 0) || a.localeCompare(b));
+  const out = [];
+  for (const d of dirs) {
+    if (out.some((o) => o === "" || d.startsWith(o + "/"))) continue;      // a project's format folders aren't separate projects
+    const html = await git(root, ["show", `${ref}:${d ? d + "/" : ""}index.html`], { allowFail: true });
+    if (/data-composition-id="main"/.test(html || "")) out.push(d);
+  }
+  return out;
+}
+
+/**
+ * Check out only `project` (a folder in the repo; "" = the whole repo) on the session branch: resume it (local or on
+ * origin) or create it from `startRef`, without tracking anything but its own remote branch.
+ */
+export async function sparseCheckout(root, project, branch, startRef) {
+  await git(root, ["sparse-checkout", "set", "--no-cone", project ? `/${project}/` : "/*"]);
+  if (await git(root, ["rev-parse", "--verify", "--quiet", "refs/heads/" + branch], { allowFail: true })) { await git(root, ["checkout", "--quiet", branch]); return { created: false }; }
+  if (await git(root, ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/" + branch], { allowFail: true })) { await git(root, ["checkout", "--quiet", "-B", branch, "--track", "origin/" + branch]); return { created: false }; }
+  await git(root, ["checkout", "--quiet", "--no-track", "-B", branch, startRef]);
+  return { created: true };
+}
+
+// ---- the session branch: Scrubline only ever writes to scrubline/* branches, never the default branch or anything else.
+export const SESSION_PREFIX = "scrubline/";
+export function checkSessionBranch(branch, defaultBranchName) {
+  const b = String(branch || "");
+  if (!b.startsWith(SESSION_PREFIX) || b.length === SESSION_PREFIX.length || /\.\.|[\x00-\x20~^:?*[\\]|\/$|\/\/|@\{|\.lock(\/|$)/.test(b))
+    throw new Error(`Scrubline only edits its own branches (${SESSION_PREFIX}…), so the rest of the repository is never touched: "${b}" isn't one. ` +
+      `Leave branch out for ${SESSION_PREFIX}<project>, or pass a name that starts with ${SESSION_PREFIX}.`);
+  if (defaultBranchName && b === defaultBranchName) throw new Error(`${b} is the repository's default branch; Scrubline doesn't write to it.`);
+  return b;
 }
 
 /** The branch a session should be compared with: origin's default branch, else main/master, else the current branch. */
@@ -61,7 +105,8 @@ export const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").r
  */
 export async function ensureBranch(root, branch) {
   const cur = await git(root, ["branch", "--show-current"], { allowFail: true });
-  const base = (cur && cur !== branch && !cur.startsWith("scrubline/")) ? cur : await defaultBranch(root);
+  const base = await defaultBranch(root);                                 // compared with, never written to
+  checkSessionBranch(branch, base);
   if (cur === branch) return { branch, base, created: false };
   const exists = await git(root, ["rev-parse", "--verify", "--quiet", "refs/heads/" + branch], { allowFail: true });
   if (exists) { await git(root, ["switch", branch]); return { branch, base, created: false }; }
@@ -72,17 +117,19 @@ export async function ensureBranch(root, branch) {
 }
 
 /** Everything the studio shows about the session branch. Cheap enough to poll every couple of seconds. */
-export async function state(root, base) {
+export async function state(root, base, scope = null) {
+  const only = scope && scope !== "." ? ["--", scope] : [];               // the session's project only
   const [branch, remoteUrl, head, porcelain, upstream] = await Promise.all([
     git(root, ["branch", "--show-current"], { allowFail: true }),
     git(root, ["config", "--get", "remote.origin.url"], { allowFail: true }),
     git(root, ["log", "-1", "--format=%H%x00%s%x00%an%x00%cI"], { allowFail: true }),
-    git(root, ["status", "--porcelain=v1", "-uall"], { allowFail: true }),
+    git(root, ["status", "--porcelain=v1", "-uall", ...only], { allowFail: true }),
     git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], { allowFail: true }),
   ]);
   const gh = parseGitHub(remoteUrl);
   const baseRef = base && base !== branch ? base : null;
-  const range = baseRef ? `${baseRef}..HEAD` : "HEAD";
+  const local = baseRef && (await git(root, ["rev-parse", "--verify", "--quiet", "refs/heads/" + baseRef], { allowFail: true }));
+  const range = baseRef ? `${local ? baseRef : "refs/remotes/origin/" + baseRef}..HEAD` : "HEAD";   // a sparse clone has only origin's
   const log = await git(root, ["log", range, "-n", "50", "--format=%H%x00%s%x00%an%x00%cI"], { allowFail: true });
   const commits = (log || "").split("\n").filter(Boolean).map((l) => {
     const [sha, subject, author, date] = l.split("\0");
@@ -104,16 +151,6 @@ export async function state(root, base) {
   };
 }
 
-/** Commit everything in the working tree on the current branch. Returns the new commit, or null if nothing changed. */
-export async function commitAll(root, message) {
-  await git(root, ["add", "-A"]);
-  const staged = await git(root, ["diff", "--cached", "--quiet"], { allowFail: true });
-  if (staged !== null) return null;                                   // exit 0 = nothing staged
-  await git(root, ["commit", "-m", message]);
-  const [sha, subject] = (await git(root, ["log", "-1", "--format=%H%x00%s"])).split("\0");
-  return { sha, short: sha.slice(0, 7), subject };
-}
-
 export async function push(root) {
   const branch = await git(root, ["branch", "--show-current"]);
   await git(root, ["push", "-u", "origin", branch]);
@@ -124,7 +161,7 @@ export async function push(root) {
 
 /** Commit only these paths (other changes stay uncommitted). Returns the new commit, or null if they didn't change. */
 export async function commitPaths(root, paths, message) {
-  await git(root, ["add", "--", ...paths]);
+  await git(root, ["add", "-A", "--", ...paths]);
   const staged = await git(root, ["diff", "--cached", "--quiet", "--", ...paths], { allowFail: true });
   if (staged !== null) return null;
   await git(root, ["commit", "-m", message, "--", ...paths]);
@@ -176,4 +213,11 @@ export async function installMergeDriver(root, project, driverPath) {
   const have = fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "";
   const add = want.filter((l) => !have.split("\n").includes(l));
   if (add.length) fs.appendFileSync(f, (have && !have.endsWith("\n") ? "\n" : "") + add.join("\n") + "\n");
+}
+
+/** Changes in the working tree outside `scope` (a folder): Scrubline leaves those alone. */
+export async function changedOutside(root, scope) {
+  if (!scope || scope === ".") return [];
+  const out = await git(root, ["status", "--porcelain=v1", "-uall", "--", ".", `:(exclude)${scope}`], { allowFail: true });
+  return (out || "").split("\n").filter(Boolean).slice(0, 50).map((l) => l.slice(3));
 }

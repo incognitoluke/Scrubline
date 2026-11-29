@@ -115,7 +115,7 @@ export async function createStudio({ project, repo = null, base = null, host = "
   async function pollGit() {
     if (!repo || polling) return; polling = true;
     try {
-      const s = await G.state(repo, session.base);
+      const s = await G.state(repo, session.base, path.relative(repo, PROJECT));
       s.project = path.relative(repo, PROJECT) || ".";
       const k = JSON.stringify(s);
       if (k !== gitKey) { gitKey = k; gitState = s; broadcast({ type: "git", git: s }); }
@@ -215,7 +215,7 @@ export async function createStudio({ project, repo = null, base = null, host = "
   return {
     port: PORT, token: TOKEN, project: PROJECT, repo, origin,
     url: origin + "/studio/" + (TOKEN ? "?k=" + TOKEN : ""),
-    git: () => (repo ? G.state(repo, session.base) : null),
+    git: () => (repo ? G.state(repo, session.base, path.relative(repo, PROJECT)) : null),
     notify: (ev) => broadcast(ev),
     close: () => new Promise((ok) => { clearInterval(gitTimer); clearInterval(ping); watcher.close(); for (const c of clients) c.end(); server.close(() => ok()); server.closeAllConnections?.(); }),
   };

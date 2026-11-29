@@ -277,7 +277,9 @@ a branch is a Contents write.
 ### Claude's side (`src/mcp.mjs`)
 
 `scrubline_open` takes `mode: "local" | "github"`; the default is `github` in cloud sessions (`CLAUDE_CODE_REMOTE=true`)
-or with `SCRUBLINE_MODE=github`. In GitHub mode it stays on the session's branch (unless that's the default branch),
+or with `SCRUBLINE_MODE=github`. In either mode the session branch is Scrubline's own `scrubline/<project>` (any `branch`
+passed must start with `scrubline/`; the default branch and every other branch are refused), checkpoints commit only the
+project's folder, and a clone Scrubline makes itself checks out only that folder (README, "What Scrubline touches"). It
 registers the JSON merge driver (`src/merge-json.mjs`, in `.git/config` and `.git/info/attributes` only), pushes, and
 returns the broker link. Reads sync the branch first (`git fetch` + `merge --autostash`, keeping uncommitted work);
 replies and overrides are committed and pushed on their own; `scrubline_checkpoint` pushes by default.

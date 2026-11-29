@@ -3,7 +3,8 @@
 // the sign-in function).
 //
 //   1. config: vercel.json, hosted/origins.json and the function agree; the hosts keep to their own pages; headers
-//   2. Claude, in a "cloud session" on a pinned branch, opens the session through MCP: pushed, hosted link
+//   2. Claude, in a "cloud session" on its own claude/* branch, opens the session through MCP: Scrubline works on its own
+//      scrubline/* branch (never the session's branch or main), pushes it, and returns the hosted link
 //   3. a viewer who isn't signed in: the film loads in the scenes frame with few API calls, files from raw, no
 //      polling, a "sign in for live updates" note, Refresh works, a media seek is a Range request to raw
 //   4. sign-in with the GitHub App (fake OAuth, PKCE, the token function, a refresh), then the token stays on the
@@ -46,7 +47,7 @@ import { addVertical } from "./formats.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(here, "..");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "scrubline-gh-"));
 const run = (cwd, ...a) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
-const BRANCH = "claude/review-film";
+const BRANCH = "scrubline/review-film";                                  // Scrubline's own branch for this session
 const MP3 = "video/assets/audio/northstar-beat.mp3";
 
 // "GitHub": a bare repo with the film on main
@@ -89,12 +90,12 @@ const labSeed = path.join(tmp, "lab-seed"), labBare = path.join(tmp, "lab.git");
   for (const l of run(labSeed, "for-each-ref", "--format=%(refname:short)", "refs/heads").split("\n")) run(labBare, "branch", "-f", l, run(labSeed, "rev-parse", l));
 }
 
-// the cloud session's clone: origin looks like GitHub, git talks to the bare repo; the session is pinned to BRANCH
+// the cloud session's clone: origin looks like GitHub, git talks to the bare repo; the session itself sits on claude/session
 const film = path.join(tmp, "film");
 run(tmp, "clone", "-q", bare, film);
 for (const [k, v] of [["user.email", "claude@example.com"], ["user.name", "Claude"], ["remote.origin.url", "https://github.com/example/film.git"],
                       [`url.${bare}.insteadOf`, "https://github.com/example/film.git"]]) run(film, "config", k, v);
-run(film, "switch", "-q", "-c", BRANCH);
+run(film, "switch", "-q", "-c", "claude/session");
 
 // fake GitHub; the hosted studio built with a GitHub App configured; the local "Vercel"
 const gh = await fakeGitHub({ owner: "example", repos: { film: bare, empty: emptyBare, lab: labBare, ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((i) => ["demo-" + i, emptyBare])) } });
@@ -159,7 +160,11 @@ try {
   console.log("1 config: vercel.json ↔ origins.json ↔ function ✓ · each host serves only its own pages ✓ · CSP and headers ✓");
 
   // ------------------------------------------------------------------ 2. Claude opens the session
-  const open = json(await call("scrubline_open", { repo: film }));
+  for (const b of ["claude/session", "main"]) {
+    const r = await client.callTool({ name: "scrubline_open", arguments: { repo: film, branch: b } });
+    assert.ok(r.isError && /only edits its own branches|default branch/.test(r.content[0].text), `${b} is refused`);
+  }
+  const open = json(await call("scrubline_open", { repo: film, branch: BRANCH }));
   assert.equal(open.mode, "github"); assert.equal(open.branch.name, BRANCH); assert.equal(open.branch.from, "main");
   assert.equal(run(bare, "rev-parse", `refs/heads/${BRANCH}`), run(film, "rev-parse", "HEAD"), "branch pushed");
   const link = new URL(open.studio_link);
@@ -184,7 +189,7 @@ try {
     assert.ok(!calls.some((c) => /contents|blobs/.test(c.path)), "files and data come from raw, not the API");
     assert.match(await page.textContent("#b-live"), /Sign in for live updates/);
     assert.equal(await page.textContent("#b-account"), "Sign in");
-    const headCalls = () => apiCalls().filter((c) => /\/commits\/claude/.test(c.path)).length;
+    const headCalls = () => apiCalls().filter((c) => /\/commits\/scrubline\/review-film/.test(c.path)).length;
     const h0 = headCalls();
     await page.evaluate(() => { window.dispatchEvent(new Event("focus")); document.dispatchEvent(new Event("visibilitychange")); });
     await sleep(2500);
@@ -384,10 +389,10 @@ try {
     console.log(`  repo view ${repoCalls.length} API calls (${repoCalls.map((c) => c.path.replace(/\?.*/, "").replace("/repos/example/film", "")).join(", ") || "-"}) · branch view ${branchCalls.length}`);
     const labels = await p9.locator(".d-choice b").allTextContents();
     assert.equal(labels[0], "Start a review branch: scrubline/video");
-    assert.ok(labels.includes("claude/review-film") && labels.includes("claude/<b>x</b>") && labels.at(-1) === "main", "session branches and main: " + labels.join(" | "));
+    assert.ok(labels.includes("scrubline/review-film") && labels.includes("claude/<b>x</b>") && labels.at(-1) === "main", "session branches and main: " + labels.join(" | "));
     assert.ok(!(await p9.innerHTML("#d-open")).includes("<b>x</b>"), "a branch name is text, not markup");
     assert.equal(await p9.locator('input[name="d-branch"]:checked').getAttribute("value"), "__review__");
-    assert.match(await p9.textContent(".d-choice:has(input[value='claude/review-film']) span span"), /last commit/);
+    assert.match(await p9.textContent(".d-choice:has(input[value='scrubline/review-film']) span span"), /last commit/);
     assert.ok(!(await p9.isVisible("#d-warn")));
     await p9.click(".d-choice:has(input[value='main'])");
     assert.ok(await p9.isVisible("#d-warn")); assert.match(await p9.textContent("#d-warn"), /committed straight to main/);

@@ -83,57 +83,75 @@ const server = createServer({ name: "scrubline", version: VERSION, instructions:
 server.tool("scrubline_open", {
   title: "Start an editing session",
   description: "Start (or resume) a Scrubline editing session: picks the GitHub repository and the Hyperframes project inside it, switches the working tree to the session branch " +
-    "(creating it from the current branch if needed), and starts the studio. Returns the studio link: give it to the user as is. " +
+    "(scrubline/<project>, created from the current branch if needed), and starts the studio. Returns the studio link: give it to the user as is. " +
+    "Scrubline only writes to its own scrubline/* branch and only commits the project's folder: never the default branch, never other files. " +
     "mode=local: a private studio on this computer (localhost link with the session's secret). " +
     "mode=github (the default in cloud sessions): the branch is pushed and the link opens the hosted studio, which reads the branch from GitHub, so it works in any browser with no checkout; " +
     "the user's comments arrive as commits on the branch and the other tools sync them in. Calling it again with other arguments replaces the session.",
   properties: {
-    repo: { type: "string", description: "The project's repository: a local path inside a git checkout (default: the current project directory), or a GitHub repo as owner/name or URL (cloned to ~/.scrubline/repos if needed)." },
+    repo: { type: "string", description: "The project's repository: a local path inside a git checkout (default: the current project directory), or a GitHub repo as owner/name or URL (cloned to ~/.scrubline/repos if needed, with only the project's folder checked out)." },
     project: { type: "string", description: "Folder of the Hyperframes project, relative to the repo root (only needed when the repo has several; the error lists them)." },
-    branch: { type: "string", description: "Branch for this session's changes. Default: scrubline/<project name> (in github mode: the current branch, unless it's the default branch). An existing branch (local or on origin) is resumed." },
+    branch: { type: "string", description: "Branch for this session's changes; it must start with scrubline/. Default: scrubline/<project name>. An existing branch (local or on origin) is resumed." },
     mode: { type: "string", enum: ["local", "github"], description: `local = a localhost studio on this computer; github = the hosted studio, backed by the branch on GitHub. Default here: ${DEFAULT_MODE}${CLOUD ? " (this is a cloud session)" : ""}.` },
     open_browser: { type: "boolean", description: "Also open the link in the user's browser (default true; never in github mode)." },
   },
 }, async ({ repo, project, branch, mode = DEFAULT_MODE, open_browser = true }) => {
   if (mode !== "local" && mode !== "github") throw new Error(`mode must be "local" or "github"`);
+  if (branch != null) G.checkSessionBranch(branch);                          // only scrubline/* (the rest of the repo is off limits)
   // 1. the repository
-  let dir, cloned = false;
+  let dir, cloned = false, root, proj, br = null, remote = null;
   const gh = repo ? G.parseRepoRef(repo) : null;
-  if (gh) { dir = await G.cloneOrFetch(gh); cloned = true; }
-  else dir = path.resolve(repo || process.env.CLAUDE_PROJECT_DIR || process.cwd());
-  if (!fs.existsSync(dir)) throw new Error(`No such folder: ${dir}`);
-  const root = await G.repoRoot(dir);
-
-  // 2. the project inside it
-  let proj;
-  if (project) proj = path.resolve(root || dir, project);
-  else if (isProject(dir)) proj = dir;
-  else {
-    const found = findProjects(root || dir);
-    if (!found.length) throw new Error(`No Hyperframes project found in ${root || dir} (looked for an index.html with data-composition-id="main", up to 3 folders deep). Pass project, or create one (npx hyperframes init).`);
-    if (found.length > 1) throw new Error(`This repo has ${found.length} Hyperframes projects; pass project as one of: ${found.map((f) => f || ".").join(", ")}`);
-    proj = path.join(root || dir, found[0]);
+  if (gh) {
+    // A clone Scrubline makes: partial, and only the project's folder is ever checked out (see G.cloneOrFetch).
+    root = dir = await G.cloneOrFetch(gh); cloned = true;
+    const def = await G.defaultBranch(root);
+    // where the project is: the session branch if it's on GitHub already, the default branch, then the newest session branches
+    const others = ((await G.git(root, ["for-each-ref", "--sort=-committerdate", "--format=%(refname)", "refs/remotes/origin/scrubline", "refs/remotes/origin/claude"], { allowFail: true })) || "").split("\n").filter(Boolean);
+    const refs = [...new Set([branch && `refs/remotes/origin/${branch}`, `refs/remotes/origin/${def}`, ...others].filter(Boolean))];
+    let at = null, rel = null, seen = [];
+    for (const ref of refs) {
+      if (!(await G.git(root, ["rev-parse", "--verify", "--quiet", ref], { allowFail: true }))) continue;
+      const list = await G.projectsAt(root, ref);
+      seen.push(...list);
+      if (project != null) { const want = String(project).replace(/^\/+|\/+$/g, "").replace(/^\.$/, ""); if (list.includes(want)) { at = ref; rel = want; break; } }
+      else if (list.length === 1) { at = ref; rel = list[0]; break; }
+      else if (list.length > 1) throw new Error(`${gh.owner}/${gh.name} has ${list.length} Hyperframes projects; pass project as one of: ${list.map((f) => f || ".").join(", ")}`);
+    }
+    if (at === null) throw new Error(project != null ? `No Hyperframes project at ${project} in ${gh.owner}/${gh.name}${seen.length ? ` (found: ${[...new Set(seen)].map((f) => f || ".").join(", ")})` : ""}.` : `No Hyperframes project found in ${gh.owner}/${gh.name} (on ${def} or its scrubline/* and claude/* branches).`);
+    const session = G.checkSessionBranch(branch || "scrubline/" + G.slug(rel ? rel.split("/").pop() : gh.name), def);
+    const done = await G.sparseCheckout(root, rel, session, at);
+    await G.git(root, ["branch", "-D", def], { allowFail: true });          // Scrubline's own clone keeps no local default branch, only origin's
+    br = { branch: session, base: def, created: done.created };
+    proj = rel ? path.join(root, rel) : root;
+  } else {
+    dir = path.resolve(repo || process.env.CLAUDE_PROJECT_DIR || process.cwd());
+    if (!fs.existsSync(dir)) throw new Error(`No such folder: ${dir}`);
+    root = await G.repoRoot(dir);
+    // 2. the project inside it
+    if (project) proj = path.resolve(root || dir, project);
+    else if (isProject(dir)) proj = dir;
+    else {
+      const found = findProjects(root || dir);
+      if (!found.length) throw new Error(`No Hyperframes project found in ${root || dir} (looked for an index.html with data-composition-id="main", up to 3 folders deep). Pass project, or create one (npx hyperframes init).`);
+      if (found.length > 1) throw new Error(`This repo has ${found.length} Hyperframes projects; pass project as one of: ${found.map((f) => f || ".").join(", ")}`);
+      proj = path.join(root || dir, found[0]);
+    }
   }
   if (!isProject(proj)) throw new Error(`${proj} is not a Hyperframes project (no index.html with data-composition-id="main").`);
 
-  // 3. the branch
-  let br = null, remote = null;
-  const fallback = "scrubline/" + G.slug(path.basename(proj === root ? root : proj));
+  // 3. the branch: always a scrubline/* branch (local or github mode)
   if (mode === "github") {
     if (!root) throw new Error(`GitHub mode needs a git repository with a GitHub remote, and ${proj} isn't in one. Use mode "local", or push the project to GitHub first.`);
     remote = G.parseGitHub(await G.git(root, ["config", "--get", "remote.origin.url"], { allowFail: true }));
     if (!remote) throw new Error(`GitHub mode needs the repo's origin to be on GitHub (${root} has ${(await G.git(root, ["config", "--get", "remote.origin.url"], { allowFail: true })) || "no origin"}). Use mode "local".`);
-    if (!branch) {                                                        // cloud sessions are often pinned to the branch they're on: stay there
-      const cur = await G.git(root, ["branch", "--show-current"], { allowFail: true });
-      branch = cur && cur !== await G.defaultBranch(root) ? cur : fallback;
-    }
   }
-  if (root) br = await G.ensureBranch(root, branch || fallback);
+  if (root && !br) br = await G.ensureBranch(root, branch || "scrubline/" + G.slug(path.basename(proj === root ? root : proj)));
+  const scope = root ? path.relative(root, proj).split(path.sep).join("/") || "." : null;   // what Scrubline commits: the project's folder only
 
   // 4. the studio (replacing any earlier one)
   if (S?.studio) await S.studio.close();
   const studio = await createStudio({ project: proj, repo: root, base: br?.base || null, port: +(process.env.SCRUBLINE_PORT || 4317), log: (m) => process.stderr.write(m + "\n") });
-  S = { studio, origin: studio.origin, token: studio.token, url: studio.url, repo: root, project: proj, branch: br?.branch || null, base: br?.base || null };
+  S = { studio, origin: studio.origin, token: studio.token, url: studio.url, repo: root, project: proj, branch: br?.branch || null, base: br?.base || null, scope };
   S.mode = mode;
   if (mode === "github") {
     await G.installMergeDriver(root, proj, MERGE_DRIVER);
@@ -148,7 +166,7 @@ server.tool("scrubline_open", {
       tell_the_user: `Your Scrubline studio: ${S.url}\nIt opens in any browser and reads the branch ${br.branch} from GitHub, so you don't need a checkout. ` +
         `To comment (and to open a private repo), press Sign in and sign in with GitHub (the first time, GitHub asks which repositories the Scrubline app may use: include ${remote.owner}/${remote.name}). ` +
         `Not signed in, a public repo still opens, but only updates when you come back to the tab or press Refresh.`,
-      repo: root, ...(cloned ? { cloned_to: root, note: "Edit the files under cloned_to (absolute paths)." } : {}),
+      repo: root, ...(cloned ? { cloned_to: root, note: "Edit the files under cloned_to (absolute paths). Only the project's folder is checked out there." } : {}),
       project: proj, project_in_repo: inRepo,
       branch: { name: br.branch, from: br.base, created: br.created, pushed: true },
       git: summary(g),
@@ -164,7 +182,7 @@ server.tool("scrubline_open", {
     tell_the_user: `Your Scrubline studio is ready: ${studio.url}  (private: it only opens on this computer, and the link is the key, so don't share it)` +
       (CLOUD ? ". Note: this is a cloud session, so a localhost link won't open on your computer; mode \"github\" gives a link that does." : ""),
     opened_in_browser: !!opened,
-    repo: root, ...(cloned ? { cloned_to: root, note: "Edit the files under cloned_to (absolute paths)." } : {}),
+    repo: root, ...(cloned ? { cloned_to: root, note: "Edit the files under cloned_to (absolute paths). Only the project's folder is checked out there." } : {}),
     project: proj, project_in_repo: root ? path.relative(root, proj) || "." : null,
     branch: br ? { name: br.branch, from: br.base, created: br.created } : "not a git repo: changes are live in the studio but there's no branch to sync",
     git: summary(g),
@@ -184,7 +202,8 @@ server.tool("scrubline_status", {
 server.tool("scrubline_checkpoint", {
   title: "Commit a checkpoint",
   description: "Commit everything changed in the repo on the session branch (your edits plus the user's studio edits and comments), so it shows in the studio's Branch panel. " +
-    "Optionally push the branch to GitHub so it can be reviewed or opened as a pull request (in github mode it pushes by default, because the hosted studio reads the branch from GitHub). Use a short message that says what changed and why.",
+    "Optionally push the branch to GitHub so it can be reviewed or opened as a pull request (in github mode it pushes by default, because the hosted studio reads the branch from GitHub). Use a short message that says what changed and why. " +
+    "Only the project's folder is committed; changes anywhere else in the repo are left as they are and listed under outside_project.",
   properties: { message: { type: "string", description: "Commit message" }, push: { type: "boolean", description: "Push the branch to origin afterwards (default: false in local mode, true in github mode)" } },
   required: ["message"],
 }, async ({ message, push }) => {
@@ -194,12 +213,15 @@ server.tool("scrubline_checkpoint", {
   const cur = await G.git(s.repo, ["branch", "--show-current"], { allowFail: true });
   if (s.branch && cur !== s.branch) throw new Error(`The working tree is on ${cur || "a detached HEAD"}, not the session branch ${s.branch}. Switch back (git switch ${s.branch}) or call scrubline_open again.`);
   await syncIn(true);
-  const commit = await G.commitAll(s.repo, message);
+  if (s.branch) G.checkSessionBranch(s.branch, s.base);                    // belt and braces: never commit anywhere else
+  const commit = await G.commitPaths(s.repo, [s.scope || "."], message);
+  const outside = await G.changedOutside(s.repo, s.scope);
   let pushed = null;
   if (push) pushed = GH() ? await G.pushSynced(s.repo, s.branch) : await G.push(s.repo);
   const g = await s.studio.git();
   s.studio.notify({ type: "git", git: { ...g, project: path.relative(s.repo, s.project) || "." } });
-  return text({ commit: commit || "nothing to commit", pushed: pushed ? `origin/${pushed}` : false, git: summary(g) });
+  return text({ commit: commit || "nothing to commit", pushed: pushed ? `origin/${pushed}` : false, git: summary(g),
+    ...(outside.length ? { outside_project: outside, note: `Not committed: ${outside.length} change${outside.length === 1 ? "" : "s"} outside ${s.scope}/. Scrubline only commits the video project.` } : {}) });
 });
 
 server.tool("scrubline_close", {

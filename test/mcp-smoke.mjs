@@ -1,6 +1,8 @@
 // End-to-end smoke test, driving the MCP server the way Claude does, with the official MCP client.
 // Local mode (GitHub mode has its own test: test/github-mode.mjs). It copies the sample project into a throwaway git repo (so your checkout's branch is never touched), then:
 // opens a session → checks the private link → reads comments → grabs a frame → edits → replies → checkpoints → closes.
+// The repo also holds code that isn't the video (app/, .env): Scrubline must never commit it, write to main or any branch
+// but its own scrubline/* one, and a clone it makes itself checks out only the video's folder.
 //
 //   npm run smoke  [-- out.png]
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -20,14 +22,20 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "scrubline-smoke-"));
 const repo = path.join(tmp, "film");
 fs.cpSync(path.join(here, "..", "examples", "northstar-launch"), path.join(repo, "video"), { recursive: true });
 addVertical(path.join(repo, "video"));                                   // a second format, to check the format switch
+fs.mkdirSync(path.join(repo, "app"), { recursive: true });                 // the rest of the repo: not Scrubline's business
+fs.writeFileSync(path.join(repo, "app", "server.js"), "// the product's code\n"); fs.writeFileSync(path.join(repo, ".env"), "API_KEY=not-for-scrubline\n");
 const sh = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8" }).trim();
 sh("init", "-q", "-b", "main"); sh("config", "user.email", "smoke@example.com"); sh("config", "user.name", "Smoke");
 sh("remote", "add", "origin", "https://github.com/example/film.git");
 sh("add", "-A"); sh("commit", "-qm", "initial");
+// "GitHub" for the clone check at the end: the same repo, bare; example/film's URLs point at it (for the MCP server only)
+const bare = path.join(tmp, "film.git"); execFileSync("git", ["clone", "-q", "--bare", repo, bare]);
+const toBare = { GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: `url.${bare}.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/example/film.git",
+  GIT_CONFIG_KEY_1: `url.${bare}.insteadOf`, GIT_CONFIG_VALUE_1: "git@github.com:example/film.git" };
 
 const client = new Client({ name: "scrubline-smoke", version: "0.0.1" });
 await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(here, "..", "src", "mcp.mjs")],
-  env: { ...process.env, CLAUDE_CODE_REMOTE: "", SCRUBLINE_MODE: "local", SCRUBLINE_PORT: "4391", SCRUBLINE_HOME: tmp }, stderr: "inherit" }));
+  env: { ...process.env, CLAUDE_CODE_REMOTE: "", SCRUBLINE_MODE: "local", SCRUBLINE_PORT: "4391", SCRUBLINE_HOME: tmp, ...toBare }, stderr: "inherit" }));
 const call = async (name, args = {}) => {
   const r = await client.callTool({ name, arguments: args });
   if (r.isError) throw new Error(`${name}: ${r.content[0].text}`);
@@ -42,6 +50,12 @@ try {
   const noSession = await client.callTool({ name: "scrubline_comments", arguments: {} });
   assert.ok(noSession.isError && /scrubline_open/.test(noSession.content[0].text), "tools need a session first");
 
+  // only scrubline/* branches: never main, never another branch
+  for (const bad of ["main", "claude/session", "feature/x"]) {
+    const r = await client.callTool({ name: "scrubline_open", arguments: { repo, branch: bad, open_browser: false } });
+    assert.ok(r.isError && /only edits its own branches/.test(r.content[0].text), `branch ${bad} is refused`);
+  }
+  assert.equal(sh("branch", "--show-current"), "main", "a refused open doesn't touch the working tree");
   const open = json(await call("scrubline_open", { repo, open_browser: false }));
   assert.equal(open.mode, "local");
   console.log("open:", open.branch.name, "from", open.branch.from, "·", open.project_in_repo, "·", open.studio_link.replace(/k=.*/, "k=…"));
@@ -117,13 +131,37 @@ try {
   const st = json(await call("scrubline_status"));
   assert.ok(st.git.uncommitted >= 1, "edit is visible as uncommitted");
   console.log("status:", st.git.branch, "·", st.git.uncommitted, "uncommitted");
+  // a change outside the project: never committed by Scrubline, and not shown as part of the session
+  fs.appendFileSync(path.join(repo, "app", "server.js"), "// work in progress, not the video's\n");
+  fs.writeFileSync(path.join(repo, "app", "notes.txt"), "draft\n");
   const cp = json(await call("scrubline_checkpoint", { message: "Smoke: retime the first card" }));
   assert.equal(cp.git.uncommitted, 0); assert.equal(cp.git.commits_on_branch, 1);
+  assert.deepEqual(cp.outside_project.sort(), ["app/notes.txt", "app/server.js"]);
+  assert.deepEqual(sh("show", "--name-only", "--format=", "HEAD").split("\n").filter((f) => !f.startsWith("video/")), [], "the commit only touches video/");
+  assert.match(sh("status", "--porcelain", "--", "app"), /app\/server\.js/, "the outside change is still there, uncommitted");
+  assert.equal(sh("rev-parse", "main"), sh("rev-parse", "scrubline/video~1"), "main never moved");
   assert.match(cp.git.links.compare, /github\.com\/example\/film\/compare\/main\.\.\.scrubline\/video/);
   console.log("checkpoint:", cp.commit.short, cp.commit.subject, "·", cp.git.commits_on_branch, "commit on branch");
 
   const g = await (await fetch(origin + "/api/git", { headers: { Cookie: ck } })).json();
   assert.equal(g.commits[0].subject, "Smoke: retime the first card");
+
+  console.log("scope: refuses main/claude/feature branches ✓ · commits only video/ (app/ left alone, listed) ✓ · main untouched ✓");
+
+  // a clone Scrubline makes (owner/name): partial, and only the video's folder is checked out
+  const c = json(await call("scrubline_open", { repo: "example/film", open_browser: false }));
+  const cloned = c.cloned_to;
+  assert.equal(c.branch.name, "scrubline/video"); assert.equal(c.branch.from, "main"); assert.equal(c.project_in_repo, "video");
+  const top = fs.readdirSync(cloned).filter((f) => f !== ".git").sort();
+  assert.deepEqual(top, ["video"], "only the project's folder is on disk: " + top.join(", "));
+  assert.ok(fs.existsSync(path.join(cloned, "video", "index.html")) && !fs.existsSync(path.join(cloned, ".env")) && !fs.existsSync(path.join(cloned, "app")));
+  assert.equal(execFileSync("git", ["-C", cloned, "branch", "--show-current"], { encoding: "utf8" }).trim(), "scrubline/video");
+  assert.equal(execFileSync("git", ["-C", cloned, "branch", "--list", "main"], { encoding: "utf8" }).trim(), "", "no local main branch in the clone");
+  fs.appendFileSync(path.join(cloned, "video", "compositions", "01-title.html"), "\n<!-- from the clone -->\n");
+  const cc = json(await call("scrubline_checkpoint", { message: "Smoke: an edit in the sparse clone" }));
+  assert.ok(cc.commit.short); assert.equal(cc.git.uncommitted, 0);
+  assert.deepEqual(fs.readdirSync(cloned).filter((f) => f !== ".git").sort(), ["video"], "still only the video's folder");
+  console.log("clone: owner/name → only video/ checked out (no app/, no .env, no local main) ✓ · checkpoint in the clone ✓");
 
   console.log("close:", (await call("scrubline_close")).content[0].text);
   assert.ok(await fetch(origin + "/api/project").then(() => false, () => true), "studio is down after close");

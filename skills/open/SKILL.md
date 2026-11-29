@@ -29,8 +29,9 @@ There are two modes (`scrubline_open` picks one; pass `mode` only if the user as
 3. **Start the session** with `scrubline_open` (`mcp__plugin_scrubline_scrubline__scrubline_open`), passing `repo`
    and, only if needed, `project`, `branch` and `mode`. If it says the repo has several projects, ask the user which one
    (list the choices it gives you) and call it again.
-   - Local mode's default branch is `scrubline/<project>`. GitHub mode stays on the current branch (cloud sessions
-     are often pinned to the branch they may push to), unless that's the default branch. Opening again resumes.
+   - The session branch is always Scrubline's own: `scrubline/<project>` (or a `branch` you pass, which must start with
+     `scrubline/`). Scrubline refuses `main`, the default branch and any other branch, and only commits the project's
+     folder, so the rest of the repository (which may hold sensitive code) is never written to. Opening again resumes.
    - If the user wants a fresh branch for a new round of work, pass `branch` (e.g. `scrubline/<project>-v2`).
 4. **Give the user the link** from `studio_link`, exactly as returned, in its own line, with `tell_the_user`:
    - local: it's private, it only opens on this computer and the link is the key, so they shouldn't share it.

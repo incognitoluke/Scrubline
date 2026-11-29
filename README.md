@@ -32,15 +32,24 @@ Then, in Claude Code, inside your video project's repository:
 
 Or just ask: *"Open this project in Scrubline."* Claude then does the following:
 
-1. Finds the Hyperframes project in the repository. You can name another repo instead: a local path, `owner/name` or a GitHub URL (it's cloned to `~/.scrubline/repos/`).
-2. Switches the working tree to the session branch `scrubline/<project>`, creating it from your current branch. Reopening later resumes the same branch.
+1. Finds the Hyperframes project in the repository. You can name another repo instead: a local path, `owner/name` or a GitHub URL (it's cloned to `~/.scrubline/repos/` with only the project's folder checked out).
+2. Switches the working tree to the session branch `scrubline/<project>`, creating it from your current branch. Reopening later resumes the same branch. Scrubline only ever writes to its own `scrubline/*` branch, never to `main` or any other branch, and only commits the project's folder (see [What Scrubline touches](#what-scrubline-touches)).
 3. Starts the studio and gives you its link, for example `http://localhost:4317/studio/?k=…`. The link also opens in your browser.
 
-In a cloud session (Claude Code on the web, or any remote machine), step 2 stays on the branch the session works on, pushes it, and step 3 gives you the hosted studio's link instead: see [GitHub mode](#github-mode-cloud-sessions).
+In a cloud session (Claude Code on the web, or any remote machine), step 2 also pushes the `scrubline/<project>` branch, and step 3 gives you the hosted studio's link instead: see [GitHub mode](#github-mode-cloud-sessions).
 
 From there, ask for changes, or leave comments on the frame (press C, then click) and run `/scrubline:review`. Claude fixes each comment in the source, checks the frame, replies on the comment, and commits the round to the branch (`scrubline_checkpoint`). The studio follows all of it live: edits reload the picture, and commits show up in the **Branch** tab. When you're happy, ask Claude to push the branch and open a pull request.
 
 The plugin has no npm dependencies. Node 20+ and `git` are all it needs. To grab frames (`scrubline_frame`), Claude also needs Playwright with Chromium: run `npm i playwright && npx playwright install chromium` in this folder or in your project.
+
+### What Scrubline touches
+
+Your repository may hold code that has nothing to do with the video. Scrubline keeps to the video:
+
+- **One branch.** It only writes to its own `scrubline/*` branch (`scrubline/<project>` unless you name another `scrubline/…` branch). It refuses `main`, the default branch and any other branch, and it never pushes anything else. The default branch is only read, as the base to compare with.
+- **One folder.** `scrubline_checkpoint` commits only the project's folder. Changes anywhere else in the repo are left uncommitted and listed back to Claude as `outside_project`. The studio's Branch tab only lists the project's uncommitted files.
+- **Clones it makes itself** (`repo: "owner/name"`) are partial (`--filter=blob:none`) and sparse: Scrubline finds the project from git's trees and checks out only its folder, so the rest of the repo never lands on disk, and keeps no local copy of the default branch.
+- If you open a checkout you already have, the files are yours: Scrubline doesn't hide them, it just doesn't commit or push them.
 
 ### Privacy
 
@@ -54,7 +63,7 @@ The plugin has no npm dependencies. Node 20+ and `git` are all it needs. To grab
 
 When Claude Code isn't on your computer, a localhost studio can't reach you. In GitHub mode the branch on GitHub is the meeting point instead (full spec: [`docs/github-mode.md`](docs/github-mode.md)):
 
-- `scrubline_open` (GitHub mode is its default when `CLAUDE_CODE_REMOTE=true`; or pass `mode: "github"`) stays on the session's branch, pushes it, and returns a link to the **hosted studio**: `https://scrubline.video/?repo=owner/name&branch=…&project=…`.
+- `scrubline_open` (GitHub mode is its default when `CLAUDE_CODE_REMOTE=true`; or pass `mode: "github"`) works on the `scrubline/<project>` branch, pushes it, and returns a link to the **hosted studio**: `https://scrubline.video/?repo=owner/name&branch=…&project=…`.
 - Or just open **https://scrubline.video** and sign in: the dashboard lists the repositories you can open, finds each one's Hyperframes projects (on the default branch, or on the `claude/*` and `scrubline/*` branches where Claude builds them), and lets you start a review branch (`scrubline/<project>`, from the branch the project is on) or pick an existing one, then opens the studio. Your last five sessions are one tap away, and the studio's **← Projects** goes back. It works on a phone.
 - The hosted studio is static pages on Vercel. It reads the project from that branch on GitHub, and a service worker serves the project's files, so the film plays exactly as it does locally. It follows the branch: when Claude pushes, it reloads on the new commit, downloading only the files that changed.
 - **Your GitHub sign-in never meets the project's code.** The page you open (`scrubline.video`) holds the token and runs nothing from the repo; the studio and the project's scenes run in a sandboxed frame on a second origin (`scenes.scrubline.video`) that asks the page for files and can only write comments and studio edits on this branch.
@@ -143,7 +152,7 @@ Or register it without the env vars and let Claude start sessions with `scrublin
 |---|---|
 | `scrubline_open` | start or resume a session: repo (path, `owner/name` or URL), project, branch, mode (`local` or `github`); returns the studio link |
 | `scrubline_status` | the link again, the branch, its commits and uncommitted files |
-| `scrubline_checkpoint` | commit everything on the session branch, and push it (optional in local mode, default in github mode) |
+| `scrubline_checkpoint` | commit the project's folder on the session branch, and push it (optional in local mode, default in github mode); changes elsewhere are left alone and listed |
 | `scrubline_close` | stop the studio (the branch stays) |
 | `scrubline_project` | formats, sizes, scenes with start, end and source file |
 | `scrubline_comments` | open (or all) comments: timecode, scene, element, point, text, replies |
