@@ -157,8 +157,7 @@ The demo runs the whole studio with your edits and comments saved in the viewer'
 ## Repository layout
 
 ```
-.claude-plugin/       plugin + marketplace manifests
-.mcp.json             the plugin's MCP server
+.claude-plugin/       plugin + marketplace manifests (plugin.json also declares the MCP server)
 skills/open/          /scrubline:open, which starts a session
 skills/review/        /scrubline:review, which works through the comments
 src/mcp.mjs           MCP server for Claude (sessions, branch, comments, frames)

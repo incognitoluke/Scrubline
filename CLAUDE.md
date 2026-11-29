@@ -4,7 +4,7 @@ Scrubline is a live timeline studio for Hyperframes video projects, packaged as 
 Read `README.md` first.
 
 ## Layout
-- `.claude-plugin/`, `.mcp.json`, `skills/`: the plugin (marketplace and plugin manifests, MCP server config, and the `/scrubline:open` and `/scrubline:review` skills). Validate with `claude plugin validate .`.
+- `.claude-plugin/`, `skills/`: the plugin (marketplace and plugin manifests, with the MCP server declared in `plugin.json`, and the `/scrubline:open` and `/scrubline:review` skills). Validate with `claude plugin validate .`. Don't add a root `.mcp.json`: Claude Code would load it as project config, where `${CLAUDE_PLUGIN_ROOT}` is unset.
 - `src/mcp.mjs`: MCP tools (`scrubline_open`, `scrubline_status`, `scrubline_checkpoint`, `scrubline_close`, `scrubline_project`, `scrubline_comments`, `scrubline_frame`, `scrubline_reply`, `scrubline_overrides`, `scrubline_set_override`). `scrubline_open` starts the studio in-process. Without a session, `SCRUBLINE_URL` and `SCRUBLINE_TOKEN` attach the tools to a studio started with `npm start`.
 - `src/mcp-stdio.mjs`: a minimal MCP stdio server. The plugin runs from a checkout without `npm install`, so the runtime must stay dependency-free.
 - `src/studio.mjs`: `createStudio()`. It serves the API (`/api/project`, `/api/session`, `/api/git`, `/api/assets`, `/api/overrides`, `/api/comments`, `/api/events` SSE), the project and the UI. It watches files, polls git, and enforces access (127.0.0.1, loopback `Host`, session token as a cookie, bearer header or `?k=`).

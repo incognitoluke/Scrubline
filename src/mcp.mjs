@@ -4,7 +4,7 @@
 // (scrubline/<project>), and starts a private studio on this computer: the link only works on localhost, with the
 // session's secret. Claude edits files on that branch; the studio follows every edit, commit and push live.
 //
-// As a Claude Code plugin this starts automatically (see .mcp.json). Without the plugin:
+// As a Claude Code plugin this starts automatically (declared in .claude-plugin/plugin.json). Without the plugin:
 //   claude mcp add scrubline -- node /absolute/path/to/scrubline/src/mcp.mjs
 // To drive a studio you started yourself with `npm start`, set SCRUBLINE_URL and SCRUBLINE_TOKEN (printed by npm start).
 // No dependencies (Playwright is optional, for scrubline_frame).
