@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bake Cue studio edits (overrides.json) into a render-ready copy of a hand-written project.
+"""Bake Scrubline studio edits (overrides.json) into a render-ready copy of a hand-written project.
 
     python3 tools/bake.py examples/northstar-launch            -> examples/northstar-launch/dist/
     cd examples/northstar-launch/dist && npx hyperframes render
@@ -12,7 +12,7 @@ import os, re, shutil, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import overrides  # noqa: E402
 
-SKIP = {"dist", ".cue", "node_modules", ".hyperframes", "renders", ".git"}
+SKIP = {"dist", ".scrubline", "node_modules", ".hyperframes", "renders", ".git"}
 
 def main():
     if len(sys.argv) < 2:

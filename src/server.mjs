@@ -1,8 +1,8 @@
-// Cue studio server: serves an HTML-video project (Hyperframes) + the studio UI, stores overrides and
+// Scrubline studio server: serves an HTML-video project (Hyperframes) + the studio UI, stores overrides and
 // timecode comments, and pushes live-reload events when project files change (Claude's edits or yours).
 //
 //   npm start                                        (project = examples/northstar-launch)
-//   CUE_PROJECT=/path/to/project PORT=4317 npm start
+//   SCRUBLINE_PROJECT=/path/to/project PORT=4317 npm start
 //
 // No dependencies beyond Node 20+.
 import http from "node:http";
@@ -12,13 +12,13 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const PROJECT = path.resolve(process.env.CUE_PROJECT || path.join(HERE, "..", "examples", "northstar-launch"));
+const PROJECT = path.resolve(process.env.SCRUBLINE_PROJECT || path.join(HERE, "..", "examples", "northstar-launch"));
 const PORT = +(process.env.PORT || 4317);
 const UI = path.join(HERE, "..", "public");
 const OVERRIDES = path.join(PROJECT, "overrides.json");          // applied live by the studio and at build time by the generators
-const CUE_DIR = path.join(PROJECT, ".cue");
-const COMMENTS = path.join(CUE_DIR, "comments.json");
-fs.mkdirSync(CUE_DIR, { recursive: true });
+const SCRUBLINE_DIR = path.join(PROJECT, ".scrubline");
+const COMMENTS = path.join(SCRUBLINE_DIR, "comments.json");
+fs.mkdirSync(SCRUBLINE_DIR, { recursive: true });
 if (!fs.existsSync(OVERRIDES)) fs.writeFileSync(OVERRIDES, JSON.stringify({ text: {}, styles: {}, tokens: {} }, null, 2) + "\n");
 if (!fs.existsSync(COMMENTS)) fs.writeFileSync(COMMENTS, "[]\n");
 
@@ -131,4 +131,4 @@ http.createServer(async (req, res) => {
     if (p.startsWith("/studio/")) { const f = inside(UI, p.slice("/studio".length)); return f ? serveFile(req, res, f) : send(res, 403, {}); }
     const f = inside(PROJECT, p); return f ? serveFile(req, res, f) : send(res, 403, {});
   } catch (e) { send(res, 500, { error: String(e.message || e) }); }
-}).listen(PORT, () => console.log(`Cue studio · ${PROJECT}\n  http://localhost:${PORT}/studio/`));
+}).listen(PORT, () => console.log(`Scrubline studio · ${PROJECT}\n  http://localhost:${PORT}/studio/`));

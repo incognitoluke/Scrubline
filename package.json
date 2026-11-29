@@ -1,5 +1,5 @@
 {
-  "name": "cue-studio",
+  "name": "scrubline-studio",
   "version": "0.1.0",
   "private": true,
   "description": "A live, layered timeline studio for code-built video (Hyperframes), with an MCP server so Claude can read your comments, grab frames and make the edits.",

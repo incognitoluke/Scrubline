@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Package a static, hostable demo of the Cue studio for one project (no server needed).
+"""Package a static, hostable demo of the Scrubline studio for one project (no server needed).
 
-    python3 tools/stage_demo.py examples/northstar-launch OUT_DIR     ->  OUT_DIR/cue.html + files
+    python3 tools/stage_demo.py examples/northstar-launch OUT_DIR     ->  OUT_DIR/scrubline.html + files
 
-The demo runs the full studio with window.CUE_STATIC = true: project data comes from frozen JSON, and edits
+The demo runs the full studio with window.SCRUBLINE_STATIC = true: project data comes from frozen JSON, and edits
 and comments are saved in the viewer's browser. Live reload and the MCP server need the real server.
 Each format's index.html and compositions/ go under f-<format>/; every other project file keeps its path,
 because compositions reference assets relative to the page.
@@ -12,7 +12,7 @@ import json, os, re, shutil, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
-SKIP = {"dist", ".cue", "node_modules", ".hyperframes", "renders", ".git"}
+SKIP = {"dist", ".scrubline", "node_modules", ".hyperframes", "renders", ".git"}
 
 def formats(project):
     out = []
@@ -72,15 +72,15 @@ def main():
         try: return json.load(open(os.path.join(project, name)))
         except (OSError, ValueError): return dflt
     json.dump(load("overrides.json", {"text": {}, "styles": {}, "tokens": {}, "timing": {}}), open(os.path.join(out, "api", "overrides.json"), "w"))
-    json.dump(load(os.path.join(".cue", "comments.json"), []), open(os.path.join(out, "api", "comments.json"), "w"))
+    json.dump(load(os.path.join(".scrubline", "comments.json"), []), open(os.path.join(out, "api", "comments.json"), "w"))
     page = open(os.path.join(REPO, "public", "index.html"), encoding="utf-8").read()
     body = re.search(r"<body>(.*)</body>", page, re.S).group(1).replace(
-        '<script src="/studio/app.js"></script>', '<script>window.CUE_STATIC = true;</script>\n<script src="studio/app.js"></script>')
-    open(os.path.join(out, "cue.html"), "w", encoding="utf-8").write(
+        '<script src="/studio/app.js"></script>', '<script>window.SCRUBLINE_STATIC = true;</script>\n<script src="studio/app.js"></script>')
+    open(os.path.join(out, "scrubline.html"), "w", encoding="utf-8").write(
         '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        '<title>Cue Studio</title>\n<link rel="stylesheet" href="studio/app.css" data-cue-ui>\n</head><body>' + body + "</body></html>\n")
+        '<title>Scrubline Studio</title>\n<link rel="stylesheet" href="studio/app.css" data-scrubline-ui>\n</head><body>' + body + "</body></html>\n")
     n = sum(len(fs) for _, _, fs in os.walk(out))
-    print(f"{n} files -> {os.path.join(out, 'cue.html')}")
+    print(f"{n} files -> {os.path.join(out, 'scrubline.html')}")
 
 if __name__ == "__main__":
     main()

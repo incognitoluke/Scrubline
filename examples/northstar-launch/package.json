@@ -1,7 +1,7 @@
 {
   "name": "northstar-launch",
   "private": true,
-  "description": "Sample project for Cue: a 10-second launch film for a fictional company.",
+  "description": "Sample project for Scrubline: a 10-second launch film for a fictional company.",
   "type": "module",
   "scripts": {
     "check": "npx --yes hyperframes@0.9.104 check",

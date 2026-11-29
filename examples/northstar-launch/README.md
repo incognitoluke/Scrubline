@@ -1,6 +1,6 @@
 # Northstar launch film (sample project)
 
-A 10.2-second, three-scene launch film for **Northstar**, a fictional task-board app. It exists to show Cue working on a
+A 10.2-second, three-scene launch film for **Northstar**, a fictional task-board app. It exists to show Scrubline working on a
 real Hyperframes project; swap in your own brand, copy and footage.
 
 | Scene | Time | What happens |
@@ -11,10 +11,10 @@ real Hyperframes project; swap in your own brand, copy and footage.
 
 - 100 BPM, one beat = 0.6 s. Beat map: `beats/northstar-beat.json`.
 - `assets/audio/northstar-beat.mp3` is a synthesised sample track (generated with ffmpeg), free to reuse.
-- `assets/icons/*.svg` are original sample icons. `assets/brand/tokens.css` holds the brand colours Cue's inspector picks up.
-- Every animated element has a stable `id`; Cue builds its layers from them.
+- `assets/icons/*.svg` are original sample icons. `assets/brand/tokens.css` holds the brand colours Scrubline's inspector picks up.
+- Every animated element has a stable `id`; Scrubline builds its layers from them.
 
 ```bash
 npm run check        # Hyperframes lint + runtime checks
-npm run render       # bakes Cue edits (overrides.json) into dist/, then renders
+npm run render       # bakes Scrubline edits (overrides.json) into dist/, then renders
 ```

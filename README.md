@@ -1,10 +1,10 @@
-# Cue
+# Scrubline
 
 **A live, layered timeline for code-built video, with Claude in the loop.**
 
-Video made as code (HTML, CSS and GSAP timelines, rendered with [Hyperframes](https://hyperframes.heygen.com)) is easy for an AI agent to write and hard for a person to review. Cue gives you a Premiere-style studio over the real project, and gives Claude the same view through MCP:
+Video made as code (HTML, CSS and GSAP timelines, rendered with [Hyperframes](https://hyperframes.heygen.com)) is easy for an AI agent to write and hard for a person to review. Scrubline gives you a Premiere-style studio over the real project, and gives Claude the same view through MCP:
 
-- **The real film, live.** Cue runs the project's actual scenes (fonts, video, 3D, everything), so every frame matches the render. Play, scrub, step by frame or by beat.
+- **The real film, live.** Scrubline runs the project's actual scenes (fonts, video, 3D, everything), so every frame matches the render. Play, scrub, step by frame or by beat.
 - **Layers.** One track per scene, and under it every animated element, built from that scene's own GSAP timeline.
 - **Retime by dragging.** Drag a layer's bars to move all of its animations; moves snap to quarter-beats.
 - **Small edits in place.** Change a layer's text or colour, or the brand colours for the whole film.
@@ -12,12 +12,12 @@ Video made as code (HTML, CSS and GSAP timelines, rendered with [Hyperframes](ht
 - **Live reload.** When Claude (or you) changes project files, the studio follows, keeping the playhead.
 - **Assets panel.** Every file the current scene uses.
 
-![Cue studio](docs/cue-studio.png)
+![Scrubline studio](docs/scrubline-studio.png)
 
 ## Quick start
 
 ```bash
-npm install          # MCP SDK + zod. Playwright is optional (needed for the cue_frame tool)
+npm install          # MCP SDK + zod. Playwright is optional (needed for the scrubline_frame tool)
 npm start            # opens the sample project → http://localhost:4317/studio/
 ```
 
@@ -25,17 +25,17 @@ Then open http://localhost:4317 in your browser (it redirects to the studio).
 
 **Windows:** the helper tools are Python scripts. Where the docs say `python3`, use `python` (or `py`). This includes the sample's `npm run bake` / `npm run render` scripts and `npm run demo`.
 
-Open your own project: `CUE_PROJECT=/path/to/your/project npm start`.
+Open your own project: `SCRUBLINE_PROJECT=/path/to/your/project npm start`.
 
 ### Connect Claude Code
 
 With the studio running:
 
 ```bash
-claude mcp add cue -- node /absolute/path/to/cue/src/mcp.mjs
+claude mcp add scrubline -- node /absolute/path/to/scrubline/src/mcp.mjs
 ```
 
-Then, for example: *"Go through the open Cue comments, fix each one in the source, and reply on it."*
+Then, for example: *"Go through the open Scrubline comments, fix each one in the source, and reply on it."*
 
 ## Studio controls
 
@@ -56,12 +56,12 @@ Then, for example: *"Go through the open Cue comments, fix each one in the sourc
                                                             │
                                          your project on disk (a git repo):
                                          index.html, compositions/*.html, assets/,
-                                         overrides.json, .cue/comments.json
+                                         overrides.json, .scrubline/comments.json
 ```
 
 - **`src/server.mjs`** (no dependencies). It serves the project (with byte ranges, so video seeks) and the studio UI. It stores overrides and comments as JSON files in the project, and streams a live-reload event whenever a project file changes.
 - **`public/app.js`**. It loads the project's own head scripts and styles, mounts each scene's `<template>`, and runs one master clock. It seeks each scene's timeline (`window.__timelines[id]`) and keeps `<video>` and `<audio>` in sync. Layers come from `timeline.getChildren()`: tweens are grouped by their target's id.
-- **`src/mcp.mjs`**. These are Claude's tools (below). `cue_frame` opens the studio's frame mode in headless Chromium and returns a PNG.
+- **`src/mcp.mjs`**. These are Claude's tools (below). `scrubline_frame` opens the studio's frame mode in headless Chromium and returns a PNG.
 - **`overrides.json`** connects your hand edits to the code. The studio applies it live. For rendering, `tools/bake.py` writes a copy of a hand-written project with the edits applied. A generated project instead calls `tools/overrides.py` from its generator, so edits survive regeneration.
 
 ### Overrides
@@ -75,17 +75,17 @@ Then, for example: *"Go through the open Cue comments, fix each one in the sourc
 }
 ```
 
-`timing` keys are `scene:elementId`; values are seconds. Each one shifts every tween whose target is that element or sits inside it. For renders, the bake step adds a small script that applies the shift when the scene registers its timeline. The studio sets `window.__cueLive` so that script stands aside, and nothing moves twice.
+`timing` keys are `scene:elementId`; values are seconds. Each one shifts every tween whose target is that element or sits inside it. For renders, the bake step adds a small script that applies the shift when the scene registers its timeline. The studio sets `window.__scrublineLive` so that script stands aside, and nothing moves twice.
 
 ### MCP tools
 
 | Tool | Purpose |
 |---|---|
-| `cue_project` | formats, sizes, scenes with start, end and source file |
-| `cue_comments` | open (or all) comments: timecode, scene, element, point, text, replies |
-| `cue_frame` | one frame as a PNG, exactly as the studio shows it |
-| `cue_reply` | reply on a comment and (by default) resolve it |
-| `cue_overrides` / `cue_set_override` | read or set text, colour, token and timing edits |
+| `scrubline_project` | formats, sizes, scenes with start, end and source file |
+| `scrubline_comments` | open (or all) comments: timecode, scene, element, point, text, replies |
+| `scrubline_frame` | one frame as a PNG, exactly as the studio shows it |
+| `scrubline_reply` | reply on a comment and (by default) resolve it |
+| `scrubline_overrides` / `scrubline_set_override` | read or set text, colour, token and timing edits |
 
 ### REST API
 
@@ -113,7 +113,7 @@ cd examples/northstar-launch/dist && npx hyperframes render
 ## Hosted demo (no server)
 
 ```bash
-npm run demo        # → demo-build/cue.html + files; host it on any static host
+npm run demo        # → demo-build/scrubline.html + files; host it on any static host
 ```
 
 The demo runs the whole studio with your edits and comments saved in the viewer's browser. Live reload and MCP need the real server.
@@ -138,7 +138,7 @@ examples/northstar-launch/   sample project
 - A tween that animates several layers at once moves with whichever one you drag.
 - Scripted values (3D cameras, counters) show as one layer and can't be dragged yet.
 - One person at a time; the last write wins. Comments are a JSON file in the project, so they're versioned with it.
-- `cue_frame` needs Playwright, and Chromium with WebGL for 3D scenes.
+- `scrubline_frame` needs Playwright, and Chromium with WebGL for 3D scenes.
 - Some static hosts refuse `.glb` 3D models or block `data:` URLs. Serve models in a format your host allows.
 
 ## Roadmap

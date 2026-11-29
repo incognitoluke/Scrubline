@@ -3,63 +3,63 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cue Studio</title>
+  <title>Scrubline Studio</title>
   <!-- Compositions use project-relative paths (assets/...), so the page resolves URLs from the project root. -->
   <base href="/">
-  <link rel="stylesheet" href="/studio/app.css" data-cue-ui>
+  <link rel="stylesheet" href="/studio/app.css" data-scrubline-ui>
   <!-- The project's own scripts and stylesheets (GSAP, three.js, fonts…) are loaded at runtime from its index.html,
        in order, so the studio works with any project and always matches what renders. -->
 </head>
 <body>
-<div class="cue" id="cue">
-  <header class="cue-bar">
-    <div class="cue-brand"><b>Cue</b><span id="cue-project">studio</span></div>
-    <span class="cue-meta" id="cue-meta">Loading…</span>
-    <span class="cue-live" id="cue-live" title="Reloads when project files change">● live</span>
-    <nav class="cue-formats" id="cue-formats" aria-label="Format"></nav>
+<div class="scrubline" id="scrubline">
+  <header class="scrubline-bar">
+    <div class="scrubline-brand"><b>Scrubline</b><span id="scrubline-project">studio</span></div>
+    <span class="scrubline-meta" id="scrubline-meta">Loading…</span>
+    <span class="scrubline-live" id="scrubline-live" title="Reloads when project files change">● live</span>
+    <nav class="scrubline-formats" id="scrubline-formats" aria-label="Format"></nav>
   </header>
 
-  <aside class="cue-assets" aria-label="Assets">
-    <div class="cue-panel-h"><span>Assets</span><label class="cue-check"><input type="checkbox" id="cue-asset-scene" checked> this scene</label></div>
-    <div class="cue-asset-grid" id="cue-assets"></div>
+  <aside class="scrubline-assets" aria-label="Assets">
+    <div class="scrubline-panel-h"><span>Assets</span><label class="scrubline-check"><input type="checkbox" id="scrubline-asset-scene" checked> this scene</label></div>
+    <div class="scrubline-asset-grid" id="scrubline-assets"></div>
   </aside>
 
-  <main class="cue-view" id="cue-view">
-    <div class="cue-frame" id="cue-frame"><div id="stage"></div><div class="cue-pins" id="cue-pins"></div></div>
-    <div class="cue-loading" id="cue-loading">Loading scenes…</div>
-    <div class="cue-compose" id="cue-compose" hidden>
-      <textarea id="cue-compose-text" rows="3" placeholder="What should change here?"></textarea>
-      <div class="cue-row"><span class="cue-small" id="cue-compose-where"></span><button class="cue-btn" id="cue-compose-cancel" type="button">Cancel</button><button class="cue-btn cue-primary" id="cue-compose-send" type="button">Comment</button></div>
+  <main class="scrubline-view" id="scrubline-view">
+    <div class="scrubline-frame" id="scrubline-frame"><div id="stage"></div><div class="scrubline-pins" id="scrubline-pins"></div></div>
+    <div class="scrubline-loading" id="scrubline-loading">Loading scenes…</div>
+    <div class="scrubline-compose" id="scrubline-compose" hidden>
+      <textarea id="scrubline-compose-text" rows="3" placeholder="What should change here?"></textarea>
+      <div class="scrubline-row"><span class="scrubline-small" id="scrubline-compose-where"></span><button class="scrubline-btn" id="scrubline-compose-cancel" type="button">Cancel</button><button class="scrubline-btn scrubline-primary" id="scrubline-compose-send" type="button">Comment</button></div>
     </div>
   </main>
 
-  <aside class="cue-side" aria-label="Inspector and comments">
-    <div class="cue-tabs" role="tablist"><button role="tab" id="cue-tab-insp" aria-selected="true">Inspector</button><button role="tab" id="cue-tab-com" aria-selected="false">Comments <b id="cue-open-n">0</b></button></div>
-    <section id="cue-insp" class="cue-pane"></section>
-    <section id="cue-com" class="cue-pane" hidden></section>
+  <aside class="scrubline-side" aria-label="Inspector and comments">
+    <div class="scrubline-tabs" role="tablist"><button role="tab" id="scrubline-tab-insp" aria-selected="true">Inspector</button><button role="tab" id="scrubline-tab-com" aria-selected="false">Comments <b id="scrubline-open-n">0</b></button></div>
+    <section id="scrubline-insp" class="scrubline-pane"></section>
+    <section id="scrubline-com" class="scrubline-pane" hidden></section>
   </aside>
 
-  <section class="cue-deck" aria-label="Timeline">
-    <div class="cue-transport">
-      <button class="cue-btn cue-primary" id="cue-play" type="button">Play</button>
-      <button class="cue-btn" id="cue-prev" type="button" title="Back one beat (Shift+←)">−1 beat</button>
-      <button class="cue-btn" id="cue-next" type="button" title="Forward one beat (Shift+→)">+1 beat</button>
-      <span class="cue-tc" id="cue-tc">00:00.00</span><span class="cue-small" id="cue-beat"></span>
-      <button class="cue-btn" id="cue-comment-mode" type="button" title="Click the frame to pin a comment (C)">+ Comment</button>
-      <button class="cue-btn" id="cue-fit" type="button" title="Show the whole film">Fit</button>
-      <span class="cue-small cue-hint">Space play · ←/→ frame · Shift ←/→ beat · double-click a scene to zoom · C comment</span>
+  <section class="scrubline-deck" aria-label="Timeline">
+    <div class="scrubline-transport">
+      <button class="scrubline-btn scrubline-primary" id="scrubline-play" type="button">Play</button>
+      <button class="scrubline-btn" id="scrubline-prev" type="button" title="Back one beat (Shift+←)">−1 beat</button>
+      <button class="scrubline-btn" id="scrubline-next" type="button" title="Forward one beat (Shift+→)">+1 beat</button>
+      <span class="scrubline-tc" id="scrubline-tc">00:00.00</span><span class="scrubline-small" id="scrubline-beat"></span>
+      <button class="scrubline-btn" id="scrubline-comment-mode" type="button" title="Click the frame to pin a comment (C)">+ Comment</button>
+      <button class="scrubline-btn" id="scrubline-fit" type="button" title="Show the whole film">Fit</button>
+      <span class="scrubline-small scrubline-hint">Space play · ←/→ frame · Shift ←/→ beat · double-click a scene to zoom · C comment</span>
     </div>
-    <div class="cue-tl" id="cue-tl">
-      <div class="cue-tl-labels" id="cue-tl-labels"></div>
-      <div class="cue-tl-tracks" id="cue-tl-tracks" tabindex="0" aria-label="Timeline, drag to scrub">
-        <div class="cue-ruler" id="cue-ruler"></div>
-        <div class="cue-rows" id="cue-rows"></div>
-        <div class="cue-head" id="cue-head"></div>
+    <div class="scrubline-tl" id="scrubline-tl">
+      <div class="scrubline-tl-labels" id="scrubline-tl-labels"></div>
+      <div class="scrubline-tl-tracks" id="scrubline-tl-tracks" tabindex="0" aria-label="Timeline, drag to scrub">
+        <div class="scrubline-ruler" id="scrubline-ruler"></div>
+        <div class="scrubline-rows" id="scrubline-rows"></div>
+        <div class="scrubline-head" id="scrubline-head"></div>
       </div>
     </div>
   </section>
 </div>
-<audio id="cue-audio" preload="auto"></audio>
+<audio id="scrubline-audio" preload="auto"></audio>
 <script src="/studio/app.js"></script>
 </body>
 </html>

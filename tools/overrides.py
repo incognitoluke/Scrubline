@@ -1,4 +1,4 @@
-"""Apply Cue studio overrides (overrides.json) to generated composition HTML, so renders match the studio.
+"""Apply Scrubline studio overrides (overrides.json) to generated composition HTML, so renders match the studio.
 
 overrides.json:
   { "text":   { "<element id>": "new text" },            first text run of the element is replaced
@@ -19,8 +19,8 @@ def load(project_root):
 
 # Runs inside a scene file, before the scene's own script: when the scene registers its timeline on
 # window.__timelines, every tween whose target (or its nearest ancestor with an id) is a retimed layer
-# moves by that layer's offset. The Cue studio sets window.__cueLive and applies the offsets itself.
-RETIME_JS = ("<script>(function(){if(window.__cueLive)return;var D=%s,K=%s,T=window.__timelines=window.__timelines||{},v;"
+# moves by that layer's offset. The Scrubline studio sets window.__scrublineLive and applies the offsets itself.
+RETIME_JS = ("<script>(function(){if(window.__scrublineLive)return;var D=%s,K=%s,T=window.__timelines=window.__timelines||{},v;"
              "function sh(tl){tl.getChildren(true,true,false).forEach(function(tw){var t=[];try{t=tw.targets()}catch(e){}"
              "for(var i=0;i<t.length;i++){var el=t[i];if(!(el instanceof Element))continue;var h=el.id?el:el.closest('[id]');"
              "if(h&&Object.prototype.hasOwnProperty.call(D,h.id)){tw.startTime(tw.startTime()+D[h.id]);break;}}});}"
@@ -52,5 +52,5 @@ def apply(html, ov, is_index=False):
             html = html[:i] + RETIME_JS % (json.dumps(shifts), json.dumps(cid)) + html[i:]
     if is_index and ov["tokens"]:
         css = ":root { %s }" % "; ".join("%s: %s" % (k, v) for k, v in ov["tokens"].items())
-        html = html.replace("</style>", "      /* Cue studio overrides */\n      %s\n    </style>" % css, 1)
+        html = html.replace("</style>", "      /* Scrubline studio overrides */\n      %s\n    </style>" % css, 1)
     return html
