@@ -23,6 +23,8 @@
 //  12. projects on other branches: the automatic scan when the default branch has none (deduped commits scanned once,
 //      the budget and "Check more"), "Look on a branch…", a review branch made from the branch the project is on and
 //      the studio opening on it, the warning for writing straight to that branch, and the signed-out budget
+//  13. the format switch (16:9 ↔ 9:16): the frame stays on the studio page, the format loads, the playhead is kept,
+//      comments are filtered by format; a deep link with ?format=vertical; a project folder URL gets a page, not a bare 404
 //  10. back from installing the GitHub App: GitHub's callback with a code, an installation id and no state lands back on
 //      the studio without exchanging that code, and the install banner clears; signed out, a fresh sign-in starts; a
 //      return address on another origin goes to the broker's root; a forged callback (code, no state) is refused
@@ -39,6 +41,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { fakeGitHub, CLIENT } from "./fake-github.mjs";
 import { hostedServer } from "./hosted-server.mjs";
+import { addVertical } from "./formats.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(here, "..");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "scrubline-gh-"));
@@ -49,6 +52,7 @@ const MP3 = "video/assets/audio/northstar-beat.mp3";
 // "GitHub": a bare repo with the film on main
 const seed = path.join(tmp, "seed"), bare = path.join(tmp, "origin.git");
 fs.cpSync(path.join(ROOT, "examples", "northstar-launch"), path.join(seed, "video"), { recursive: true });
+addVertical(path.join(seed, "video"));                                   // a second format (9:16), as in the README's "More formats"
 run(tmp, "init", "-q", "-b", "main", seed);
 for (const [k, v] of [["user.email", "dev@example.com"], ["user.name", "Dev"]]) run(seed, "config", k, v);
 run(seed, "add", "-A"); run(seed, "commit", "-qm", "The film");
@@ -659,6 +663,44 @@ try {
     assert.equal(await q.textContent(".d-proj .d-item b"), "video/", "session branches come first, newest first");
     console.log(`  signed out: ${anon.length} API calls, 3 branch scans, video/ found ✓`);
     await c12b.close();
+  }
+
+  // ------------------------------------------------------------------ 13. the format switch in the hosted studio
+  {
+    const c13 = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const p13 = await studio(c13, STUDIO); let sf = await loaded(p13);
+    const state = () => sf.evaluate(() => { const S = window.scrubline.state; return { url: location.href, fmt: S.fmt.id, w: S.fmt.width, h: S.fmt.height, t: S.cur, layers: S.layers.length,
+      shown: document.querySelectorAll("#scrubline-com .scrubline-comment").length, others: /more on other formats/.test(document.getElementById("scrubline-com").textContent) }; });
+    const links = await sf.$$eval("#scrubline-formats a", (as) => as.map((a) => ({ id: a.dataset.format, href: a.href, current: a.getAttribute("aria-current") === "true" })));
+    assert.deepEqual(links.map((l) => l.id), ["landscape", "vertical"]);
+    const v = new URL(links[1].href);
+    assert.equal(v.origin + v.pathname, srv.scenes + "/scenes/", "the link goes to the studio page, not the project folder <base> points at");
+    assert.equal(v.searchParams.get("format"), "vertical"); assert.equal(v.searchParams.get("broker"), srv.broker, "the frame's other parameters are kept");
+    const before = await state();
+    assert.equal(before.fmt, "landscape"); assert.ok(before.shown > 0 && !before.others);
+    await sf.evaluate(() => window.scrubline.seek(3.25));
+    await sf.click('#scrubline-formats a[data-format="vertical"]');
+    await until("vertical loaded", async () => { sf = scenesFrame(p13); const s = await state().catch(() => null); return s && s.fmt === "vertical" && s.layers > 0; }, 30000);
+    let s = await state();
+    assert.equal(new URL(s.url).pathname, "/scenes/", "the frame stays on the studio page");
+    assert.deepEqual([s.w, s.h], [1080, 1920]); assert.ok(Math.abs(s.t - 3.25) < 0.01, "playhead kept: " + s.t);
+    assert.equal(s.shown, 0, "the 16:9 comments aren't shown on 9:16"); assert.ok(s.others, "…and the panel says there are more on other formats");
+    await sf.click('#scrubline-formats a[data-format="landscape"]');
+    await until("landscape again", async () => { sf = scenesFrame(p13); const x = await state().catch(() => null); return x && x.fmt === "landscape" && x.layers > 0; }, 30000);
+    s = await state(); assert.ok(Math.abs(s.t - 3.25) < 0.01); assert.ok(s.shown > 0);
+    console.log("13 format switch: 16:9 → 9:16 → 16:9 on the studio page ✓ · 1080×1920 ✓ · playhead kept ✓ · comments by format ✓");
+    // a deep link with ?format=vertical (the broker passes it to the studio frame)
+    await p13.goto(STUDIO + "&format=vertical"); sf = await loaded(p13);
+    s = await state(); assert.equal(s.fmt, "vertical"); assert.equal(new URL(s.url).searchParams.get("format"), "vertical");
+    // a stray navigation to a project folder: a page that says so, with a way back; not a bare 404
+    await sf.evaluate(() => { location.href = document.baseURI; });
+    await until("lost page", async () => /is a folder of the project/.test(await scenesFrame(p13)?.textContent("body").catch(() => "") || ""), 15000);
+    const lost = scenesFrame(p13);
+    assert.ok(!/isn't in commit/.test(await lost.textContent("body")));
+    assert.equal(await lost.textContent("a"), "Back to the studio");
+    await lost.click("a"); sf = await loaded(p13);
+    console.log("  deep link ?format=vertical ✓ · project folder URL → a page with Back to the studio ✓ (and back) ✓");
+    await c13.close();
   }
 
   assert.deepEqual(errors, [], "no page errors");

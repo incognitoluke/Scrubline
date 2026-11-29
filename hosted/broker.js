@@ -555,7 +555,12 @@
     f.setAttribute("sandbox", "allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox");
     f.setAttribute("allow", "autoplay; fullscreen");
     f.referrerPolicy = "no-referrer";
-    f.src = `${SCENES}/scenes/${T.scenes ? "?broker=" + encodeURIComponent(location.origin) : ""}`;
+    // the studio page's own parameters: a format and a time from the link (validated), and the test-only broker origin
+    const fq = new URLSearchParams();
+    if (T.scenes) fq.set("broker", location.origin);
+    if (/^[\w-]{1,60}$/.test(qs.get("format") || "")) fq.set("format", qs.get("format"));
+    if (/^\d{1,5}(\.\d{1,3})?$/.test(qs.get("t") || "")) fq.set("t", qs.get("t"));
+    f.src = `${SCENES}/scenes/${fq.toString() ? "?" + fq : ""}`;
     draft = loadDraft(); if (draft) { renderSave(); schedule(); }          // edits left from an earlier visit: shown as unsaved
     $("b-main").replaceChildren(f); G.frame = f;
     recent.add(`${OWNER}/${NAME}`, BRANCH, PROJECT);

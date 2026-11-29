@@ -145,6 +145,12 @@ can't read the token, act on another repo or branch, or write any other file.
   `206` with just those bytes, so seeking a long video doesn't download it. raw doesn't expose `Content-Range` to
   scripts, so the worker writes it from the size in the tree. If that request fails (see below), it falls back to the
   whole blob, cached, and slices it. A private repo's media always comes whole through the broker (once, then cached).
+- The page's `<base>` points at the project, so anything meant for the studio page itself (the format links, its own
+  scripts and stylesheet) uses an absolute URL built from the page's address; only project files resolve against
+  `<base>`. A navigation that lands on a project path anyway (a folder, or a missing file) gets a short page saying so,
+  with **Back to the studio**, instead of a bare error; a folder requested as a subresource serves its `index.html`.
+- The broker passes `format` and `t` from its own link (validated) to the studio frame, so
+  `?repo=…&branch=…&project=…&format=vertical` opens the 9:16 cut.
 - `sourceFor()` in `sw.js` is the one place that decides where a file's bytes come from. A media manifest (big media
   stored outside git, or low-res proxies) can add its own source there without touching anything else.
 
