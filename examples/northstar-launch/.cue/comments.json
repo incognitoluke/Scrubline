@@ -1,0 +1,13 @@
+[
+  {
+    "id": "example1", "t": 4.2, "format": "landscape", "scene": "features", "x": 960, "y": 600, "target": "feat-card-board",
+    "text": "Example comment: the first card lands a little late, bring it in on the beat.",
+    "author": "example", "status": "open", "created": "2026-11-29T15:00:00.000Z", "replies": []
+  },
+  {
+    "id": "example2", "t": 1.2, "format": "landscape", "scene": "title", "x": 960, "y": 520, "target": "title-w1",
+    "text": "Example comment: make NORTHSTAR. the accent colour.",
+    "author": "example", "status": "resolved", "created": "2026-11-29T14:00:00.000Z",
+    "replies": [{ "author": "claude", "text": "Example reply: done, the word now uses var(--brand-accent).", "at": "2026-11-29T14:02:00.000Z" }]
+  }
+]

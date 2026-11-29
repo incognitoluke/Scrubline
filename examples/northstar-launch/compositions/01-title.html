@@ -1,0 +1,26 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+  </style>
+  <div id="root" data-composition-id="title" data-width="1920" data-height="1080" class="scene night">
+    <div class="glow" id="title-glow"></div>
+    <img class="star" id="title-star" src="assets/icons/star.svg" alt="" />
+    <div class="eyebrow" id="title-eb" style="top: 380px">Introducing</div>
+    <h1 class="head" style="top: 450px"><span class="w" id="title-w0">MEET</span> <span class="w accent" id="title-w1">NORTHSTAR.</span></h1>
+    <p class="sub" id="title-sub" style="top: 640px">Boards that plan themselves.</p>
+  </div>
+  <script>
+    (() => {
+      // 100 BPM: beats land at 0, 0.6, 1.2, 1.8 s
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#title-glow", { scale: 0.9, opacity: 0.5 }, { scale: 1.08, opacity: 1, duration: 2.4, ease: "sine.inOut" }, 0);
+      tl.fromTo("#title-star", { opacity: 0, scale: 0.4, rotation: -90 }, { opacity: 1, scale: 1, rotation: 0, duration: 0.6, ease: "back.out(1.7)" }, 0);
+      tl.fromTo("#title-eb", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.3, ease: "power3.out" }, 0.3);
+      tl.fromTo("#title-w0", { opacity: 0, rotationX: -90, y: 40, transformOrigin: "50% 100%" }, { opacity: 1, rotationX: 0, y: 0, duration: 0.32, ease: "back.out(1.6)" }, 0.6);
+      tl.fromTo("#title-w1", { opacity: 0, rotationX: -90, y: 40, transformOrigin: "50% 100%" }, { opacity: 1, rotationX: 0, y: 0, duration: 0.32, ease: "back.out(1.6)" }, 0.9);
+      tl.fromTo("#title-sub", { opacity: 0, y: 20, filter: "blur(8px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.3, ease: "power3.out" }, 1.5);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["title"] = tl;
+    })();
+  </script>
+</template>

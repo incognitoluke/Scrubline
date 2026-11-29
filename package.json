@@ -1,0 +1,21 @@
+{
+  "name": "cue-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A live, layered timeline studio for code-built video (Hyperframes), with an MCP server so Claude can read your comments, grab frames and make the edits.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "mcp": "node src/mcp.mjs",
+    "smoke": "node test/mcp-smoke.mjs",
+    "demo": "python3 tools/stage_demo.py examples/northstar-launch demo-build"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.17.4",
+    "zod": "3.25.76"
+  },
+  "optionalDependencies": {
+    "playwright": "1.56.1"
+  }
+}

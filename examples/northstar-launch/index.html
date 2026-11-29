@@ -1,0 +1,50 @@
+<!doctype html>
+<!-- Northstar launch film: the sample project for Cue. Hand-written Hyperframes composition, 100 BPM (one beat = 0.6 s).
+     Edit it in the Cue studio, or by hand; bake studio edits for rendering with: python3 ../../tools/bake.py . -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="assets/vendor/gsap.min.js"></script>
+    <link rel="stylesheet" href="assets/brand/tokens.css" />
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--brand-night); }
+      #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: var(--font-ui); }
+      .scene { position: absolute; inset: 0; overflow: hidden; }
+      .night { background: var(--brand-night); color: var(--brand-paper); }
+      .accent { color: var(--brand-accent); }
+      .glow { position: absolute; left: 360px; top: -60px; width: 1200px; height: 1200px; border-radius: 50%;
+              background: radial-gradient(circle, rgba(124,131,255,.32), transparent 62%); }
+      .eyebrow { position: absolute; left: 0; right: 0; text-align: center; font: 400 30px var(--font-mono); letter-spacing: .3em; text-transform: uppercase; color: var(--brand-violet); }
+      .head { position: absolute; left: 0; right: 0; text-align: center; font: 400 150px/1 var(--font-display); letter-spacing: .01em; perspective: 900px; }
+      .w { display: inline-block; }
+      .sub { position: absolute; left: 0; right: 0; text-align: center; font: 400 40px var(--font-ui); color: rgba(245,243,238,.72); }
+      .star { position: absolute; width: 150px; height: 150px; left: 885px; top: 170px; }
+      .cards { position: absolute; left: 0; right: 0; top: 470px; display: flex; justify-content: center; gap: 48px; }
+      .card { width: 420px; padding: 40px 40px 44px; border-radius: 28px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.12); }
+      .card img { width: 96px; height: 96px; display: block; margin-bottom: 26px; }
+      .card h3 { font: 400 46px var(--font-display); margin-bottom: 10px; }
+      .card p { font: 400 26px/1.4 var(--font-ui); color: rgba(245,243,238,.7); }
+      .chip { position: absolute; left: 50%; top: 940px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; padding: 14px 26px;
+              border-radius: 999px; border: 1px solid rgba(255,181,71,.5); font: 600 26px var(--font-ui); color: var(--brand-accent); }
+      .chip img { width: 36px; height: 36px; }
+      .mark { position: absolute; left: 860px; top: 250px; width: 200px; height: 200px; overflow: visible; }
+      .mark path { fill: none; stroke: var(--brand-accent); stroke-width: 3; stroke-linejoin: round; }
+      .word { position: absolute; left: 0; right: 0; top: 500px; text-align: center; font: 400 120px var(--font-display); letter-spacing: .06em; }
+      .url { position: absolute; left: 0; right: 0; top: 680px; text-align: center; font: 400 40px var(--font-mono); color: var(--brand-accent); letter-spacing: .08em; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="10.2" data-width="1920" data-height="1080">
+      <audio id="music" src="assets/audio/northstar-beat.mp3" data-start="0" data-duration="10.2" data-volume="1" data-fade-out="0.8"></audio>
+      <div id="m-title" data-composition-id="title" data-composition-src="compositions/01-title.html" data-start="0" data-duration="2.4" data-track-index="1" data-width="1920" data-height="1080"></div>
+      <div id="m-features" data-composition-id="features" data-composition-src="compositions/02-features.html" data-start="2.4" data-duration="4.8" data-track-index="1" data-width="1920" data-height="1080"></div>
+      <div id="m-outro" data-composition-id="outro" data-composition-src="compositions/03-outro.html" data-start="7.2" data-duration="3.0" data-track-index="1" data-width="1920" data-height="1080"></div>
+    </div>
+    <script>
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = gsap.timeline({ paused: true });
+    </script>
+  </body>
+</html>

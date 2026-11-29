@@ -1,0 +1,472 @@
+// Cue studio client. Loads the real compositions, drives them from one clock, and builds the layer
+// timeline from each scene's own GSAP timeline (so layers always match what renders).
+(() => {
+  const FPS = 30;
+  window.__cueLive = true;   // scene files carry baked retiming for renders; the studio applies it live instead
+  const $ = (id) => document.getElementById(id);
+  const qs = new URLSearchParams(location.search);
+  const FRAME_MODE = qs.has("frame");
+  const stage = $("stage"), frame = $("cue-frame"), view = $("cue-view"), tracks = $("cue-tl-tracks"), audio = $("cue-audio");
+  window.__timelines = window.__timelines || {};
+  const S = { project: null, fmt: null, mounts: [], videos: [], beats: [], cur: 0, playing: false, clock0: 0,
+              overrides: { text: {}, styles: {}, tokens: {}, timing: {} }, orig: new Map(), rt: null, comments: [], layers: [], sel: null, focus: null,
+              v0: 0, v1: 1, commenting: false, draft: null, assets: [], k: 1 };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const res = (u) => (/^(https?:)?\/\//.test(u) ? u : (S.fmt.res ?? S.fmt.base) + u);
+  const fmtTC = (t) => { const m = Math.floor(t / 60), s = t - m * 60; return String(m).padStart(2, "0") + ":" + s.toFixed(2).padStart(5, "0"); };
+  const STATIC = !!window.CUE_STATIC;          // hosted demo: no server; edits and comments live in this browser
+  const store = { get(k, d) { try { const v = localStorage.getItem("cue." + k); return v ? JSON.parse(v) : d; } catch { return d; } },
+                  set(k, v) { try { localStorage.setItem("cue." + k, JSON.stringify(v)); } catch {} } };
+  const ss = { get(k) { try { return sessionStorage.getItem(k); } catch { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch {} } };
+  async function staticApi(p, o) {
+    const m = (o.method || "GET").toUpperCase(), seed = async (k) => store.get(k, null) ?? (await (await fetch("api/" + k + ".json")).json());
+    if (p === "project" || p === "assets") return (await fetch("api/" + p + ".json")).json();
+    if (p === "overrides") { if (m === "PUT") { store.set("overrides", JSON.parse(o.body)); return { ok: true }; } return seed("overrides"); }
+    if (p === "comments") {
+      const list = await seed("comments"); if (m !== "POST") return list;
+      const v = JSON.parse(o.body); const c = { id: Math.random().toString(36).slice(2, 10), ...v, author: "you", status: "open", created: new Date().toISOString(), replies: [] };
+      list.push(c); store.set("comments", list); return c;
+    }
+    const cm = p.match(/^comments\/(.+)$/);
+    if (cm) { const list = await seed("comments"), c = list.find((x) => x.id === cm[1]), v = JSON.parse(o.body || "{}");
+      if (c) { if (v.status) c.status = v.status; if (v.reply) c.replies.push({ author: v.author || "you", text: v.reply, at: new Date().toISOString() }); store.set("comments", list); } return c; }
+    return {};
+  }
+  const api = (p, o = {}) => STATIC ? staticApi(p, o) : fetch("/api/" + p, { headers: { "Content-Type": "application/json" }, ...o }).then((r) => r.json());
+  const KIND_COLOR = { text: "var(--c-text)", "3d": "var(--c-3d)", fx: "var(--c-fx)", media: "var(--c-media)", shape: "var(--c-shape)" };
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  if (FRAME_MODE) document.body.classList.add("frame-mode");
+
+  // ------------------------------------------------------------ boot
+  async function boot() {
+    S.project = await api("project");
+    $("cue-project").textContent = S.project.name;
+    const want = (STATIC ? location.hash.slice(1) : qs.get("format")) || ss.get("cue.format");
+    S.fmt = S.project.formats.find((f) => f.id === want) || S.project.formats[0];
+    ss.set("cue.format", S.fmt.id);
+    if (STATIC) window.addEventListener("hashchange", () => location.reload());
+    $("cue-formats").innerHTML = S.project.formats.map((f) => `<a href="${STATIC ? "#" : "?format="}${f.id}" ${f.id === S.fmt.id ? 'aria-current="true"' : ""}>${f.width > f.height ? "16:9" : f.width < f.height ? "9:16" : "1:1"} · ${esc(f.id)}</a>`).join("");
+    S.v1 = S.fmt.duration;
+    S.overrides = await api("overrides"); S.comments = await api("comments");
+    const doc = new DOMParser().parseFromString(await (await fetch(S.fmt.base + "index.html")).text(), "text/html");
+    // load the project's own head resources (stylesheets, then scripts one by one, in document order)
+    for (const l of doc.querySelectorAll('head link[rel="stylesheet"]')) {
+      const el = document.createElement("link"); el.rel = "stylesheet"; el.href = res(l.getAttribute("href")); document.head.appendChild(el);
+    }
+    for (const sc of doc.querySelectorAll("head script[src]")) {
+      await new Promise((ok) => { const el = document.createElement("script"); el.src = res(sc.getAttribute("src")); el.onload = ok; el.onerror = ok; document.head.appendChild(el); });
+    }
+    for (const sc of doc.querySelectorAll("head script:not([src])")) { const el = document.createElement("script"); el.textContent = sc.textContent; document.head.appendChild(el); }
+    window.__timelines = window.__timelines || {};
+    const css = [...doc.querySelectorAll("style")].map((s) => s.textContent).join("\n").replace(/html,\s*body\s*\{[^}]*\}/g, "");
+    const st = document.createElement("style"); st.textContent = css; const ui = document.querySelector('link[data-cue-ui]'); ui ? ui.before(st) : document.head.prepend(st);
+    stage.style.width = S.fmt.width + "px"; stage.style.height = S.fmt.height + "px";
+    fit(); new ResizeObserver(fit).observe(view);
+    const au = doc.querySelector("audio"); if (au) { audio.src = res(au.getAttribute("src")); S.fade = +(au.dataset.fadeOut || 0); }
+    try { const bm = (au && au.getAttribute("src") || "").split("/").pop().replace(/\.\w+$/, ".json"); S.beats = (await (await fetch("beats/" + bm)).json()).beatTimes.filter((b) => b <= S.fmt.duration); } catch { S.beats = []; }
+    $("cue-meta").textContent = `${S.fmt.width}×${S.fmt.height} · ${S.fmt.duration.toFixed(2)} s · ${S.fmt.scenes.length} scenes`;
+    for (const m of S.fmt.scenes) {
+      $("cue-loading").textContent = "Loading " + m.cid + "…";
+      const tdoc = new DOMParser().parseFromString(await (await fetch(S.fmt.base + m.src)).text(), "text/html");
+      const tpl = tdoc.querySelector("template");
+      const el = document.createElement("div"); el.className = "cue-mount"; el.id = "m-" + m.cid; el.hidden = true; stage.appendChild(el);
+      const scripts = [];
+      for (const n of [...tpl.content.childNodes]) n.nodeName === "SCRIPT" ? scripts.push(n.textContent) : el.appendChild(document.importNode(n, true));
+      for (const code of scripts) { const s = document.createElement("script"); s.textContent = code; el.appendChild(s); }
+      el.querySelectorAll("video[data-start]").forEach((v) => { v.muted = true; v.preload = "auto"; S.videos.push({ v, m, at: +v.dataset.start, dur: +(v.dataset.duration || 1e9), from: +(v.dataset.mediaStart || 0) }); });
+      m.el = el; S.mounts.push(m);
+    }
+    const t0 = performance.now();
+    while (S.mounts.some((m) => !window.__timelines[m.cid]) && performance.now() - t0 < 45000) {
+      $("cue-loading").textContent = "Loading 3D: " + S.mounts.filter((m) => !window.__timelines[m.cid]).map((m) => m.cid).join(", ");
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    $("cue-loading").hidden = true;
+    applyOverrides();
+    S.layers = S.mounts.map(buildLayers);
+    applyTiming();
+    const t = qs.has("t") ? +qs.get("t") : +(ss.get("cue.t") || 0);
+    if (FRAME_MODE) { seek(t); requestAnimationFrame(() => requestAnimationFrame(() => { window.__cueReady = true; })); return; }
+    loadAssets(); if (STATIC) { $("cue-live").textContent = "● demo · edits stay in this browser"; $("cue-live").classList.add("off"); } else live(); seek(t); renderTimeline(); renderInspector(); renderComments();
+  }
+
+  function fit() {
+    if (FRAME_MODE) { S.k = 1; frame.style.width = S.fmt.width + "px"; frame.style.height = S.fmt.height + "px"; stage.style.transform = "none"; return; }
+    const r = view.getBoundingClientRect(); S.k = Math.min((r.width - 24) / S.fmt.width, (r.height - 24) / S.fmt.height);
+    frame.style.width = S.fmt.width * S.k + "px"; frame.style.height = S.fmt.height * S.k + "px"; stage.style.transform = `scale(${S.k})`;
+    renderPins();
+  }
+
+  // ------------------------------------------------------------ layers from each scene's GSAP timeline
+  function kindOf(el) {
+    if (!el) return "shape";
+    if (el.tagName === "CANVAS" || el.querySelector?.("canvas")) return "3d";
+    if (el.tagName === "VIDEO" || el.querySelector?.("video")) return "media";
+    if (el.tagName === "IMG" || el.querySelector?.(":scope > img")) return "media";
+    if (/glow|pulse|flash|pt-/.test(el.className + " " + el.id)) return "fx";
+    return el.textContent.trim() ? "text" : "shape";
+  }
+  function buildLayers(m) {
+    const tl = window.__timelines[m.cid]; const map = new Map();
+    const add = (key, label, kind, a, d, el, tw) => {
+      let L = map.get(key); if (!L) map.set(key, (L = { key, id: label, kind, segs: [], el, scene: m.cid, tws: [] }));
+      if (tw && L.tws.includes(tw)) return;
+      if (tw) { L.tws.push(tw); if (!S.orig.has(tw)) S.orig.set(tw, tw.startTime()); }
+      L.segs.push([m.start + a, Math.max(d, 0.03)]);
+    };
+    if (!tl) return { m, layers: [] };
+    for (const tw of tl.getChildren(true, true, false)) {
+      const a = tw.startTime(), d = tw.duration(); let targets = [];
+      try { targets = tw.targets(); } catch {}
+      for (const t of targets) {
+        if (t instanceof Element) {
+          const host = t.id ? t : t.closest("[id]");
+          const id = host && m.el.contains(host) ? host.id : "(unnamed)";
+          if (/-pt-/.test(id)) add(m.cid + ":particles", "particles", "fx", a, d);
+          else add(m.cid + ":" + id, id, kindOf(host), a, d, host, tw);
+        } else if (t && typeof t === "object") {
+          const keys = Object.keys(tw.vars || {}).filter((k) => !/^(duration|ease|immediateRender|onUpdate|yoyo|repeat|delay)$/.test(k));
+          if (keys.length === 1 && keys[0] === "_clock") continue;
+          add(m.cid + ":script", "scripted values (3D, counters)", "fx", a, d);
+        }
+      }
+    }
+    const layers = [...map.values()].sort((x, y) => (x.tws[0] ? S.orig.get(x.tws[0]) : x.segs[0][0] - m.start) - (y.tws[0] ? S.orig.get(y.tws[0]) : y.segs[0][0] - m.start));
+    return { m, layers };
+  }
+
+  // ------------------------------------------------------------ overrides (text / per-element colour / brand tokens)
+  function applyOverrides() {
+    const o = S.overrides;
+    for (const [id, txt] of Object.entries(o.text || {})) {
+      const el = stage.querySelector("#" + CSS.escape(id)); if (!el) continue;
+      if (el.dataset.cueOrig == null) el.dataset.cueOrig = firstText(el)?.data ?? "";
+      const tn = firstText(el); if (tn) tn.data = txt; else el.prepend(document.createTextNode(txt));
+    }
+    stage.querySelectorAll("[data-cue-orig]").forEach((el) => { if (!(el.id in (o.text || {}))) { const tn = firstText(el); if (tn) tn.data = el.dataset.cueOrig; delete el.dataset.cueOrig; } });
+    stage.querySelectorAll("[data-cue-styled]").forEach((el) => { el.style.removeProperty("color"); delete el.dataset.cueStyled; });
+    for (const [id, st] of Object.entries(o.styles || {})) {
+      const el = stage.querySelector("#" + CSS.escape(id)); if (!el || !st.color) continue;
+      el.style.setProperty("color", st.color, "important"); el.dataset.cueStyled = "1";
+    }
+    for (const p of [...stage.style]) if (p.startsWith("--")) stage.style.removeProperty(p);
+    for (const [k, v] of Object.entries(o.tokens || {})) stage.style.setProperty(k, v);
+  }
+  function textOf(el) { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), out = []; for (let n; (n = w.nextNode());) if (n.data.trim()) out.push(n.data.trim()); return out.join(" ").replace(/\s+/g, " "); }
+  const beatLen = () => (S.beats.length > 1 ? (S.beats[S.beats.length - 1] - S.beats[0]) / (S.beats.length - 1) : 0.5);
+  const isRetimable = (ly) => !!(ly && ly.el && ly.tws && ly.tws.length);
+  function applyTiming() {
+    if (!S.layers.length) return;
+    const tm = S.overrides.timing || {};
+    for (const g of S.layers) for (const ly of g.layers) for (const tw of ly.tws || [])
+      tw.startTime(S.orig.get(tw) + (+tm[ly.key] || 0));
+    S.layers = S.mounts.map(buildLayers);
+  }
+  function minDelta(ly) { return -Math.min(...ly.tws.map((tw) => S.orig.get(tw))); }   // never start before the scene does
+  function firstText(el) { for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) return n; return null; }
+  let saveT = null;
+  function saveOverrides() { clearTimeout(saveT); saveT = setTimeout(() => { api("overrides", { method: "PUT", body: JSON.stringify(S.overrides) }); renderTimeline(); }, 250); applyOverrides(); }
+
+  // ------------------------------------------------------------ playback
+  function beatAt(t) { let lo = 0, hi = S.beats.length - 1, a = 0; while (lo <= hi) { const md = (lo + hi) >> 1; if (S.beats[md] <= t + 1e-4) { a = md; lo = md + 1; } else hi = md - 1; } return a; }
+  function sceneAt(t) { return S.mounts.find((m, i) => t >= m.start && (t < m.start + m.dur || i === S.mounts.length - 1)); }
+  function seek(t) {
+    S.cur = clamp(t, 0, S.fmt.duration);
+    const now = sceneAt(S.cur);
+    for (const m of S.mounts) {
+      const on = m === now; m.el.hidden = !on;
+      if (on) { const tl = window.__timelines[m.cid]; if (tl) tl.seek(Math.min(S.cur - m.start, m.dur - 1e-3), false); }
+    }
+    for (const x of S.videos) {
+      const local = S.cur - x.m.start - x.at;
+      if (local < 0 || local > x.dur || x.m.el.hidden) { if (!x.v.paused) x.v.pause(); continue; }
+      const want = x.from + local;
+      if (S.playing) { if (x.v.paused) x.v.play().catch(() => {}); if (Math.abs(x.v.currentTime - want) > 0.25) x.v.currentTime = want; }
+      else { if (!x.v.paused) x.v.pause(); if (Math.abs(x.v.currentTime - want) > 0.02) x.v.currentTime = want; }
+    }
+    if (S.fade) audio.volume = S.cur > S.fmt.duration - S.fade ? clamp((S.fmt.duration - S.cur) / S.fade, 0, 1) : 1;
+    if (FRAME_MODE) return;
+    ss.set("cue.t", S.cur.toFixed(3));
+    $("cue-tc").textContent = fmtTC(S.cur);
+    $("cue-beat").textContent = S.beats.length ? "beat " + beatAt(S.cur) + " · " + (now ? now.cid : "") : (now ? now.cid : "");
+    $("cue-head").style.left = 200 * 0 + x(S.cur) + "px";
+    if (!S.focus || S.focus !== (now && now.cid)) { if (!S.pinnedFocus) { S.focus = now && now.cid; renderTimeline(); loadAssets(true); } }
+    document.querySelectorAll(".cue-sc").forEach((e) => e.classList.toggle("on", e.dataset.cid === (now && now.cid)));
+    renderPins(); drawSel();
+  }
+  function loop() {
+    if (!S.playing) return;
+    let t = !audio.paused && audio.readyState >= 2 ? audio.currentTime : (performance.now() - S.clock0) / 1000;
+    if (t >= S.fmt.duration) { seek(S.fmt.duration); pause(); return; }
+    seek(t); requestAnimationFrame(loop);
+  }
+  function play() { if (S.cur >= S.fmt.duration - 0.02) seek(0); S.playing = true; $("cue-play").textContent = "Pause"; S.clock0 = performance.now() - S.cur * 1000; try { audio.currentTime = S.cur; } catch {} audio.play().catch(() => {}); requestAnimationFrame(loop); }
+  function pause() { S.playing = false; audio.pause(); $("cue-play").textContent = "Play"; seek(S.cur); }
+  function stepBeat(dir) { if (!S.beats.length) return seek(S.cur + dir * 0.5); const i = beatAt(S.cur), on = Math.abs(S.beats[i] - S.cur) < 0.02; seek(S.beats[clamp(dir > 0 ? i + 1 : on ? i - 1 : i, 0, S.beats.length - 1)]); }
+
+  // ------------------------------------------------------------ timeline
+  const trackW = () => tracks.clientWidth;
+  const x = (t) => ((t - S.v0) / (S.v1 - S.v0)) * trackW();
+  const tAt = (px) => S.v0 + (px / trackW()) * (S.v1 - S.v0);
+  function renderTimeline() {
+    const labels = $("cue-tl-labels"), rows = $("cue-rows"), ruler = $("cue-ruler");
+    // ruler: seconds + comment markers
+    const span = S.v1 - S.v0, step = span > 20 ? 1 : span > 6 ? 0.5 : 0.25, maj = span > 20 ? 5 : span > 6 ? 1 : 0.5;
+    let rh = "";
+    for (let s = Math.ceil(S.v0 / step) * step; s <= S.v1 + 1e-6; s += step) {
+      const isMaj = Math.abs(s / maj - Math.round(s / maj)) < 1e-6;
+      rh += `<div class="cue-tick${isMaj ? " maj" : ""}" style="left:${x(s)}px">${isMaj ? `<span>${+s.toFixed(2)}s</span>` : ""}</div>`;
+    }
+    for (const c of S.comments.filter((c) => c.format === S.fmt.id && c.t >= S.v0 && c.t <= S.v1))
+      rh += `<div class="cue-mark${c.status === "open" ? "" : " done"}" data-cid="${c.id}" style="left:${x(c.t)}px" title="${esc(c.text)}"></div>`;
+    ruler.innerHTML = rh;
+    // rows: scene track, then the focused scene's layers
+    let lh = `<div class="hdr"></div><div class="scene-l">Scenes</div>`, th = `<div class="cue-row-t">`;
+    for (const m of S.mounts) th += `<div class="cue-sc" data-cid="${m.cid}" style="left:${x(m.start)}px;width:${x(m.start + m.dur) - x(m.start) - 2}px">${esc(m.cid)}</div>`;
+    th += "</div>";
+    const L = S.layers.find((g) => g.m.cid === S.focus);
+    if (L) {
+      lh += `<div class="scene-l" style="color:var(--c-mute)">${esc(L.m.cid)} · ${L.layers.length} layers${S.pinnedFocus ? " · pinned" : ""}</div>`; th += `<div class="cue-row-t"></div>`;
+      for (const ly of L.layers) {
+        const ov = ly.el && (ly.el.id in (S.overrides.text || {}) || ly.el.id in (S.overrides.styles || {})) ? " ✎" : "";
+        const words = ly.kind === "text" && ly.el ? textOf(ly.el).slice(0, 28) : "";
+        const dt = +(S.overrides.timing || {})[ly.key] || 0;
+        const tmark = dt ? ` <span class="cue-ovr">${dt > 0 ? "+" : ""}${(dt / beatLen()).toFixed(2).replace(/\.?0+$/, "")}b</span>` : "";
+        lh += `<div data-key="${esc(ly.key)}" class="${S.sel === ly.key ? "sel" : ""}" title="${esc(ly.id)}${words ? " · " + esc(words) : ""}"><i style="background:${KIND_COLOR[ly.kind]}"></i>${esc(ly.id)}${words ? ` <span style="color:var(--c-dim)">· ${esc(words)}</span>` : ""}${ov}${tmark}</div>`;
+        const moved = +(S.overrides.timing || {})[ly.key] ? " moved" : "", grab = isRetimable(ly) ? " grab" : "";
+        th += `<div class="cue-row-t${S.sel === ly.key ? " sel" : ""}${moved}" data-key="${esc(ly.key)}">` +
+          ly.segs.map(([a, d]) => `<div class="cue-bar-seg${grab}" style="left:${x(a)}px;width:${Math.max(3, x(a + d) - x(a))}px;background:${KIND_COLOR[ly.kind]}"></div>`).join("") + `</div>`;
+      }
+    }
+    labels.innerHTML = lh; rows.innerHTML = th;
+    $("cue-head").style.left = x(S.cur) + "px";
+    document.querySelectorAll(".cue-sc").forEach((e) => e.classList.toggle("on", e.dataset.cid === (sceneAt(S.cur) || {}).cid));
+  }
+  function setTiming(ly, delta) {
+    delta = Math.max(minDelta(ly), +delta.toFixed(4));
+    S.overrides.timing ||= {};
+    if (Math.abs(delta) < 1e-4) delete S.overrides.timing[ly.key]; else S.overrides.timing[ly.key] = delta;
+    applyTiming(); repaint(ly.scene); renderTimeline();
+  }
+  // tweens only render when the playhead crosses them; after retiming, rewind the scene and play forward to now
+  function repaint(cid) { const tl = window.__timelines[cid]; if (tl) tl.seek(0, true); const t = S.cur; S.cur = -1; seek(t); }
+  function selectLayer(key) {
+    S.sel = key; const ly = allLayers().find((l) => l.key === key);
+    if (ly) { const first = ly.segs[0][0]; if (S.cur < first || S.cur > ly.segs[ly.segs.length - 1][0] + ly.segs[ly.segs.length - 1][1]) seek(first + Math.min(0.4, ly.segs[0][1])); }
+    renderTimeline(); renderInspector(); showTab("insp"); drawSel();
+  }
+  const allLayers = () => S.layers.flatMap((g) => g.layers);
+  function drawSel() {
+    frame.querySelectorAll(".cue-sel").forEach((e) => e.remove());
+    const ly = allLayers().find((l) => l.key === S.sel); if (!ly || !ly.el || ly.el.closest(".cue-mount").hidden) return;
+    const r = ly.el.getBoundingClientRect(), f = frame.getBoundingClientRect(); if (!r.width) return;
+    const b = document.createElement("div"); b.className = "cue-sel";
+    Object.assign(b.style, { left: r.left - f.left - 3 + "px", top: r.top - f.top - 3 + "px", width: r.width + 6 + "px", height: r.height + 6 + "px" }); frame.appendChild(b);
+  }
+
+  // ------------------------------------------------------------ inspector
+  function rgbToHex(c) { const m = c.match(/\d+(\.\d+)?/g); if (!m) return "#ffffff"; return "#" + m.slice(0, 3).map((v) => (+v | 0).toString(16).padStart(2, "0")).join(""); }
+  // brand colours = every custom property the project declares on :root whose value is a hex colour
+  function brandTokens() {
+    const out = new Set();
+    for (const sh of document.styleSheets) { let rules; if (sh.ownerNode?.hasAttribute?.("data-cue-ui")) continue;   // skip the studio's own UI colours
+      try { rules = sh.cssRules; } catch { continue; }
+      for (const r of rules || []) if (r.selectorText && /(^|,)\s*:root\s*(,|$)/.test(r.selectorText))
+        for (const p of r.style) if (p.startsWith("--") && /^#[0-9a-f]{3,8}$/i.test(r.style.getPropertyValue(p).trim())) out.add(p); }
+    return [...out].slice(0, 12);
+  }
+  function renderInspector() {
+    const box = $("cue-insp"); const ly = allLayers().find((l) => l.key === S.sel);
+    let h = "";
+    if (ly) {
+      const segs = ly.segs.map(([a, d]) => `${a.toFixed(2)}–${(a + d).toFixed(2)}s`);
+      h += `<div><div class="cue-h">${esc(ly.id)}</div><div class="cue-sub"><span class="cue-tag">${ly.kind}</span> in <b>${esc(ly.scene)}</b></div></div>
+        <div class="cue-kv"><span>animated</span><b>${segs.length} tween${segs.length > 1 ? "s" : ""}: ${segs.slice(0, 4).join(", ")}${segs.length > 4 ? "…" : ""}</b></div>`;
+      const el = ly.el, id = el && el.id;
+      const tn = el && firstText(el);
+      if (el && tn && el.children.length <= 1) {
+        const orig = el.dataset.cueOrig ?? tn.data;
+        h += `<div class="cue-field"><label for="cue-f-text">Text</label><input type="text" id="cue-f-text" value="${esc(S.overrides.text?.[id] ?? orig)}">
+          ${id in (S.overrides.text || {}) ? `<span class="cue-ovr">edited · was “${esc(orig)}” <button class="cue-link" data-reset-text="${esc(id)}">reset</button></span>` : ""}</div>`;
+      }
+      if (el && (ly.kind === "text" || ly.kind === "shape")) {
+        const col = S.overrides.styles?.[id]?.color || rgbToHex(getComputedStyle(el).color);
+        h += `<div class="cue-field"><label>Text colour</label><div class="cue-color"><input type="color" id="cue-f-color" value="${col}"><span class="cue-small">${col}</span>
+          ${S.overrides.styles?.[id] ? `<button class="cue-link" data-reset-color="${esc(id)}">reset</button>` : ""}</div></div>`;
+      }
+      if (isRetimable(ly)) {
+        const dt = +(S.overrides.timing || {})[ly.key] || 0, b = beatLen();
+        h += `<div class="cue-field"><label for="cue-f-time">Timing offset (beats)</label><div class="cue-color"><input type="text" inputmode="decimal" id="cue-f-time" value="${+(dt / b).toFixed(2)}" style="width:90px">
+          <span class="cue-small">${dt >= 0 ? "+" : ""}${dt.toFixed(3)} s · drag its bars to retime</span>${dt ? `<button class="cue-link" data-reset-time="${esc(ly.key)}">reset</button>` : ""}</div></div>`;
+      }
+      if (!el) h += `<p class="cue-sub">This layer is driven by script (3D camera, counters). Ask Claude to change it, or leave a comment on the frame.</p>`;
+      h += `<button class="cue-btn" id="cue-ask" type="button">Comment on this layer</button>`;
+    } else h += `<div class="cue-sub">Select a layer in the timeline to edit its text or colour. Everything you change is saved to <code>overrides.json</code>, shown live here, and applied by the generators on the next build.</div>`;
+    const cs = getComputedStyle(stage);
+    const TOKENS = brandTokens();
+    if (TOKENS.length) h += `<div class="cue-field"><label>Brand colours (whole film)</label>` + TOKENS.map((t) => {
+      const v = (S.overrides.tokens?.[t] || cs.getPropertyValue(t) || "#000000").trim();
+      return `<div class="cue-color"><input type="color" data-token="${t}" value="${v.startsWith("#") && v.length === 7 ? v : "#000000"}"><span class="cue-small">${t.replace(/^--/, "")} ${S.overrides.tokens?.[t] ? `· edited <button class="cue-link" data-reset-token="${t}">reset</button>` : ""}</span></div>`;
+    }).join("") + `</div>`;
+    box.innerHTML = h;
+    const ft = $("cue-f-text"); if (ft) ft.addEventListener("input", () => { (S.overrides.text ||= {})[ly.el.id] = ft.value; saveOverrides(); });
+    const fc = $("cue-f-color"); if (fc) fc.addEventListener("input", () => { ((S.overrides.styles ||= {})[ly.el.id] ||= {}).color = fc.value; saveOverrides(); });
+    const fT = $("cue-f-time"); if (fT) fT.addEventListener("change", () => { const v = parseFloat(fT.value); if (isNaN(v)) return;
+      setTiming(ly, v * beatLen()); saveOverrides(); renderInspector(); });
+    box.querySelectorAll("[data-reset-time]").forEach((b) => b.addEventListener("click", () => { delete S.overrides.timing[b.dataset.resetTime]; applyTiming(); saveOverrides(); repaint(b.dataset.resetTime.split(":")[0]); renderInspector(); }));
+    box.querySelectorAll("[data-token]").forEach((inp) => inp.addEventListener("input", () => { (S.overrides.tokens ||= {})[inp.dataset.token] = inp.value; saveOverrides(); }));
+    box.querySelectorAll("[data-reset-text]").forEach((b) => b.addEventListener("click", () => { delete S.overrides.text[b.dataset.resetText]; saveOverrides(); renderInspector(); renderTimeline(); }));
+    box.querySelectorAll("[data-reset-color]").forEach((b) => b.addEventListener("click", () => { delete S.overrides.styles[b.dataset.resetColor]; saveOverrides(); renderInspector(); renderTimeline(); }));
+    box.querySelectorAll("[data-reset-token]").forEach((b) => b.addEventListener("click", () => { delete S.overrides.tokens[b.dataset.resetToken]; saveOverrides(); renderInspector(); }));
+    const ask = $("cue-ask"); if (ask) ask.addEventListener("click", () => { const r = ly.el?.getBoundingClientRect(), f = frame.getBoundingClientRect();
+      openCompose(r && r.width ? (r.left + r.width / 2 - f.left) / S.k : S.fmt.width / 2, r && r.width ? (r.top + r.height / 2 - f.top) / S.k : S.fmt.height / 2, ly.id); });
+  }
+
+  // ------------------------------------------------------------ comments (pinned to a time and a point in the frame)
+  function openCompose(px, py, target) {
+    if (S.playing) pause();
+    S.draft = { t: +S.cur.toFixed(3), format: S.fmt.id, scene: (sceneAt(S.cur) || {}).cid, x: Math.round(px), y: Math.round(py), target };
+    $("cue-compose-where").textContent = `${fmtTC(S.draft.t)} · ${S.draft.scene}${target ? " · " + target : ""}`;
+    $("cue-compose").hidden = false; $("cue-compose-text").value = ""; $("cue-compose-text").focus();
+  }
+  async function sendComment() {
+    const text = $("cue-compose-text").value.trim(); if (!text || !S.draft) return;
+    await api("comments", { method: "POST", body: JSON.stringify({ ...S.draft, text }) });
+    $("cue-compose").hidden = true; S.draft = null; setCommenting(false);
+    S.comments = await api("comments"); renderComments(); renderTimeline(); renderPins(); showTab("com");
+  }
+  function setCommenting(on) { S.commenting = on; frame.classList.toggle("commenting", on); $("cue-comment-mode").classList.toggle("on", on); }
+  function renderPins() {
+    const box = $("cue-pins"); if (!box) return;
+    const mine = S.comments.filter((c) => c.format === S.fmt.id);
+    box.innerHTML = mine.map((c, i) => Math.abs(c.t - S.cur) < 0.35 ? `<div class="cue-pin${c.status === "open" ? "" : " done"}" data-cid="${c.id}" style="left:${c.x * S.k}px;top:${c.y * S.k}px" title="${esc(c.text)}">${i + 1}</div>` : "").join("");
+  }
+  function renderComments() {
+    const mine = S.comments.filter((c) => c.format === S.fmt.id).sort((a, b) => a.t - b.t);
+    $("cue-open-n").textContent = mine.filter((c) => c.status === "open").length;
+    const others = S.comments.length - mine.length;
+    $("cue-com").innerHTML = (mine.length ? mine.map((c) => `<div class="cue-comment${c.status === "open" ? "" : " done"}">
+        <div class="cue-row"><button class="cue-link" data-goto="${c.id}">${fmtTC(c.t)} · ${esc(c.scene || "")}${c.target ? " · " + esc(c.target) : ""}</button><span class="cue-small">${esc(c.author)}</span></div>
+        <p>${esc(c.text)}</p>
+        ${c.replies.map((r) => `<div class="cue-reply"><b>${esc(r.author)}</b> ${esc(r.text)}</div>`).join("")}
+        <div class="cue-row"><span class="cue-small">${c.status}</span>${c.status === "open" ? `<button class="cue-link" data-resolve="${c.id}">Mark resolved</button>` : `<button class="cue-link" data-reopen="${c.id}">Reopen</button>`}</div>
+      </div>`).join("") : `<p class="cue-sub">No comments yet. Press <b>+ Comment</b> (or C), click the frame where something should change, and describe it. Claude reads these through the Cue MCP server and replies here.</p>`)
+      + (others ? `<p class="cue-small">${others} more on other formats.</p>` : "");
+    $("cue-com").querySelectorAll("[data-goto]").forEach((b) => b.addEventListener("click", () => { const c = S.comments.find((x) => x.id === b.dataset.goto); seek(c.t); }));
+    $("cue-com").querySelectorAll("[data-resolve],[data-reopen]").forEach((b) => b.addEventListener("click", async () => {
+      await api("comments/" + (b.dataset.resolve || b.dataset.reopen), { method: "PATCH", body: JSON.stringify({ status: b.dataset.resolve ? "resolved" : "open" }) });
+      S.comments = await api("comments"); renderComments(); renderTimeline(); renderPins(); }));
+  }
+  function showTab(which) {
+    $("cue-insp").hidden = which !== "insp"; $("cue-com").hidden = which !== "com";
+    $("cue-tab-insp").setAttribute("aria-selected", which === "insp"); $("cue-tab-com").setAttribute("aria-selected", which === "com");
+  }
+
+  // ------------------------------------------------------------ assets
+  async function loadAssets(onlyRender) {
+    if (!onlyRender) S.assets = await api("assets");
+    const only = $("cue-asset-scene").checked, cid = (sceneAt(S.cur) || {}).cid;
+    const list = S.assets.filter((a) => !only || a.scenes.includes(cid));
+    $("cue-assets").innerHTML = list.map((a) => {
+      const ext = a.path.split(".").pop().toLowerCase(), name = a.path.split("/").pop();
+      const media = /^(jpg|jpeg|png|webp|gif|svg)$/.test(ext) ? `<img src="${esc(a.path)}" loading="lazy" alt="">` : /^(mp4|webm|mov)$/.test(ext) ? `<video src="${esc(a.path)}" muted preload="metadata"></video>` : `<div class="ph">${ext}</div>`;
+      const label = a.sequence ? `${a.path.split("/").slice(-2, -1)[0]}/ · ${a.sequence} frames` : name;
+      return `<div class="cue-asset" title="${esc(a.path)} · ${(a.size / 1024).toFixed(0)} KB · ${a.scenes.join(", ")}">${media}<span>${esc(label)}</span></div>`;
+    }).join("") || `<p class="cue-small">No files referenced in this scene.</p>`;
+  }
+
+  // ------------------------------------------------------------ live reload: Claude edits files, the studio follows
+  function live() {
+    const es = new EventSource("/api/events");
+    es.onopen = () => $("cue-live").classList.remove("off");
+    es.onerror = () => $("cue-live").classList.add("off");
+    es.onmessage = async (e) => {
+      const ev = JSON.parse(e.data); if (ev.type !== "change") return;
+      const f = ev.files;
+      if (f.some((p) => p === S.fmt.base + "index.html" || p.startsWith(S.fmt.base + "compositions/") || /^assets\/vendor\//.test(p))) {
+        ss.set("cue.t", S.cur.toFixed(3)); location.reload(); return;
+      }
+      if (f.includes("overrides.json")) { S.overrides = await api("overrides"); applyOverrides(); applyTiming(); renderInspector(); renderTimeline(); const sc = sceneAt(S.cur); repaint(sc ? sc.cid : ""); }
+      if (f.some((p) => p.endsWith(".cue/comments.json"))) { S.comments = await api("comments"); renderComments(); renderTimeline(); renderPins(); }
+      if (f.some((p) => p.startsWith("assets/"))) loadAssets();
+    };
+  }
+
+  // ------------------------------------------------------------ input
+  if (!FRAME_MODE) {
+    $("cue-play").addEventListener("click", () => (S.playing ? pause() : play()));
+    $("cue-prev").addEventListener("click", () => { if (S.playing) pause(); stepBeat(-1); });
+    $("cue-next").addEventListener("click", () => { if (S.playing) pause(); stepBeat(1); });
+    $("cue-fit").addEventListener("click", () => { S.v0 = 0; S.v1 = S.fmt.duration; S.pinnedFocus = false; renderTimeline(); });
+    $("cue-comment-mode").addEventListener("click", () => setCommenting(!S.commenting));
+    $("cue-compose-cancel").addEventListener("click", () => { $("cue-compose").hidden = true; S.draft = null; });
+    $("cue-compose-send").addEventListener("click", sendComment);
+    $("cue-compose-text").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) sendComment(); e.stopPropagation(); });
+    $("cue-tab-insp").addEventListener("click", () => showTab("insp"));
+    $("cue-tab-com").addEventListener("click", () => showTab("com"));
+    $("cue-asset-scene").addEventListener("change", () => loadAssets(true));
+    frame.addEventListener("click", (e) => {
+      const f = frame.getBoundingClientRect(), px = (e.clientX - f.left) / S.k, py = (e.clientY - f.top) / S.k;
+      const pin = e.target.closest(".cue-pin"); if (pin) { showTab("com"); return; }
+      // the first VISIBLE element under the cursor (copy for other beats sits in the DOM at opacity 0)
+      const seen = (el) => { for (let n = el; n && n !== stage; n = n.parentElement) { const cs = getComputedStyle(n); if (cs.visibility === "hidden" || cs.display === "none" || +cs.opacity < 0.05) return false; } return true; };
+      const hit = document.elementsFromPoint(e.clientX, e.clientY).find((el) => stage.contains(el) && el !== stage && !el.classList.contains("cue-mount") && seen(el));
+      const host = hit && hit.closest("#stage [id]");
+      const target = host ? (host.tagName === "CANVAS" ? "3D device" : host.id) : null;
+      if (S.commenting) return openCompose(px, py, target);
+      const ly = host && allLayers().find((l) => l.el === host && l.scene === (sceneAt(S.cur) || {}).cid);
+      if (ly) selectLayer(ly.key);
+    });
+    let drag = false, resume = false;
+    tracks.addEventListener("pointerdown", (e) => {
+      const mk = e.target.closest(".cue-mark"); if (mk) { const c = S.comments.find((x) => x.id === mk.dataset.cid); seek(c.t); showTab("com"); return; }
+      const row = e.target.closest(".cue-row-t[data-key]"), bar = e.target.closest(".cue-bar-seg");
+      if (row && bar) {
+        const ly = allLayers().find((l) => l.key === row.dataset.key);
+        if (isRetimable(ly)) {
+          if (S.playing) pause();
+          S.rt = { ly, x0: e.clientX, d0: +(S.overrides.timing || {})[ly.key] || 0, moved: false };
+          S.sel = ly.key; renderInspector(); showTab("insp"); tracks.setPointerCapture(e.pointerId); return;
+        }
+        selectLayer(row.dataset.key);
+      }
+      drag = true; resume = S.playing; if (S.playing) pause(); tracks.setPointerCapture(e.pointerId);
+      seek(tAt(e.clientX - tracks.getBoundingClientRect().left));
+    });
+    const tip = document.createElement("div"); tip.className = "cue-rt-tip"; tip.hidden = true; tracks.appendChild(tip);
+    tracks.addEventListener("pointermove", (e) => {
+      if (S.rt) {
+        const dx = e.clientX - S.rt.x0; if (Math.abs(dx) > 3) S.rt.moved = true; if (!S.rt.moved) return;
+        const q = beatLen() / 4, raw = S.rt.d0 + (dx / trackW()) * (S.v1 - S.v0);
+        const delta = e.altKey ? raw : Math.round(raw / q) * q;                  // snap to quarter-beats; Alt = free
+        setTiming(S.rt.ly, delta);
+        const d = +(S.overrides.timing || {})[S.rt.ly.key] || 0;
+        tip.hidden = false; tip.textContent = `${d >= 0 ? "+" : "−"}${Math.abs(d).toFixed(2)} s · ${d >= 0 ? "+" : "−"}${+(Math.abs(d) / beatLen()).toFixed(2)} beats${e.altKey ? "" : " (snapped)"}`;
+        const r = tracks.getBoundingClientRect(); tip.style.left = e.clientX - r.left + 12 + "px"; tip.style.top = e.clientY - r.top - 30 + tracks.scrollTop + "px";
+        return;
+      }
+      if (drag) seek(tAt(e.clientX - tracks.getBoundingClientRect().left));
+    });
+    const end = () => {
+      if (S.rt) { const ly = S.rt.ly, moved = S.rt.moved; S.rt = null; tip.hidden = true;
+        if (moved) { saveOverrides(); renderInspector(); } else selectLayer(ly.key); return; }
+      if (drag) { drag = false; if (resume) play(); }
+    };
+    tracks.addEventListener("pointerup", end); tracks.addEventListener("pointercancel", end);
+    tracks.addEventListener("dblclick", (e) => {
+      const sc = e.target.closest(".cue-sc"); if (!sc) return; const m = S.mounts.find((x) => x.cid === sc.dataset.cid);
+      S.v0 = m.start; S.v1 = m.start + m.dur; S.focus = m.cid; S.pinnedFocus = true; renderTimeline();
+    });
+    $("cue-tl-labels").addEventListener("click", (e) => { const d = e.target.closest("[data-key]"); if (d) selectLayer(d.dataset.key); });
+    new ResizeObserver(() => renderTimeline()).observe(tracks);
+    document.addEventListener("keydown", (e) => {
+      if (e.target.matches("input, textarea")) return;
+      if (e.key === " ") { e.preventDefault(); S.playing ? pause() : play(); }
+      else if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); if (S.playing) pause(); const d = e.key === "ArrowRight" ? 1 : -1; e.shiftKey ? stepBeat(d) : seek(S.cur + d / FPS); }
+      else if (e.key === "c" || e.key === "C") setCommenting(!S.commenting);
+      else if (e.key === "Escape") { setCommenting(false); $("cue-compose").hidden = true; }
+    });
+  }
+  window.cue = { seek, state: S };   // used by the MCP frame grabber
+  boot().catch((err) => { $("cue-loading").hidden = false; $("cue-loading").textContent = "Could not load the project: " + err.message; console.error(err); });
+})();

@@ -1,0 +1,24 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+  </style>
+  <div id="root" data-composition-id="outro" data-width="1920" data-height="1080" class="scene night">
+    <div class="glow" id="outro-glow"></div>
+    <svg class="mark" id="outro-mark" viewBox="0 0 64 64"><path id="outro-mark-path" d="M32 6 L38.5 24.5 L58 25.5 L42.5 37.5 L48 56 L32 45 L16 56 L21.5 37.5 L6 25.5 L25.5 24.5 Z" /></svg>
+    <div class="word" id="outro-word">NORTHSTAR</div>
+    <div class="url" id="outro-url">northstar.example</div>
+  </div>
+  <script>
+    (() => {
+      const tl = gsap.timeline({ paused: true });
+      const path = document.getElementById("outro-mark-path"), L = path.getTotalLength();
+      path.style.strokeDasharray = L;
+      tl.fromTo(path, { strokeDashoffset: L }, { strokeDashoffset: 0, duration: 0.9, ease: "power2.inOut" }, 0);
+      tl.fromTo("#outro-glow", { scale: 0.9, opacity: 0.4 }, { scale: 1.1, opacity: 1, duration: 3, ease: "sine.out" }, 0);
+      tl.fromTo("#outro-word", { opacity: 0, scale: 1.12, filter: "blur(6px)" }, { opacity: 1, scale: 1, filter: "blur(0px)", duration: 0.6, ease: "expo.out" }, 0.6);
+      tl.fromTo("#outro-url", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" }, 1.2);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["outro"] = tl;
+    })();
+  </script>
+</template>

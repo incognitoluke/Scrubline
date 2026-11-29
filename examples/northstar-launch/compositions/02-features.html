@@ -1,0 +1,30 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+  </style>
+  <div id="root" data-composition-id="features" data-width="1920" data-height="1080" class="scene night">
+    <div class="glow" id="feat-glow"></div>
+    <h2 class="head" style="top: 170px; font-size: 130px">
+      <span class="w" id="feat-w0">PLAN.</span> <span class="w" id="feat-w1">SHIP.</span> <span class="w accent" id="feat-w2">SHARE.</span>
+    </h2>
+    <div class="cards">
+      <div class="card" id="feat-card-board"><img src="assets/icons/board.svg" alt="" /><h3 id="feat-t-board">Boards</h3><p id="feat-p-board">Drag work across lanes. It sorts itself by due date.</p></div>
+      <div class="card" id="feat-card-bolt"><img src="assets/icons/bolt.svg" alt="" /><h3 id="feat-t-bolt">Releases</h3><p id="feat-p-bolt">Bundle finished cards into a release in one click.</p></div>
+      <div class="card" id="feat-card-share"><img src="assets/icons/share.svg" alt="" /><h3 id="feat-t-share">Sharing</h3><p id="feat-p-share">Send a live link. Guests see progress, not settings.</p></div>
+    </div>
+    <div class="chip" id="feat-chip"><img src="assets/icons/chart.svg" alt="" /><span id="feat-chip-t">Insights on every board</span></div>
+  </div>
+  <script>
+    (() => {
+      const tl = gsap.timeline({ paused: true });
+      const flip = (id, at) => tl.fromTo(id, { opacity: 0, rotationX: -90, y: 40, transformOrigin: "50% 100%" }, { opacity: 1, rotationX: 0, y: 0, duration: 0.32, ease: "back.out(1.6)" }, at);
+      const pop = (id, at) => tl.fromTo(id, { opacity: 0, y: 60, scale: 0.92 }, { opacity: 1, y: 0, scale: 1, duration: 0.4, ease: "back.out(1.4)" }, at);
+      tl.fromTo("#feat-glow", { scale: 1, opacity: 0.6 }, { scale: 1.12, opacity: 1, duration: 4.8, ease: "sine.inOut" }, 0);
+      flip("#feat-w0", 0); flip("#feat-w1", 0.6); flip("#feat-w2", 1.2);          // one word per beat
+      pop("#feat-card-board", 1.8); pop("#feat-card-bolt", 2.4); pop("#feat-card-share", 3.0);
+      tl.fromTo("#feat-chip", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.3, ease: "power3.out" }, 3.6);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["features"] = tl;
+    })();
+  </script>
+</template>

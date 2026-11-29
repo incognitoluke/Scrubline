@@ -1,0 +1,15 @@
+/* Fonts: Archivo Black, Inter, JetBrains Mono (SIL Open Font License 1.1), latin subset, vendored so renders work offline. */
+@font-face { font-family: 'Archivo Black'; src: url('../fonts/ArchivoBlack-400.woff2') format('woff2'); font-weight: 400; font-display: block; }
+@font-face { font-family: 'Inter'; src: url('../fonts/Inter-Variable.woff2') format('woff2'); font-weight: 400 600; font-display: block; }
+@font-face { font-family: 'JetBrains Mono'; src: url('../fonts/JetBrainsMono-400.woff2') format('woff2'); font-weight: 400; font-display: block; }
+
+/* Northstar brand tokens (sample company for the Cue demo). Cue's inspector lists every hex colour declared on :root. */
+:root {
+  --brand-night: #0E1020;    /* backgrounds */
+  --brand-paper: #F5F3EE;    /* type on dark */
+  --brand-accent: #FFB547;   /* the star, payoff words */
+  --brand-violet: #7C83FF;   /* secondary */
+  --font-display: "Archivo Black", "Inter", system-ui, sans-serif;
+  --font-ui: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}

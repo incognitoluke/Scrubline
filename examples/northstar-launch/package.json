@@ -1,0 +1,12 @@
+{
+  "name": "northstar-launch",
+  "private": true,
+  "description": "Sample project for Cue: a 10-second launch film for a fictional company.",
+  "type": "module",
+  "scripts": {
+    "check": "npx --yes hyperframes@0.9.104 check",
+    "snapshot": "npx --yes hyperframes@0.9.104 snapshot --at 1,4,8",
+    "bake": "python3 ../../tools/bake.py .",
+    "render": "python3 ../../tools/bake.py . && cd dist && npx --yes hyperframes@0.9.104 render"
+  }
+}

@@ -1,0 +1,8 @@
+node_modules/
+.hyperframes/
+dist/
+demo-build/
+renders/
+__pycache__/
+*.pyc
+.DS_Store
