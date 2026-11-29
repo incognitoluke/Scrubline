@@ -11,6 +11,9 @@
 // The repo, branch and project are pinned from this page's own link; a message can't change them. Every message is
 // checked for origin and source. Writes go only to <project>/overrides.json and <project>/.scrubline/comments.json on
 // the pinned branch, are validated, author-stamped here, and rate limited.
+//
+// Opened with no ?repo (https://scrubline.video/), it hands over to the dashboard (hosted/dashboard.js): sign in, pick
+// a repository, a project and a branch, then come back here with a session link. The dashboard is broker-only too.
 (() => {
   "use strict";
   const C = window.SCRUBLINE_HOSTED || {};
@@ -38,7 +41,24 @@
   const R = () => `/repos/${encodeURIComponent(OWNER)}/${encodeURIComponent(NAME)}`;
   const inProject = (f) => (PROJECT ? PROJECT + "/" + f : f);
   const DATA = { comments: () => inProject(".scrubline/comments.json"), overrides: () => inProject("overrides.json") };
-  const G = { head: null, defaultBranch: null, private: true, login: null, trees: new Map(), frame: null, calls: 0 };
+  const G = { head: null, defaultBranch: null, private: true, login: null, avatar: null, trees: new Map(), frame: null, calls: 0, mode: "studio" };
+  /** On localhost, the test overrides travel with every link the broker makes (they're ignored everywhere else). */
+  const testQuery = () => { if (!LOCAL) return ""; const q = new URLSearchParams(); for (const k of ["scenes", "api", "raw", "oauth", "poll", "anon"]) if (qs.get(k)) q.set(k, qs.get(k)); const t = q.toString(); return t ? "&" + t : ""; };
+  const studioLink = (repo, branch, project) => `/?repo=${encodeURIComponent(repo)}&branch=${encodeURIComponent(branch)}${project ? "&project=" + encodeURIComponent(project) : ""}${testQuery()}`;
+  const dashboardLink = () => "/" + (testQuery() ? "?" + testQuery().slice(1) : "");
+
+  // ---------------------------------------------------------------- recent sessions (this browser, this origin)
+  const RK = "scrubline.recent";
+  const recent = {
+    get() { try { const v = JSON.parse(localStorage.getItem(RK) || "[]"); return Array.isArray(v) ? v.filter((x) => x && typeof x.repo === "string" && typeof x.branch === "string").slice(0, 5) : []; } catch { return []; } },
+    add(repo, branch, project) {
+      try {
+        const list = recent.get().filter((x) => !(x.repo === repo && x.branch === branch && (x.project || "") === (project || "")));
+        list.unshift({ repo, branch, project: project || "", at: new Date().toISOString() });
+        localStorage.setItem(RK, JSON.stringify(list.slice(0, 5)));
+      } catch {}
+    },
+  };
 
   // ---------------------------------------------------------------- the token (this origin's storage only)
   const AK = "scrubline.auth";
@@ -255,13 +275,23 @@
   // ---------------------------------------------------------------- the bar: repo, live state, account
   function renderBar() {
     const a = auth.get();
-    $("b-repo").innerHTML = linkOk && OWNER ? `<a href="https://github.com/${esc(OWNER)}/${esc(NAME)}/tree/${esc(enc(BRANCH || ""))}" target="_blank" rel="noopener noreferrer">${esc(OWNER)}/${esc(NAME)}</a> <span>⎇ ${esc(BRANCH || "…")}</span>${PROJECT ? ` <span>· ${esc(PROJECT)}/</span>` : ""}` : "";
-    $("b-account").textContent = G.login ? "@" + G.login : a ? "Signed in" : "Sign in";
+    $("b-back").hidden = G.mode !== "studio" || !OWNER;
+    $("b-back").setAttribute("href", dashboardLink());
+    $("b-home").setAttribute("href", dashboardLink());
+    $("b-repo").innerHTML = G.mode === "studio" && linkOk && OWNER ? `<a href="https://github.com/${esc(OWNER)}/${esc(NAME)}/tree/${esc(enc(BRANCH || ""))}" target="_blank" rel="noopener noreferrer">${esc(OWNER)}/${esc(NAME)}</a> <span>⎇ ${esc(BRANCH || "…")}</span>${PROJECT ? ` <span>· ${esc(PROJECT)}/</span>` : ""}` : "";
+    const acct = $("b-account");
+    acct.replaceChildren();
+    if (G.login) {
+      if (G.avatar) { const img = document.createElement("img"); img.className = "b-avatar"; img.alt = ""; img.src = G.avatar; img.referrerPolicy = "no-referrer"; acct.appendChild(img); }
+      acct.appendChild(document.createTextNode("@" + G.login));
+    } else acct.textContent = a ? "Signed in" : "Sign in";
+    acct.title = G.login ? `Signed in to GitHub as @${G.login}` : "Sign in to GitHub";
   }
   function renderLive() {
     const el = $("b-live"); if (!el) return;
     const low = rate.remaining !== null && rate.limit && rate.remaining <= (G.login ? 50 : 5) && Date.now() < rate.reset;
-    if (low) { el.className = "b-live off"; el.textContent = `GitHub rate limit: ${rate.remaining} left until ${clock(rate.reset)}. Updates paused.${G.login ? "" : " Sign in for live updates."}`; return; }
+    if (low) { el.className = "b-live off"; el.textContent = `GitHub rate limit: ${rate.remaining} left until ${clock(rate.reset)}. ${G.mode === "studio" ? "Updates paused." : "Lists may be out of date."}${G.login ? "" : " Sign in for a higher limit."}`; return; }
+    if (G.mode !== "studio") { el.className = "b-live anon"; el.textContent = ""; return; }
     if (G.login) { el.className = live ? "b-live" : "b-live off"; el.textContent = live ? "● live" : "● offline"; return; }
     el.className = "b-live anon"; el.textContent = "Not signed in: updates when you return to this tab or press Refresh. Sign in for live updates.";
   }
@@ -271,10 +301,21 @@
     if (C.appSlug) n.innerHTML = `Scrubline can't reach ${esc(OWNER)}/${esc(NAME)} with your sign-in. <a href="https://github.com/apps/${esc(C.appSlug)}/installations/new" target="_blank" rel="noopener noreferrer">Install the Scrubline app on it</a>, then reload.`;
   }
   function openMenu() {
-    const m = $("b-menu"); m.hidden = false;
-    $("b-signout").hidden = !auth.get();
+    const m = $("b-menu"), a = auth.get(); m.hidden = false;
+    // signed in: say who, and offer Sign out (pressing "Sign in with GitHub" again used to look like it did nothing)
+    $("b-who").hidden = !a;
+    $("b-who").textContent = a ? (G.login ? `Signed in as @${G.login}` : "Signed in") + (a.kind === "pat" ? " with a pasted token." : " with GitHub.") : "";
+    $("b-signin").hidden = !!a;
+    $("b-signout").hidden = !a;
     $("b-github").hidden = !C.clientId;
     $("b-patnote").hidden = !!C.clientId;
+  }
+  /** Check a pasted token with GitHub and keep it. Returns an error message, or nothing (and reloads). */
+  async function savePat(t) {
+    t = String(t || "").trim(); if (!t) return "Paste a token first.";
+    const r = await fetch(API + "/user", { headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json" }, cache: "no-store", credentials: "omit" }).catch(() => null);
+    if (!r || !r.ok) return "GitHub didn't accept that token.";
+    auth.set({ kind: "pat", access: t }); location.reload(); return "";
   }
   async function signInWithGitHub() {
     const rand = (n) => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(n)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -287,24 +328,31 @@
   }
   function wireBar() {
     $("b-account").addEventListener("click", () => ($("b-menu").hidden ? openMenu() : ($("b-menu").hidden = true)));
-    $("b-refresh").addEventListener("click", () => poll(true));
+    $("b-refresh").addEventListener("click", () => (G.mode === "studio" ? poll(true) : G.onRefresh && G.onRefresh()));
     $("b-github").addEventListener("click", signInWithGitHub);
     $("b-cancel").addEventListener("click", () => ($("b-menu").hidden = true));
     $("b-signout").addEventListener("click", () => { auth.clear(); location.reload(); });
-    $("b-save").addEventListener("click", async () => {
-      const t = $("b-pat").value.trim(); if (!t) return;
-      const r = await fetch(API + "/user", { headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json" }, cache: "no-store", credentials: "omit" }).catch(() => null);
-      if (!r || !r.ok) { $("b-msg").textContent = "GitHub didn't accept that token."; return; }
-      auth.set({ kind: "pat", access: t }); location.reload();
-    });
+    $("b-save").addEventListener("click", async () => { const m = await savePat($("b-pat").value); if (m) $("b-msg").textContent = m; });
   }
 
   // ---------------------------------------------------------------- start
   const fail = (html) => { $("b-main").innerHTML = `<div class="b-note">${html}</div>`; };
+  async function whoami() {
+    if (!(await token())) return;
+    const u = await ghJSON("/user").catch(() => ({}));
+    G.login = typeof u.login === "string" ? u.login : null;
+    G.avatar = typeof u.avatar_url === "string" && u.avatar_url.startsWith("https://avatars.githubusercontent.com/") ? u.avatar_url : null;
+  }
   async function start() {
+    if (!OWNER) G.mode = "dashboard";
     wireBar(); renderBar(); renderLive();
     if (!SCENES) return fail("This page only runs on the Scrubline studio's own domain.");
-    if (!OWNER) return fail(`This is the Scrubline studio. Open it with a session link: <code>?repo=owner/name&amp;branch=…&amp;project=…</code> (Claude gives you one with <code>scrubline_open</code>).`);
+    await whoami(); renderBar();
+    if (!OWNER) {
+      if (!window.ScrublineDashboard) return fail("The dashboard didn't load. Reload the page.");
+      return window.ScrublineDashboard.start({ C, LOCAL, API, RAW, OAUTH, G, $, esc, enc, gh, ghJSON, token, auth, rate, clock, renderBar, renderLive,
+        signInWithGitHub, savePat, recent, studioLink, fail, appInstallURL: C.appSlug ? `https://github.com/apps/${encodeURIComponent(C.appSlug)}/installations/new` : null });
+    }
     if (!linkOk) return fail("This link's repo, branch or project isn't valid.");
     let info;
     try { info = await ghJSON(R()); }
@@ -313,7 +361,6 @@
       return fail(esc(e.message));
     }
     G.defaultBranch = info.default_branch; G.private = !!info.private; BRANCH ||= info.default_branch;
-    if (await token()) G.login = (await ghJSON("/user").catch(() => ({}))).login || null;
     renderBar(); renderLive();
     try { const h = await headSha(); G.head = h.sha; etag = h.etag; lastPoll = Date.now(); } catch (e) { return fail(esc(e.message)); }
     if (!qs.has("project")) {                                               // find the project: a folder with index.html + compositions/
@@ -329,8 +376,11 @@
     f.referrerPolicy = "no-referrer";
     f.src = `${SCENES}/scenes/${T.scenes ? "?broker=" + encodeURIComponent(location.origin) : ""}`;
     $("b-main").replaceChildren(f); G.frame = f;
+    recent.add(`${OWNER}/${NAME}`, BRANCH, PROJECT);
     startLive();
     window.__scrublineBroker = { calls: () => G.calls, head: () => G.head, rate: () => ({ ...rate }) };   // read-only, for tests and debugging
   }
-  start().catch((e) => { console.error(e); fail("Could not open the project: " + esc(e.message)); });
+  // after every deferred script (hosted/dashboard.js) has run
+  const go = () => start().catch((e) => { console.error(e); fail("Could not open the project: " + esc(e.message)); });
+  document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", go) : go();
 })();
