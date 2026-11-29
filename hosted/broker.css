@@ -1,0 +1,28 @@
+/* Scrubline hosted studio: the broker's bar. The studio itself (app.css) runs in the iframe below it. */
+:root { --bg: #0a0a12; --panel: #11111d; --raise: #181828; --line: #25253b; --fg: #ebebf3; --mute: #8a8aa4; --accent: #2087ff; --ok: #4fd1a5; --warn: #ffb020;
+  --ui: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace; color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); font: 400 13px/1.4 var(--ui); overflow: hidden; }
+body { display: flex; flex-direction: column; }
+[hidden] { display: none !important; }
+a { color: var(--accent); }
+.b-bar { flex: 0 0 40px; display: flex; align-items: center; gap: 14px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--panel); min-width: 0; }
+.b-brand { color: var(--accent); font-size: 15px; }
+.b-repo { font: 12px var(--mono); color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.b-repo a { color: var(--fg); text-decoration: none; } .b-repo span { color: var(--mute); }
+.b-live { font: 11px var(--mono); color: var(--ok); margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.b-live.off { color: var(--warn); } .b-live.anon { color: var(--mute); }
+.b-btn { font: 600 12px var(--ui); color: var(--fg); background: var(--raise); border: 1px solid var(--line); border-radius: 7px; padding: 5px 10px; cursor: pointer; white-space: nowrap; }
+.b-btn:hover { border-color: #3a3a58; } .b-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.b-install { padding: 8px 12px; background: #2a1e00; color: var(--warn); border-bottom: 1px solid var(--line); }
+.b-menu { position: fixed; top: 46px; right: 12px; z-index: 10; width: min(380px, calc(100vw - 24px)); display: grid; gap: 10px; padding: 14px;
+  background: var(--raise); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,.6); }
+.b-menu input { width: 100%; margin: 6px 0; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 7px; font: 12px var(--mono); }
+.b-menu summary { cursor: pointer; color: var(--mute); }
+.b-small { margin: 0; color: var(--mute); font-size: 12px; }
+.b-row { display: flex; gap: 8px; justify-content: flex-end; }
+.b-main { flex: 1 1 auto; min-height: 0; }
+.b-main iframe { display: block; width: 100%; height: 100%; border: 0; }
+.b-note { max-width: 560px; margin: 15vh auto; padding: 0 16px; color: var(--mute); font-size: 15px; }
+.b-note code { font-family: var(--mono); color: var(--fg); }
+@media (max-width: 640px) { .b-live { display: none; } }

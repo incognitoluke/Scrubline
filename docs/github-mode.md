@@ -1,17 +1,13 @@
 # Spec: GitHub mode (a studio that opens without a local checkout)
 
-Status: implemented in 0.3.0.
+Status: implemented in 0.3.0; hosted on Vercel with a two-origin split, GitHub App sign-in, rate-limit handling,
+per-blob caching and media Range in 0.4.0.
 
 ## Problem
 
-Until 0.2, a Scrubline session only worked when Claude Code ran on the user's own computer:
-
-- `scrubline_open` started the studio inside the MCP server's process and returned a `http://localhost:…/?k=…` link.
-- In a cloud session (Claude Code on the web, a remote container, CI), that link points at the cloud machine, so it
-  never opens for the user. The plugin's only advice was "run Claude Code locally", which means cloning the repo
-  and running commands, the exact thing a reviewer shouldn't need to do.
-- The session branch defaulted to `scrubline/<project>` and the working tree was switched to it. Cloud sessions are
-  often pinned to one branch they may push to, so that default fought the environment.
+Until 0.2, a Scrubline session only worked when Claude Code ran on the user's own computer: `scrubline_open` started
+the studio inside the MCP server's process and returned a `http://localhost:…/?k=…` link. In a cloud session that link
+points at the cloud machine, so it never opens for the user.
 
 ## Goal
 
@@ -19,7 +15,7 @@ A person reviews and comments on a video project from any browser, given only a 
 no terminal. Claude keeps working wherever it runs (cloud or local) and sees the person's comments and edits.
 
 Non-goals for this version: live preview of *uncommitted* edits, several reviewers editing the same override at the
-same moment, and GitHub OAuth sign-in (it needs a server-side token exchange; see "Later").
+same moment, and big media stored outside git (see "Later": nothing here blocks a media manifest).
 
 ## Design: GitHub is the shared state
 
@@ -28,98 +24,180 @@ the project as files (`overrides.json`, `.scrubline/comments.json`), so it trave
 
 ```
  Claude (cloud or local) ── MCP ──► src/mcp.mjs ── git fetch / merge / commit / push ──┐
-                                        │                                               ▼
-                                        └─ internal studio (frames only)        GitHub: the session branch
-                                                                                        ▲
- Reviewer's browser ── hosted studio (static: GitHub Pages) ── GitHub REST API ─────────┘
-                        └─ service worker serves the project's files from the branch
+                                        └─ internal studio (frames only)               ▼
+                                                                                GitHub: the session branch
+ Reviewer's browser                                                                    ▲   ▲
+ ┌─ broker  https://scrubline.video ─────────────────────────────────────┐            │   │
+ │  holds the token · runs no project code · GitHub REST ────────────────┼────────────┘   │
+ │  ┌─ sandboxed iframe: scenes  https://scenes.scrubline.video ──────┐  │                │
+ │  │  studio (app.js) + the project's own code · never sees a token  │  │                │
+ │  │  service worker: files by blob sha ── public repo: raw ─────────┼──┼────────────────┘
+ │  └── postMessage: a narrow API, checked by origin and source ──────┘  │
+ └───────────────────────────────────────────────────────────────────────┘
 ```
 
-### The hosted studio
+### Two origins (the token never meets project code)
 
-A static build of the studio (`tools/stage_hosted.mjs` → `_site/`), deployed to GitHub Pages by
-`.github/workflows/pages.yml`. It's the same `public/app.js` with a GitHub adapter (`public/github.js`) and a service
-worker (`public/sw.js`):
+A project's scenes are arbitrary HTML and JavaScript from the repo. If they ran on the same origin as the user's
+GitHub token, a malicious repo could read the token from storage. So the hosted studio is split:
 
-- **Link:** `https://<pages host>/Scrubline/?repo=<owner>/<name>&branch=<branch>&project=<folder>`. The link holds no
-  secret; access is GitHub's (a public repo opens for anyone, a private one needs a token with access).
-- **Files:** the adapter resolves the branch to a commit, and points the page's `<base>` at
-  `gh/<owner>/<name>/<sha>/<project>/`. The service worker answers those requests from the GitHub contents API
-  (`Accept: application/vnd.github.raw`) with the right `Content-Type`, so the project's own `<script src>`,
-  stylesheets, fonts, images, audio and video load as they do locally (raw.githubusercontent.com can't be used:
-  it serves scripts as `text/plain` with `nosniff`). Byte ranges are served from the fetched file, so video seeks.
-  Files are cached by commit, which makes them immutable.
-- **Project data:** `project`, `assets`, `overrides`, `comments` and `git` are computed in the browser from the
-  commit's tree (`git/trees/<sha>?recursive=1`) and the files, with the same rules as `src/studio.mjs`.
-- **Writes:** a comment, a reply or a studio edit is a commit on the session branch through the contents API (`PUT`
-  with the file's blob sha). On a `409`/`422` (the branch moved), it re-reads, re-applies the change and retries.
-- **Live:** the adapter polls the branch head (conditional requests with `ETag`, which don't count against the
-  rate limit when a token is set: every 5 s with a token, every 60 s without). When it moves, it compares the two
-  commits: if only `overrides.json` or `.scrubline/comments.json` changed, the panels refresh in place; otherwise
-  the page reloads on the new commit, keeping the playhead.
-- **Token:** reading a public repo needs nothing. Commenting, and any private repo, needs a fine-grained personal
-  access token with *Contents: read and write* on that repository, pasted once into the studio's **Sign in** box.
-  It's kept in this browser only (`localStorage` on the studio's origin) and sent only to `api.github.com`.
-- **Branch tab:** commits on the branch since the default branch, with links. Uncommitted files can't be seen from
-  GitHub; the tab says so.
+| | Broker (`scrubline.video`) | Scenes (`scenes.scrubline.video`) |
+|---|---|---|
+| What runs there | `hosted/broker.js`: a bar (repo, branch, live state, Refresh, account) and the iframe. Nothing from the repo. | The studio (`public/app.js`), `hosted/scenes.js`, `hosted/sw.js`, and the project's scenes |
+| Holds | the GitHub token (`localStorage`), the OAuth state | file bytes (Cache Storage, by blob sha); no token |
+| Talks to | `api.github.com`, `raw.githubusercontent.com`, `/api/github/token` | the broker (postMessage); `raw.githubusercontent.com` for public repos |
+| CSP | `default-src 'none'; script-src 'self'; … connect-src 'self' https://api.github.com https://raw.githubusercontent.com; frame-src <scenes>; frame-ancestors 'none'` | lets project code run (`'unsafe-inline' 'unsafe-eval' https:`), `frame-ancestors <broker>`, `base-uri 'self'`, `object-src 'none'` |
+
+The scenes page runs in `<iframe sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox">`:
+a separate origin (so `allow-same-origin` gives it its *own* storage and service worker, not the broker's), and no
+`allow-top-navigation`, so it can't navigate the studio away.
+
+`vercel.json` keeps each host to its own pages with host-matched redirects (which Vercel evaluates before static
+files): a scenes host sends everything but `/scenes/…` to its broker, and a broker host sends `/scenes/…` to its scenes
+host. The pages check too: the broker only starts on a broker origin from `hosted/origins.json`, and the scenes page
+only inside a frame, talking to its paired broker.
+
+**Why not one origin with an opaque sandbox?** An iframe without `allow-same-origin` (or a `srcdoc` frame) needs no
+second domain, but can't register a service worker, so the project's relative `<script src>`, CSS `url()` fonts and
+media wouldn't load. Rewriting every URL to `blob:` instead would be large and fragile. Two origins is the simplest
+split that keeps project code and token apart.
+
+**Same site.** The pair should be two hosts of one registrable domain (`scrubline.video` and `scenes.scrubline.video`).
+`*.vercel.app` is on the Public Suffix List, so two `vercel.app` hosts are different *sites*: the scenes frame is then
+a third-party iframe, where browsers partition storage and some restrict service workers. The `vercel.app` pair in
+`hosted/origins.json` is for the time before the custom domain's DNS is live.
+
+### The broker's API
+
+The scenes frame sends `{ id, op, args }`; the broker answers `{ id, ok, result | error }`. The broker accepts a message
+only if `event.origin` is its paired scenes origin **and** `event.source` is its own iframe. The repo, branch and project
+come from the broker's own link, never from a message. Anything not in this table is refused (`Not allowed: …`).
+
+| op | Does |
+|---|---|
+| `hello` | repo, branch, project, default branch, head commit, public/private, raw base (public only), login |
+| `tree { commit }` | the commit's files: path, blob sha, size (`commit` must be 40 hex) |
+| `blob { sha }` | a blob's bytes (transferred), from the blob API with the token |
+| `compare { base, head }` | the files changed between two commits, and the relation |
+| `commits` | the branch's commits since the default branch (Branch tab) |
+| `read { kind }` | `comments` or `overrides` at the branch tip |
+| `comment.add { t, format, scene, x, y, target, text }` | append a comment (id and author set by the broker) |
+| `comment.update { id, status?, reply? }` | resolve / reopen / reply |
+| `overrides.put { value }` | replace `overrides.json` (shape and sizes validated) |
+
+Writes go only to `<project>/.scrubline/comments.json` and `<project>/overrides.json` on the pinned branch, through the
+contents API (`PUT` with the blob sha; on `409`/`422` it re-reads, re-applies and retries), at most 20 a minute. The
+broker pushes two events into the frame: `{ event: "head", sha }` when the branch moves, and `{ event: "live", on }`.
+
+The scenes origin can still do what any repo code could do with the repo itself: read the repo's files (it's the
+repo's code) and, if the viewer is signed in, add comments and overrides on this branch through the API above. It
+can't read the token, act on another repo or branch, or write any other file.
+
+### Files, caching and media (`hosted/sw.js`)
+
+- The page's `<base>` is `scenes/p/<commit>/<project>/`; the service worker answers those paths, so compositions load
+  their own scripts, styles, fonts and media by relative path, as they do from disk.
+- The page gives the worker the commit's tree (path → blob sha, size). **Files are cached by blob sha**, so a new
+  commit only downloads files that changed, and on each load the worker deletes cached blobs that aren't in the current
+  tree. (0.3 cached by commit, so every commit downloaded every file again, and nothing was ever removed.)
+- Bytes come from `raw.githubusercontent.com/<owner>/<name>/<commit>/<path>` for a **public** repo (no token, and not
+  counted against the API rate limit), and from the broker's `blob` op for a **private** one.
+- **Media seeks.** For a public repo, a `Range` request for media is passed to raw with `Range: bytes=a-b`; raw answers
+  `206` with just those bytes, so seeking a long video doesn't download it. raw doesn't expose `Content-Range` to
+  scripts, so the worker writes it from the size in the tree. If that request fails (see below), it falls back to the
+  whole blob, cached, and slices it. A private repo's media always comes whole through the broker (once, then cached).
+- `sourceFor()` in `sw.js` is the one place that decides where a file's bytes come from. A media manifest (big media
+  stored outside git, or low-res proxies) can add its own source there without touching anything else.
+
+Measured (curl and Chromium 158, page and service worker, 2026-11-29):
+
+| | Range, public file | With `Authorization` |
+|---|---|---|
+| `raw.githubusercontent.com` | `206` with `Access-Control-Allow-Origin: *`; Chromium sends no preflight for a single byte range, so it works from the worker | any preflight is answered `403`, so the browser blocks it: no authorized raw from a browser |
+| `api.github.com` contents and blobs | Range ignored: `200`, whole file | same |
+| `media.githubusercontent.com` (LFS) | preflight allows `Authorization`; a Range GET on an LFS object wasn't measured (no LFS repo at hand) | — |
+
+Only Chromium was available; Firefox and Safari may preflight a Range request, which raw refuses, and the worker then
+falls back to the whole file.
+
+### Rate limits
+
+Without a token GitHub allows 60 API requests an hour, and a conditional request (`If-None-Match` → `304`) only
+escapes the count when it's authorized. So:
+
+- **A load costs 4 API calls** when not signed in: the repo, the branch head, the tree, and the Branch tab's commits.
+  Files and the two data files come from raw at the commit. (0.3 used about 22.)
+- **Not signed in, nothing polls.** The broker checks the branch when the tab regains focus (at most every 2 minutes)
+  and when the viewer presses **Refresh**, and the bar says "Not signed in: updates when you return to this tab or press
+  Refresh. Sign in for live updates."
+- **Signed in**, it polls every 5 s with `If-None-Match` (a `304` is free).
+- The broker reads `X-RateLimit-Remaining`/`Reset` on every response. When few are left (5 without a token, 50 with
+  one) it stops polling until the reset and says so in the bar; it refuses to send requests once the budget is gone.
+
+### Sign-in (a GitHub App)
+
+- **Sign in with GitHub** uses a GitHub App's user-to-server tokens. The App is installed on the repositories the user
+  picks, and a token can only reach what both the user and the installation can. The broker sends the user to
+  `github.com/login/oauth/authorize` with a `state` and a PKCE challenge; GitHub returns to
+  `<broker>/auth/callback.html`, which checks the state and posts the code (and the PKCE verifier) to
+  `/api/github/token`.
+- **`api/github/token.js`** is the only server-side code: a dependency-free Vercel function that adds the App's client
+  secret to the exchange with GitHub and passes the answer back. It accepts only `POST`s whose `Origin` is a broker and
+  whose `redirect_uri` is that broker's own; it stores nothing and logs nothing. It also refreshes tokens
+  (`grant_type=refresh_token`): App tokens expire after 8 hours, and the broker refreshes them a minute early.
+- The token lives in the broker origin's `localStorage` only.
+- **Pasted token** (fallback, and for self-hosting without an App): a fine-grained personal access token with
+  *Contents: Read and write* on the repo.
+- If the App isn't installed on the repo, the broker links to the App's installation page.
 
 ### Claude's side (`src/mcp.mjs`)
 
-`scrubline_open` takes `mode: "local" | "github"`. The default is `github` when Claude Code runs in a cloud session
-(`CLAUDE_CODE_REMOTE=true`) or `SCRUBLINE_MODE=github` is set, and `local` otherwise. In GitHub mode:
-
-| Step | Behaviour |
-|---|---|
-| Repo | Must have a GitHub `origin`. A `owner/name` is cloned as before. |
-| Branch | Default: the branch the working tree is on, unless that's the default branch (then `scrubline/<project>`). Passing `branch` still wins. |
-| Studio | The local studio still starts, on loopback, for `scrubline_frame` and the API; its link is not given out and no browser opens. |
-| Merge driver | Registers `src/merge-json.mjs` in `.git/config` and `.git/info/attributes` (never committed) for the project's `overrides.json` and `.scrubline/comments.json`, so concurrent comments from the studio and replies from Claude merge by id instead of conflicting. |
-| Push | Pushes the branch so the hosted studio can read it. If the push fails, the error says why and nothing else changes. |
-| Result | `studio_link` is the hosted URL; `mode: "github"`; `tell_the_user` explains the token. |
-
-Every tool then keeps the clone in step with the branch:
-
-- **Sync** = `git fetch origin <branch>` and, if the remote has commits the clone lacks, `git merge --autostash`
-  (Claude's uncommitted edits are kept). Reads (`scrubline_comments`, `scrubline_overrides`, `scrubline_status`,
-  `scrubline_project`, `scrubline_frame`) sync first, at most every 3 s.
-- `scrubline_reply` and `scrubline_set_override` sync, write the file, commit only that file and push (re-syncing
-  and retrying if the branch moved), so the reviewer sees the reply within one poll.
-- `scrubline_checkpoint` syncs, commits everything and pushes by default (`push: false` keeps it local; the hosted
-  studio won't show it until it's pushed).
-
-`mode: "local"` is unchanged from 0.2.
+`scrubline_open` takes `mode: "local" | "github"`; the default is `github` in cloud sessions (`CLAUDE_CODE_REMOTE=true`)
+or with `SCRUBLINE_MODE=github`. In GitHub mode it stays on the session's branch (unless that's the default branch),
+registers the JSON merge driver (`src/merge-json.mjs`, in `.git/config` and `.git/info/attributes` only), pushes, and
+returns the broker link. Reads sync the branch first (`git fetch` + `merge --autostash`, keeping uncommitted work);
+replies and overrides are committed and pushed on their own; `scrubline_checkpoint` pushes by default.
 
 ### Configuration
 
-| Variable | Default | Meaning |
+| Where | Name | Meaning |
 |---|---|---|
-| `SCRUBLINE_MODE` | `github` in cloud sessions, else `local` | Default for `scrubline_open`'s `mode` |
-| `SCRUBLINE_STUDIO_URL` | `https://incognitoluke.github.io/Scrubline/` | Where the hosted studio is deployed |
+| Claude | `SCRUBLINE_MODE` | default `mode` for `scrubline_open` (`github` in cloud sessions, else `local`) |
+| Claude | `SCRUBLINE_STUDIO_URL` | the broker (default `https://scrubline.video/`) |
+| Vercel (build) | `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_SLUG` | public; turn on "Sign in with GitHub" (without them: pasted token only) |
+| Vercel (function) | `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` | the token exchange |
+| Vercel (function) | `SCRUBLINE_BROKER_ORIGINS` | optional; comma-separated brokers allowed to call it (default: those in `hosted/origins.json`) |
+| repo | `hosted/origins.json` | the broker/scenes pairs; `vercel.json`'s host rules and the function's defaults must match (the test checks) |
 
-The hosted studio accepts `api=` (a GitHub API base URL) only when it's served from `localhost`, for tests; on any
-other host it always talks to `api.github.com`, so a crafted link can't send the token elsewhere.
+On `localhost` only, the broker accepts `scenes=`, `api=`, `raw=`, `oauth=`, `poll=` and `anon=` in the link, and the
+scenes page `broker=`, so tests can run both origins and a fake GitHub on local ports. On any other host they're
+ignored, so a crafted link can't point the token at another server.
 
 ## Security notes
 
-- The token never leaves the browser except to the GitHub API; the service worker reads it from the studio's own
-  Cache Storage. Anything on the same origin can read it, so deploy the studio on an origin with no other pages that
-  run untrusted code (a user's `<name>.github.io` origin is shared by all of that user's Pages sites).
-- The project's scripts run on the studio's origin. Only open repos you trust in it, as you would when running the
-  project locally.
-- No secret link: whoever can read the repo can view the film; whoever can push can comment.
+- The token never reaches the scenes origin: it isn't in the scenes origin's storage, caches or the messages it gets.
+  The test checks these, that the frame can't read the broker's storage or navigate the page, and that the broker
+  ignores messages that don't come from its frame and refuses ops outside its API.
+- Both pages send `Referrer-Policy: no-referrer`; the broker also sends `X-Frame-Options: DENY` and
+  `Cross-Origin-Opener-Policy: same-origin`.
+- No secret link: whoever can read the repo can view the film; whoever can push (and has signed in) can comment.
+- Preview deployments (`*-git-*.vercel.app`) aren't broker origins, so the studio refuses to start there; add a pair
+  to `hosted/origins.json` (and the hosts to `vercel.json`) to test on a fixed preview domain.
 
 ## Testing
 
-- `npm run smoke`: local mode, unchanged.
-- `npm run test:github`: GitHub mode end to end against a local stand-in for GitHub (`test/fake-github.mjs`: a git
-  repository behind the subset of the REST API the studio uses). Claude opens a session in "cloud" mode, the studio
-  (in Chromium, with its service worker) loads the film from the fake API, a reviewer comment is committed from the
-  page, Claude reads it while holding an uncommitted edit, replies, and the reply shows up in the studio.
+- `npm run smoke`: local mode.
+- `npm run test:github`: GitHub mode end to end. `test/fake-github.mjs` stands in for GitHub (REST API with rate-limit
+  headers, a raw host that honours Range and refuses preflights, OAuth with PKCE, private repos);
+  `test/hosted-server.mjs` serves the built `_site` on two localhost origins and applies `vercel.json` through Vercel's
+  own route compiler (`@vercel/routing-utils`), including the CSP; Chromium runs the studio. It covers the config
+  checks, an anonymous load (API call count, no polling, Refresh, a media seek through raw), GitHub App sign-in with a
+  refresh, token isolation and the broker's refusals, the comment/reply/checkpoint loop with Claude, refetching only
+  changed files, cache pruning, a private repo through the broker, the rate-limit pause, and the pasted token.
 
 ## Later
 
-1. GitHub OAuth (a GitHub App with a tiny token-exchange function) instead of a pasted token.
-2. Draft preview: Claude uploads uncommitted files to a `refs/scrubline/wip/<branch>` ref, so the studio shows work
-   before a checkpoint.
+1. A media manifest: big media stored outside git (or low-res proxies), plugged into `sourceFor()` in `sw.js`.
+2. Draft preview: uncommitted files on a `refs/scrubline/wip/<branch>` ref, so the studio shows work before a checkpoint.
 3. Map comments to pull-request review threads.
 4. Notify the session when a comment arrives (a webhook into the cloud session) instead of waiting for Claude to ask.

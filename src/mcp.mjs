@@ -30,7 +30,7 @@ const tc = (t) => { const m = Math.floor(t / 60); return `${String(m).padStart(2
 let S = null;   // { studio?, origin, token, url, repo, project, branch, base, mode }
 const CLOUD = process.env.CLAUDE_CODE_REMOTE === "true";
 const DEFAULT_MODE = /^(github|local)$/.test(process.env.SCRUBLINE_MODE || "") ? process.env.SCRUBLINE_MODE : CLOUD ? "github" : "local";
-const STUDIO_URL = (process.env.SCRUBLINE_STUDIO_URL || "https://incognitoluke.github.io/Scrubline/").replace(/\/?$/, "/");
+const STUDIO_URL = (process.env.SCRUBLINE_STUDIO_URL || "https://scrubline.video/").replace(/\/?$/, "/");
 const MERGE_DRIVER = path.join(HERE, "merge-json.mjs");
 const GH = () => S?.mode === "github";
 const COMMENTS_FILE = () => path.relative(S.repo, path.join(S.project, ".scrubline", "comments.json")).split(path.sep).join("/");
@@ -146,7 +146,8 @@ server.tool("scrubline_open", {
       mode: "github",
       studio_link: S.url,
       tell_the_user: `Your Scrubline studio: ${S.url}\nIt opens in any browser and reads the branch ${br.branch} from GitHub, so you don't need a checkout. ` +
-        `Commenting (and any private repo) needs a GitHub fine-grained token with Contents read/write on ${remote.owner}/${remote.name}: paste it once into the studio's Sign in box; it stays in your browser.`,
+        `To comment (and to open a private repo), press Sign in and sign in with GitHub (the first time, GitHub asks which repositories the Scrubline app may use: include ${remote.owner}/${remote.name}). ` +
+        `Not signed in, a public repo still opens, but only updates when you come back to the tab or press Refresh.`,
       repo: root, ...(cloned ? { cloned_to: root, note: "Edit the files under cloned_to (absolute paths)." } : {}),
       project: proj, project_in_repo: inRepo,
       branch: { name: br.branch, from: br.base, created: br.created, pushed: true },

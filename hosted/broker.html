@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Scrubline Studio</title>
+  <link rel="stylesheet" href="/broker.css">
+  <!-- The broker: holds the GitHub token and runs no project code. The studio runs in the iframe, on the scenes origin. -->
+  <script src="/config.js"></script>
+  <script src="/broker.js" defer></script>
+</head>
+<body>
+  <header class="b-bar">
+    <b class="b-brand">Scrubline</b>
+    <span class="b-repo" id="b-repo"></span>
+    <span class="b-live" id="b-live"></span>
+    <button class="b-btn" id="b-refresh" type="button" title="Check GitHub for new commits now">Refresh</button>
+    <button class="b-btn b-account" id="b-account" type="button">Sign in</button>
+  </header>
+  <div class="b-install" id="b-install" hidden></div>
+  <div class="b-menu" id="b-menu" hidden>
+    <button class="b-btn b-primary" id="b-github" type="button">Sign in with GitHub</button>
+    <p class="b-small" id="b-patnote" hidden>GitHub sign-in isn't configured on this host. Use a token instead.</p>
+    <details>
+      <summary>Use a token instead</summary>
+      <p class="b-small">A <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">fine-grained token</a>
+        with access to this repository and <b>Contents: Read and write</b>. It stays in this browser and is only sent to GitHub.</p>
+      <input type="password" id="b-pat" placeholder="github_pat_…" autocomplete="off" spellcheck="false">
+      <button class="b-btn" id="b-save" type="button">Save token</button>
+    </details>
+    <p class="b-small" id="b-msg"></p>
+    <div class="b-row"><button class="b-btn" id="b-signout" type="button">Sign out</button><button class="b-btn" id="b-cancel" type="button">Close</button></div>
+  </div>
+  <main class="b-main" id="b-main"><div class="b-note">Loading…</div></main>
+</body>
+</html>

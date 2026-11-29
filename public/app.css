@@ -135,10 +135,5 @@ body.frame-mode .scrubline-frame { box-shadow: none; }
 .scrubline-commits li .scrubline-small { grid-column: 2; }
 .scrubline-commits code { font: 400 11.5px var(--c-mono); color: var(--c-text); }
 
-/* hosted studio (GitHub mode): account button and sign-in box */
-.scrubline-gh-account { margin-left: auto; } .scrubline-gh-account + .scrubline-formats { margin-left: 0; }
-.scrubline-gh-signin { position: fixed; top: 58px; right: 14px; z-index: 50; width: min(420px, calc(100vw - 28px)); display: grid; gap: 10px; padding: 14px;
-  background: var(--c-raise); border: 1px solid var(--c-line); border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,.6); }
-.scrubline-gh-signin p { margin: 0; color: var(--c-mute); } .scrubline-gh-signin a { color: var(--c-accent); }
-.scrubline-gh-signin input { width: 100%; background: var(--c-bg); border: 1px solid var(--c-line); border-radius: 6px; padding: 8px; font-family: var(--c-mono); }
 .scrubline-loading code { font-family: var(--c-mono); color: var(--c-fg); }
+.scrubline-hosted .scrubline-brand b { display: none; }

@@ -34,9 +34,9 @@ There are two modes (`scrubline_open` picks one; pass `mode` only if the user as
    - If the user wants a fresh branch for a new round of work, pass `branch` (e.g. `scrubline/<project>-v2`).
 4. **Give the user the link** from `studio_link`, exactly as returned, in its own line, with `tell_the_user`:
    - local: it's private, it only opens on this computer and the link is the key, so they shouldn't share it.
-   - github: it opens anywhere for people who can read the repo. To comment (and for a private repo) they sign in
-     once in the studio with a GitHub fine-grained token that has *Contents: read and write* on the repo; the token
-     stays in their browser. If GitHub Pages isn't set up for the studio yet, the link won't load: see the README.
+   - github: it opens anywhere for people who can read the repo. To comment, get live updates (and for a private
+     repo) they press Sign in → Sign in with GitHub; the first time, GitHub asks which repositories the Scrubline app
+     may use, and they include this one. Not signed in, a public repo updates when they return to the tab or press Refresh.
 5. Say which branch the session is on and what it branched from, then ask what they'd like to change, or suggest
    they leave comments on the frame (C, then click) and run `/scrubline:review`.
 

@@ -32,7 +32,7 @@
       if (c) { if (v.status) c.status = v.status; if (v.reply) c.replies.push({ author: v.author || "you", text: v.reply, at: new Date().toISOString() }); store.set("comments", list); } return c; }
     return {};
   }
-  // window.SCRUBLINE_API: an adapter that stands in for the server (the hosted studio's GitHub adapter, public/github.js)
+  // window.SCRUBLINE_API: an adapter that stands in for the server (the hosted studio: hosted/scenes.js, which asks the broker)
   const api = (p, o = {}) => window.SCRUBLINE_API ? window.SCRUBLINE_API(p, o) : STATIC ? staticApi(p, o) : fetch("/api/" + p, { headers: { "Content-Type": "application/json" }, ...o }).then((r) => r.json());
   const KIND_COLOR = { text: "var(--c-text)", "3d": "var(--c-3d)", fx: "var(--c-fx)", media: "var(--c-media)", shape: "var(--c-shape)" };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));

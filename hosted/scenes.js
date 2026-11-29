@@ -1,0 +1,158 @@
+// Scrubline hosted studio: the scenes side (docs/github-mode.md, "Two origins").
+//
+// Runs on the scenes origin, inside the broker's sandboxed iframe, together with the studio (app.js) and the project's
+// own code. It never sees a GitHub token: everything it needs from GitHub it asks the broker for, over postMessage.
+// It stands in for the local server's API (window.SCRUBLINE_API / SCRUBLINE_LIVE), and relays the service worker's
+// requests for file bytes (sw.js) to the broker.
+(() => {
+  "use strict";
+  const C = window.SCRUBLINE_HOSTED || {};
+  const qs = new URLSearchParams(location.search);
+  const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+  const pair = (C.pairs || []).find((p) => p.scenes === location.origin);
+  const testBroker = LOCAL ? (qs.get("broker") || sessionStorage.getItem("scrubline.broker")) : null;
+  if (testBroker) sessionStorage.setItem("scrubline.broker", testBroker);
+  const BROKER = pair ? pair.broker : testBroker ? new URL(testBroker).origin : null;
+  const HERE = location.origin + location.pathname.replace(/[^/]*$/, "");   // .../scenes/
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const fail = (msg) => { const l = $("scrubline-loading"); l.hidden = false; l.innerHTML = msg; };
+
+  // ---------------------------------------------------------------- the broker, over postMessage
+  let seq = 0; const pending = new Map(), listeners = new Set();
+  function rpc(op, args = {}) {
+    return new Promise((ok, bad) => {
+      const id = ++seq; pending.set(id, { ok, bad });
+      window.parent.postMessage({ id, op, args }, BROKER);
+    });
+  }
+  window.addEventListener("message", (e) => {
+    if (e.origin !== BROKER || e.source !== window.parent) return;
+    const m = e.data; if (!m || typeof m !== "object") return;
+    if (m.event) { for (const f of listeners) f(m); return; }
+    const p = pending.get(m.id); if (!p) return; pending.delete(m.id);
+    m.ok ? p.ok(m.result) : p.bad(Object.assign(new Error(m.error || "Failed"), { status: m.status }));
+  });
+
+  const H = { hello: null, loaded: null, seen: null, paths: new Map() };
+  const inProject = (f) => (H.hello.project ? H.hello.project + "/" + f : f);
+  const trees = new Map();
+  async function getTree(commit) {
+    if (!trees.has(commit)) trees.set(commit, rpc("tree", { commit }));
+    return trees.get(commit);
+  }
+  const rawFor = () => (H.hello.raw ? { base: H.hello.raw, owner: H.hello.owner, name: H.hello.name } : null);
+
+  // the service worker asks for trees and blob bytes through this page
+  navigator.serviceWorker?.addEventListener("message", async (e) => {
+    const m = e.data, port = e.ports[0]; if (!m || !port) return;
+    try {
+      if (m.type === "tree") port.postMessage({ ok: true, entries: await getTree(m.commit), raw: rawFor(), project: H.hello.project });
+      else if (m.type === "blob") { const buf = await rpc("blob", { sha: m.sha }); port.postMessage({ ok: true, buf }, [buf]); }
+      else port.postMessage({ ok: false, error: "unknown request" });
+    } catch (x) { port.postMessage({ ok: false, error: String(x.message || x) }); }
+  });
+
+  // ---------------------------------------------------------------- the server's API, from the tree and the broker
+  const fetchText = async (p) => { const r = await fetch(p); if (!r.ok) throw new Error(`${p}: ${r.status}`); return r.text(); };
+  async function formats() {
+    const pre = H.hello.project ? H.hello.project + "/" : "", dirs = new Set([""]);
+    for (const p of H.paths.keys()) if (p.startsWith(pre)) { const m = p.slice(pre.length).match(/^([^/.][^/]*)\/index\.html$/); if (m && m[1] !== "node_modules" && m[1] !== "dist") dirs.add(m[1] + "/"); }
+    const out = [];
+    for (const b of [...dirs].sort()) {
+      if (!H.paths.has(pre + b + "index.html")) continue;
+      const h = await fetchText(b + "index.html");
+      const m = h.match(/data-composition-id="main"[^>]*?data-duration="([\d.]+)"[^>]*?data-width="(\d+)"[^>]*?data-height="(\d+)"/);
+      if (!m) continue;
+      const scenes = [...h.matchAll(/data-composition-id="([\w-]+)" data-composition-src="([^"]+)" data-start="([\d.]+)" data-duration="([\d.]+)"/g)]
+        .map((s) => ({ cid: s[1], src: s[2], start: +s[3], dur: +s[4] }));
+      const w = +m[2], hgt = +m[3];
+      out.push({ id: b ? b.replace(/\/$/, "") : (w >= hgt ? "landscape" : "portrait"), base: b, width: w, height: hgt, duration: +m[1], scenes });
+    }
+    if (!out.length) throw new Error(`No Hyperframes project at ${H.hello.owner}/${H.hello.name}/${H.hello.project || "(root)"} on ${H.hello.branch} (no index.html with data-composition-id="main").`);
+    return out;
+  }
+  async function assets() {
+    const used = new Map();
+    for (const fm of await formats()) for (const s of fm.scenes) {
+      let h = ""; try { h = await fetchText(fm.base + s.src); } catch { continue; }
+      for (const m of h.matchAll(/(assets\/[^"')\s]+\.(?:jpg|jpeg|png|webp|gif|svg|mp4|webm|mov|mp3|wav|glb))/g)) { if (!used.has(m[1])) used.set(m[1], new Set()); used.get(m[1]).add(s.cid); }
+    }
+    const out = new Map();
+    for (const [p, sc] of used) {
+      const seq2 = p.match(/^(.*\/)f\d{2,}\.(jpg|png|webp)$/), key = seq2 ? seq2[1] : p;
+      const e = out.get(key) || { path: p, size: 0, scenes: new Set(), frames: 0, sequence: !!seq2 };
+      e.size += H.paths.get(inProject(p))?.n || 0; e.frames += 1; sc.forEach((x) => e.scenes.add(x)); if (seq2 && p < e.path) e.path = p;
+      out.set(key, e);
+    }
+    return [...out.values()].map((e) => ({ path: e.path, size: e.size, scenes: [...e.scenes].sort(), ...(e.sequence ? { sequence: e.frames } : {}) })).sort((a, b) => a.path.localeCompare(b.path));
+  }
+  async function gitState() {
+    const h = H.hello, { base, commits } = await rpc("commits");
+    const url = h.github, enc = (p) => p.split("/").map(encodeURIComponent).join("/");
+    return { hosted: true, root: null, name: `${h.owner}/${h.name}`, github: { owner: h.owner, name: h.name, url }, remote: url, branch: h.branch, base,
+      head: { sha: H.seen, short: H.seen.slice(0, 7), subject: commits.find((c) => c.sha === H.seen)?.subject || "" },
+      commits: commits.map((c) => ({ ...c, short: c.sha.slice(0, 7) })), changes: [], upstream: "origin/" + h.branch, ahead: 0, behind: 0, project: h.project || ".",
+      links: { branch: `${url}/tree/${enc(h.branch)}`, compare: base ? `${url}/compare/${enc(base)}...${enc(h.branch)}` : null } };
+  }
+  async function api(p, o = {}) {
+    const m = (o.method || "GET").toUpperCase(), v = o.body ? JSON.parse(o.body) : {};
+    if (p === "project") return { name: H.hello.project ? H.hello.project.split("/").pop() : H.hello.name, formats: await formats() };
+    if (p === "session") return { project: H.hello.project || ".", repo: `${H.hello.owner}/${H.hello.name}`, base: H.hello.defaultBranch, git: true, hosted: true };
+    if (p === "assets") return assets();
+    if (p === "git") return gitState();
+    if (p === "overrides" && m === "GET") return rpc("read", { kind: "overrides" });
+    if (p === "overrides" && m === "PUT") return rpc("overrides.put", { value: v });
+    if (p === "comments" && m === "GET") return rpc("read", { kind: "comments" });
+    if (p === "comments" && m === "POST") return rpc("comment.add", { t: +v.t, format: v.format, scene: v.scene ?? null, x: +v.x, y: +v.y, target: v.target ?? null, text: v.text });
+    const cm = p.match(/^comments\/([\w-]+)$/);
+    if (cm && m === "PATCH") return rpc("comment.update", { id: cm[1], status: v.status ?? null, reply: v.reply ?? null });
+    throw new Error("Not available in the hosted studio: " + p);
+  }
+
+  // ---------------------------------------------------------------- live: the broker tells us when the branch moves
+  function live(onEvent, status) {
+    const el = $("scrubline-live"); el.textContent = "● GitHub"; el.title = `${H.hello.owner}/${H.hello.name} on ${H.hello.branch}`;
+    listeners.add(async (m) => {
+      if (m.event === "live") return status(!!m.on);
+      if (m.event !== "head" || !/^[0-9a-f]{40}$/.test(m.sha) || m.sha === H.seen) return;
+      const cmp = await rpc("compare", { base: H.seen, head: m.sha }).catch(() => null);
+      H.seen = m.sha;
+      if (!cmp || cmp.status === "diverged" || cmp.status === "behind" || !Array.isArray(cmp.files)) return onEvent({ type: "reload" });
+      const pre = H.hello.project ? H.hello.project + "/" : "";
+      const rel = cmp.files.filter((f) => f.startsWith(pre)).map((f) => f.slice(pre.length));
+      const data = rel.filter((f) => f === "overrides.json" || f === ".scrubline/comments.json");
+      if (rel.length > data.length) return onEvent({ type: "reload" });       // the film changed: load the new commit
+      if (data.length) await onEvent({ type: "change", files: data });
+      onEvent({ type: "git", git: await gitState() });
+    });
+  }
+
+  // ---------------------------------------------------------------- start
+  async function start() {
+    if (!BROKER) return fail("This page only runs inside the Scrubline studio.");
+    if (window.parent === window) { location.replace(BROKER + "/"); return; }
+    if (!("serviceWorker" in navigator)) return fail("This browser can't run the hosted studio here (no service workers in this frame). Try a current Chrome, Edge, Firefox or Safari, outside private browsing.");
+    H.hello = await rpc("hello");
+    H.loaded = H.seen = H.hello.head;
+    for (const e of await getTree(H.loaded)) H.paths.set(e.p, e);
+    await navigator.serviceWorker.register(HERE + "sw.js", { scope: HERE });
+    await navigator.serviceWorker.ready;
+    if (!navigator.serviceWorker.controller) {
+      const got = await new Promise((ok) => { navigator.serviceWorker.addEventListener("controllerchange", () => ok(true), { once: true }); setTimeout(() => ok(false), 4000); });
+      if (!got) { if (!sessionStorage.getItem("scrubline.swreload")) { sessionStorage.setItem("scrubline.swreload", "1"); return location.reload(); } return fail("The studio's service worker didn't start. Reload the page."); }
+    }
+    sessionStorage.removeItem("scrubline.swreload");
+    // the commit we show is the current one: the worker drops cached files that aren't in it
+    navigator.serviceWorker.controller.postMessage({ type: "tree", commit: H.loaded, entries: await getTree(H.loaded), raw: rawFor(), current: true });
+    const base = document.createElement("base");
+    base.href = `${HERE}p/${H.loaded}/${H.hello.project ? H.hello.project.split("/").map(encodeURIComponent).join("/") + "/" : ""}`;
+    document.head.prepend(base);
+    document.querySelectorAll("link[data-scrubline-ui]").forEach((l) => l.setAttribute("href", new URL(l.getAttribute("href"), HERE).href));
+    document.body.classList.add("scrubline-hosted");                       // the broker's bar already names Scrubline and the repo
+    window.SCRUBLINE_API = api; window.SCRUBLINE_LIVE = live;
+    window.scrublineHosted = { owner: H.hello.owner, name: H.hello.name, branch: H.hello.branch, project: H.hello.project, sha: () => H.loaded };
+    const s = document.createElement("script"); s.src = HERE + "app.js"; document.body.appendChild(s);
+  }
+  start().catch((e) => { console.error(e); fail("Could not open the project: " + esc(e.message)); });
+})();
