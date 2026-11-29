@@ -1,7 +1,7 @@
 # Spec: GitHub mode (a studio that opens without a local checkout)
 
 Status: implemented in 0.3.0; hosted on Vercel with a two-origin split, GitHub App sign-in, rate-limit handling,
-per-blob caching and media Range in 0.4.0.
+per-blob caching and media Range in 0.4.0; the dashboard (no session link needed) in 0.5.0.
 
 ## Problem
 
@@ -160,6 +160,43 @@ escapes the count when it's authorized. So:
 - Every other callback still needs the `state` saved in this tab when sign-in started. A stale tab or a link from
   elsewhere (a `code` with no `state` and no install parameters) is refused, with a **Back to Scrubline** link.
 
+### The dashboard (`hosted/dashboard.js`)
+
+`https://scrubline.video/` with no session link is a dashboard, so nobody has to build a `?repo=&branch=&project=` link
+by hand. It runs on the broker origin only, through the broker's own GitHub helpers (no project code runs there, and
+the scenes origin and the postMessage API are unchanged).
+
+| View | Shows | GitHub API calls (measured against the fake, see Testing) |
+|---|---|---|
+| signed out | one line on Scrubline, **Sign in with GitHub**, the pasted-token fallback, recent sessions | 0 |
+| `#` (signed in) | recent sessions; the repositories you can open, grouped by account, with search (over 6), **Add repositories** (`github.com/apps/<slug>/installations/new`) and "Open another repository (owner/name)" | 3: `/user`, `/user/installations`, one `/user/installations/{id}/repositories` page per installation per 100 repos. A pasted token: `/user` + `/user/repos` (up to 3 pages), since `/user/installations` only works with App tokens |
+| `#repo=o/n` | that repo's Hyperframes projects on the default branch, with size and length | 3: the repo, its default branch's head, the tree. Each candidate's `index.html` comes from raw (public) or the contents API (private, 1 each). Only loaded when the repo is picked |
+| `#repo=o/n&project=p` | **Start a review branch** `scrubline/<project-slug>` (the default), existing `scrubline/*` and `claude/*` branches with their last commit time, and the default branch with a warning that comments would be committed straight to it | 1 for the branch list + 1 per session branch (its last commit time; up to 12; cached by commit) |
+| Open | creates the review branch from the default branch's head (`POST /repos/{o}/{r}/git/refs`; `422` "already exists" means reuse it), then goes to `?repo=&branch=&project=`, the studio as before | 0–1 |
+
+- Projects are found as the broker finds them: a folder with an `index.html` whose root has
+  `data-composition-id="main"` and a `compositions/` folder, skipping anything inside a project (its format folders),
+  `node_modules`, `dist` and dot-folders. A repo with none says so and links to the README's
+  [What a project needs](../README.md#what-a-project-needs); `#d-template-hook` marks where a future "Start a new
+  project from a template" button goes.
+- Lists (installations, repos, a repo's info, projects and branches) are cached in `sessionStorage` for 5 minutes,
+  per signed-in login; **Refresh** in the bar drops the cache. Rate-limit headers are read as in the studio, and the bar
+  warns when few requests are left.
+- **Recent sessions**: the last 5 sessions opened in this browser (`localStorage` on the broker origin, read in a
+  `try`), first on both the landing and the list. The studio records a session when it opens.
+- The studio's bar has **← Projects** back to the dashboard. The bar shows the avatar and @login when signed in, and
+  the account menu says who you're signed in as, with Sign out (before, pressing "Sign in with GitHub" while signed in
+  looked like it did nothing).
+- Sign-in from the dashboard comes back to the dashboard (the OAuth callback returns to where sign-in started).
+- Everything from GitHub (logins, repo and branch names, times) is escaped, and links are built with
+  `encodeURIComponent`; avatars are only shown from `avatars.githubusercontent.com` (already in the CSP's `img-src`).
+  The CSP is unchanged.
+- Phones: one column, 48–52 px tap targets, no hover-only controls.
+
+**GitHub App permissions:** nothing beyond *Contents: Read and write* and *Metadata: Read-only*. Listing installations
+and their repositories with a user token needs no extra permission (and Metadata covers the repositories), and creating
+a branch is a Contents write.
+
 ### Claude's side (`src/mcp.mjs`)
 
 `scrubline_open` takes `mode: "local" | "github"`; the default is `github` in cloud sessions (`CLAUDE_CODE_REMOTE=true`)
@@ -203,7 +240,12 @@ ignored, so a crafted link can't point the token at another server.
   own route compiler (`@vercel/routing-utils`), including the CSP; Chromium runs the studio. It covers the config
   checks, an anonymous load (API call count, no polling, Refresh, a media seek through raw), GitHub App sign-in with a
   refresh, token isolation and the broker's refusals, the comment/reply/checkpoint loop with Claude, refetching only
-  changed files, cache pruning, a private repo through the broker, the rate-limit pause, and the pasted token.
+  changed files, cache pruning, a private repo through the broker, the rate-limit pause, and the pasted token; and the
+  dashboard at phone size: the signed-out landing (no API calls), sign-in back to the dashboard, the repo list from
+  installations with search, caching and Refresh, a repo with no project, finding the project with its size and length,
+  escaped branch names, the warning on main, "Start a review branch" creating `scrubline/video` and opening the studio
+  on it, ← Projects, recent sessions, and a pasted token (`/user/repos`, owner/name, reusing the review branch).
+  `SCRUBLINE_SHOTS=<dir>` saves the dashboard's views as screenshots.
 
 ## Later
 

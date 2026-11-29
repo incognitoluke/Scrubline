@@ -1,7 +1,7 @@
 {
   "name": "scrubline",
   "displayName": "Scrubline",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "A live timeline studio for Hyperframes video projects. Start an editing session on a GitHub repo and get a studio link: private on localhost, or hosted and backed by the branch on GitHub in cloud sessions. Watch Claude's changes land on a branch as you scrub, comment and review.",
   "author": {
     "name": "Scrubline"

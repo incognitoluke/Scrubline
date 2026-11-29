@@ -8,11 +8,13 @@
   <link rel="stylesheet" href="/broker.css">
   <!-- The broker: holds the GitHub token and runs no project code. The studio runs in the iframe, on the scenes origin. -->
   <script src="/config.js"></script>
+  <script src="/dashboard.js" defer></script>
   <script src="/broker.js" defer></script>
 </head>
 <body>
   <header class="b-bar">
-    <b class="b-brand">Scrubline</b>
+    <a class="b-brand" id="b-home" href="/">Scrubline</a>
+    <a class="b-back" id="b-back" href="/" hidden>← Projects</a>
     <span class="b-repo" id="b-repo"></span>
     <span class="b-live" id="b-live"></span>
     <button class="b-btn" id="b-refresh" type="button" title="Check GitHub for new commits now">Refresh</button>
@@ -21,15 +23,18 @@
   <div class="b-install" id="b-install" hidden></div>
   <div class="b-installed" id="b-installed" role="status" hidden></div>
   <div class="b-menu" id="b-menu" hidden>
-    <button class="b-btn b-primary" id="b-github" type="button">Sign in with GitHub</button>
-    <p class="b-small" id="b-patnote" hidden>GitHub sign-in isn't configured on this host. Use a token instead.</p>
-    <details>
-      <summary>Use a token instead</summary>
-      <p class="b-small">A <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">fine-grained token</a>
-        with access to this repository and <b>Contents: Read and write</b>. It stays in this browser and is only sent to GitHub.</p>
-      <input type="password" id="b-pat" placeholder="github_pat_…" autocomplete="off" spellcheck="false">
-      <button class="b-btn" id="b-save" type="button">Save token</button>
-    </details>
+    <p class="b-who" id="b-who" hidden></p>
+    <div class="b-signin" id="b-signin">
+      <button class="b-btn b-primary" id="b-github" type="button">Sign in with GitHub</button>
+      <p class="b-small" id="b-patnote" hidden>GitHub sign-in isn't configured on this host. Use a token instead.</p>
+      <details>
+        <summary>Use a token instead</summary>
+        <p class="b-small">A <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">fine-grained token</a>
+          with access to the repositories you review and <b>Contents: Read and write</b>. It stays in this browser and is only sent to GitHub.</p>
+        <input type="password" id="b-pat" placeholder="github_pat_…" autocomplete="off" spellcheck="false">
+        <button class="b-btn" id="b-save" type="button">Save token</button>
+      </details>
+    </div>
     <p class="b-small" id="b-msg"></p>
     <div class="b-row"><button class="b-btn" id="b-signout" type="button">Sign out</button><button class="b-btn" id="b-cancel" type="button">Close</button></div>
   </div>

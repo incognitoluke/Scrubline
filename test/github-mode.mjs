@@ -13,11 +13,15 @@
 //   6. a private repo: files come from the broker (blob API), never from raw; seeking slices the cached blob
 //   7. rate limit nearly used: updates pause with a note
 //   8. the pasted-token fallback
-//   9. back from installing the GitHub App: GitHub's callback with a code, an installation id and no state lands back on
+//   9. the dashboard (no session link): signed-out landing; GitHub sign-in back to the dashboard; the repo list
+//      (installations), search, a repo with no project, finding the project, branches (escaped), the warning on main,
+//      "Start a review branch" creating scrubline/video and opening the studio on it, "← Projects", recent sessions;
+//      then a pasted token: /user/repos, "owner/name", reusing the review branch
+//  10. back from installing the GitHub App: GitHub's callback with a code, an installation id and no state lands back on
 //      the studio without exchanging that code, and the install banner clears; signed out, a fresh sign-in starts; a
 //      return address on another origin goes to the broker's root; a forged callback (code, no state) is refused
 //
-//   npm run test:github  [-- screenshot.png]
+//   npm run test:github  [-- screenshot.png]      (SCRUBLINE_SHOTS=<dir> also saves the dashboard's views, at phone size)
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { execFileSync } from "node:child_process";
@@ -43,6 +47,14 @@ run(tmp, "init", "-q", "-b", "main", seed);
 for (const [k, v] of [["user.email", "dev@example.com"], ["user.name", "Dev"]]) run(seed, "config", k, v);
 run(seed, "add", "-A"); run(seed, "commit", "-qm", "The film");
 run(tmp, "clone", "-q", "--bare", seed, bare);
+// a second repository with no Hyperframes project (and six more like it, so the dashboard's search box shows)
+const emptySeed = path.join(tmp, "empty-seed"), emptyBare = path.join(tmp, "empty.git");
+fs.mkdirSync(emptySeed); fs.writeFileSync(path.join(emptySeed, "README.md"), "# Not a film\n");
+fs.mkdirSync(path.join(emptySeed, "site")); fs.writeFileSync(path.join(emptySeed, "site", "index.html"), "<!doctype html><title>a website</title>\n");
+run(tmp, "init", "-q", "-b", "main", emptySeed);
+for (const [k, v] of [["user.email", "dev@example.com"], ["user.name", "Dev"]]) run(emptySeed, "config", k, v);
+run(emptySeed, "add", "-A"); run(emptySeed, "commit", "-qm", "No film here");
+run(tmp, "clone", "-q", "--bare", emptySeed, emptyBare);
 
 // the cloud session's clone: origin looks like GitHub, git talks to the bare repo; the session is pinned to BRANCH
 const film = path.join(tmp, "film");
@@ -52,7 +64,7 @@ for (const [k, v] of [["user.email", "claude@example.com"], ["user.name", "Claud
 run(film, "switch", "-q", "-c", BRANCH);
 
 // fake GitHub; the hosted studio built with a GitHub App configured; the local "Vercel"
-const gh = await fakeGitHub({ bare, owner: "example", name: "film" });
+const gh = await fakeGitHub({ owner: "example", repos: { film: bare, empty: emptyBare, ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((i) => ["demo-" + i, emptyBare])) } });
 const site = path.join(tmp, "site");
 execFileSync(process.execPath, [path.join(ROOT, "tools", "stage_hosted.mjs"), site], { env: { ...process.env, GITHUB_APP_CLIENT_ID: CLIENT.id, GITHUB_APP_SLUG: CLIENT.slug } });
 const srv = await hostedServer({ site, github: { api: gh.url, raw: gh.raw }, env: {
@@ -274,7 +286,118 @@ try {
     await c8.close();
   }
 
-  // ------------------------------------------------------------------ 9. back from installing the GitHub App
+  // ------------------------------------------------------------------ 9. the dashboard
+  {
+    const DASH = `${srv.broker}/?` + TEST("").slice(1);
+    const shot = async (pg, n) => { if (process.env.SCRUBLINE_SHOTS) await pg.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, n + ".png") }); };
+    run(bare, "branch", "claude/<b>x</b>", "main");                     // a valid ref name that must be shown as text
+    const mainSha = run(bare, "rev-parse", "refs/heads/main");
+    const c9 = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });   // a phone
+    const p9 = await studio(c9, DASH);
+    // signed out: the landing, and not a single API call
+    const a0 = apiCalls().length;
+    await p9.waitForSelector("#d-signin");
+    assert.match(await p9.textContent(".d-hero"), /Review code-built videos/);
+    assert.equal(await p9.locator(".d-pat summary").textContent(), "Use a token instead");
+    assert.equal(apiCalls().length, a0, "the signed-out landing makes no GitHub API calls");
+    assert.ok(!(await p9.isVisible("#b-refresh")), "nothing to refresh when signed out");
+    await shot(p9, "1-landing");
+    const tap = await p9.locator("#d-signin").boundingBox();
+    assert.ok(tap.height >= 44 && tap.width >= 300, "a big tap target on a phone");
+    // sign in from the landing: back on the dashboard, with the list
+    await p9.click("#d-signin");
+    await p9.waitForURL((u) => u.href.startsWith(srv.broker + "/?scenes="), { timeout: 20000 });
+    const a1 = apiCalls().length;
+    await p9.waitForSelector("#d-groups .d-item");
+    const listCalls = apiCalls().slice(a1);
+    console.log(`9 dashboard: signed-out landing 0 API calls · signed-in list ${listCalls.length} (${listCalls.map((c) => c.path.replace(/\?.*/, "")).join(", ")})`);
+    assert.deepEqual(listCalls.map((c) => c.path.replace(/\?.*/, "")), ["/user", "/user/installations", "/user/installations/7/repositories"], "3 calls, and no repo's tree until it's picked");
+    assert.match(await p9.textContent("#b-account"), /@reviewer/); assert.equal(await p9.locator("#b-account img.b-avatar").count(), 1);
+    await p9.click("#b-account");
+    assert.equal(await p9.textContent("#b-who"), "Signed in as @reviewer with GitHub.");
+    assert.ok(await p9.isVisible("#b-signout")); assert.ok(!(await p9.isVisible("#b-github")), "signed in: the menu says who, not another Sign in");
+    await p9.click("#b-cancel");
+    assert.equal(await p9.textContent(".d-group h3"), "example");
+    assert.equal(await p9.locator("#d-groups .d-item").count(), 8);
+    assert.match(await p9.getAttribute("a.d-add", "href"), /^https:\/\/github\.com\/apps\/scrubline-test\/installations\/new$/);
+    await shot(p9, "2-repositories");
+    await p9.fill("#d-search", "fil");
+    assert.deepEqual(await p9.locator("#d-groups li:not([hidden]) .d-item b").allTextContents(), ["film"]);
+    await p9.fill("#d-search", "");
+    // cached: going back home costs no API calls; Refresh drops the cache
+    const a2 = apiCalls().length;
+    await p9.evaluate(() => { location.hash = "#repo=example/empty"; });
+    await p9.waitForSelector(".d-empty");
+    assert.match(await p9.textContent(".d-empty"), /No Hyperframes project on main/);
+    assert.equal(await p9.getAttribute(".d-empty a", "href"), "https://github.com/incognitoluke/Scrubline#what-a-project-needs");
+    assert.equal(await p9.locator("#d-template-hook").count(), 1);
+    await p9.goBack(); await p9.waitForSelector("#d-groups .d-item");
+    assert.ok(!apiCalls().slice(a2).some((c) => c.path.startsWith("/user/installations")), "the repo list comes from the cache");
+    await p9.click("#b-refresh"); await until("refresh reloads the list", () => apiCalls().slice(a2).some((c) => c.path.startsWith("/user/installations")));
+    await p9.waitForSelector("#d-groups .d-item");
+    // the film repo: its project, with size and length; its tree is only loaded now
+    const a3 = apiCalls().length;
+    await p9.click('#d-groups a.d-item[href="#repo=example%2Ffilm"]');
+    await p9.waitForFunction(() => document.querySelector(".d-sec h2")?.textContent === "example/film" && document.querySelector(".d-list .d-item"));
+    const repoCalls = apiCalls().slice(a3);
+    assert.deepEqual(await p9.locator(".d-list .d-item b").allTextContents(), ["video/"]);
+    assert.match(await p9.textContent(".d-list .d-item span"), /1920×1080 · 10\.2 s/);
+    await shot(p9, "3-projects");
+    // its branches: session branches with times, escaped names, the review branch as the default, a warning on main
+    const a4 = apiCalls().length;
+    await p9.click(".d-list a.d-item");
+    await p9.waitForSelector("#d-open");
+    const branchCalls = apiCalls().slice(a4);
+    console.log(`  repo view ${repoCalls.length} API calls (${repoCalls.map((c) => c.path.replace(/\?.*/, "").replace("/repos/example/film", "")).join(", ") || "-"}) · branch view ${branchCalls.length}`);
+    const labels = await p9.locator(".d-choice b").allTextContents();
+    assert.equal(labels[0], "Start a review branch: scrubline/video");
+    assert.ok(labels.includes("claude/review-film") && labels.includes("claude/<b>x</b>") && labels.at(-1) === "main", "session branches and main: " + labels.join(" | "));
+    assert.ok(!(await p9.innerHTML("#d-open")).includes("<b>x</b>"), "a branch name is text, not markup");
+    assert.equal(await p9.locator('input[name="d-branch"]:checked').getAttribute("value"), "__review__");
+    assert.match(await p9.textContent(".d-choice:has(input[value='claude/review-film']) span span"), /last commit/);
+    assert.ok(!(await p9.isVisible("#d-warn")));
+    await p9.click(".d-choice:has(input[value='main'])");
+    assert.ok(await p9.isVisible("#d-warn")); assert.match(await p9.textContent("#d-warn"), /committed straight to main/);
+    await shot(p9, "4-branch-main-warning");
+    await p9.click(".d-choice:has(input[value='__review__'])");
+    assert.ok(!(await p9.isVisible("#d-warn")));
+    // open: creates scrubline/video from main and opens the studio on it
+    await p9.click("#d-open-go");
+    await p9.waitForURL((u) => u.searchParams.get("branch") === "scrubline/video", { timeout: 20000 });
+    assert.equal(run(bare, "rev-parse", "refs/heads/scrubline/video"), mainSha, "the review branch starts at main");
+    assert.ok(gh.requests.some((r) => r.method === "POST" && r.path.endsWith("/git/refs") && r.status === 201));
+    assert.equal(new URL(p9.url()).searchParams.get("project"), "video");
+    await loaded(p9);
+    assert.ok(await p9.isVisible("#b-back")); assert.equal(await p9.textContent("#b-back"), "← Projects");
+    // back to the dashboard: the session is first in Recent sessions, one tap reopens it
+    await p9.click("#b-back"); await p9.waitForSelector(".d-sec h2");
+    assert.equal(await p9.textContent(".d-sec h2"), "Recent sessions");
+    await shot(p9, "5-recent");
+    assert.match(await p9.textContent(".d-sec .d-item"), /example\/film.*scrubline\/video · video\//);
+    await p9.click(".d-sec a.d-item");
+    await p9.waitForURL((u) => u.searchParams.get("branch") === "scrubline/video"); await loaded(p9);
+    await c9.close();
+    console.log("  landing ✓ · sign-in back to the dashboard ✓ · list, search, cache, Refresh ✓ · empty repo ✓ · project 1920×1080 · 10.2 s ✓ · branches escaped ✓ · main warning ✓ · review branch created and opened ✓ · ← Projects ✓ · recent ✓");
+
+    // a pasted token: /user/repos, "owner/name", and the review branch is reused
+    const c9b = await browser.newContext(); const q = await studio(c9b, DASH);
+    await q.click(".d-pat summary"); await q.fill("#d-pat-input", "github_pat_dashboard"); await q.click("#d-pat-save");
+    await q.waitForSelector("#d-groups .d-item");
+    assert.ok(!gh.requests.slice(-6).some((r) => r.path.startsWith("/user/installations")), "a token lists /user/repos, not installations");
+    assert.ok(gh.requests.some((r) => r.path.startsWith("/user/repos")));
+    await q.fill("#d-other-input", "example/film"); await q.click("#d-other button");
+    await q.waitForFunction(() => document.querySelector(".d-sec h2")?.textContent === "example/film" && document.querySelector(".d-list a.d-item"));
+    await q.click(".d-list a.d-item"); await q.waitForSelector("#d-open");
+    assert.match(await q.textContent(".d-choice"), /already exists/);
+    const posts = gh.requests.filter((r) => r.method === "POST").length;
+    await q.click("#d-open-go");
+    await q.waitForURL((u) => u.searchParams.get("branch") === "scrubline/video", { timeout: 20000 }); await loaded(q);
+    assert.equal(gh.requests.filter((r) => r.method === "POST").length, posts, "an existing review branch is reused, not created again");
+    await c9b.close();
+    console.log("  pasted token: /user/repos ✓ · owner/name ✓ · review branch reused ✓");
+  }
+
+  // ------------------------------------------------------------------ 10. back from installing the GitHub App
   {
     gh.setPrivate(true); gh.setInstalled(false);                         // a private repo the App isn't installed on yet
     const c9 = await browser.newContext(); const p9 = await studio(c9, STUDIO);
@@ -299,7 +422,7 @@ try {
     assert.ok(!(await p9.isVisible("#b-install")), "the install banner clears once the App can see the repo");
     assert.match(await p9.textContent("#b-installed"), /Scrubline app installed/);
     assert.equal(await p9.evaluate(() => localStorage.getItem("scrubline.installReturn")), null);
-    console.log("9 install return: back on the studio, banner cleared, install code not exchanged ✓");
+    console.log("10 install return: back on the studio, banner cleared, install code not exchanged ✓");
 
     // the same while signed out: a normal sign-in (state + PKCE) starts from there
     const ex = gh.oauth.exchanges.length;

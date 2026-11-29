@@ -1,13 +1,15 @@
 // A stand-in for GitHub, backed by a bare git repository: just what the hosted studio and its sign-in use.
 // For tests only (test/github-mode.mjs).
 //
-//   const gh = await fakeGitHub({ bare, owner, name });
+//   const gh = await fakeGitHub({ owner, repos: { film: "/path/film.git", empty: "/path/empty.git" } });   (or { bare, owner, name })
 //   gh.url     the REST API (api.github.com) and the OAuth pages (github.com/login/oauth/...)
 //   gh.raw     raw.githubusercontent.com: /<owner>/<name>/<ref>/<path>, honours Range, answers preflights 403, exposes
 //              no headers to scripts (as the real one does)
 //   gh.requests / gh.rawRequests   logs: { method, path, auth, status, range }
 //   gh.setPrivate(bool) · gh.setRemaining(n, { auth }) · gh.setInstalled(bool) · gh.oauth (codes, exchanges, attempts, refreshes)
 //   An App token ("ghu_…") can't see a private repo while the App isn't installed on it (setInstalled(false)), as on GitHub.
+//   Dashboard: GET /user/installations (App tokens only; a PAT gets 403, as on GitHub), /user/installations/{id}/repositories,
+//   /user/repos, /repos/{o}/{r}/branches, POST /repos/{o}/{r}/git/refs.
 //
 // Tokens: "ghu_…" (from the OAuth exchange), "github_pat_…" and "test-token" are accepted, all as the login "reviewer".
 // Rate limit: 60 an hour without a token, 5000 with; a 304 doesn't count when authorized (as on GitHub).
@@ -20,17 +22,26 @@ import { execFileSync } from "node:child_process";
 
 export const CLIENT = { id: "Iv1.testclient", secret: "test-secret", slug: "scrubline-test" };
 
-export async function fakeGitHub({ bare, owner, name, defaultBranch = "main" }) {
+export const AVATAR = "https://avatars.githubusercontent.com/u/1?v=4";
+export const INSTALLATION = 7;
+
+export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "main" }) {
+  repos ||= { [name]: bare };
+  let cwd = Object.values(repos)[0], name0 = Object.keys(repos)[0];       // the repo the current request is about
+  name = name0;
   const git = (args, { input, env, buffer } = {}) => {
-    const out = execFileSync("git", args, { cwd: bare, input, env: { ...process.env, ...env }, maxBuffer: 64 << 20, stdio: ["pipe", "pipe", "pipe"] });
+    const out = execFileSync("git", args, { cwd, input, env: { ...process.env, ...env }, maxBuffer: 64 << 20, stdio: ["pipe", "pipe", "pipe"] });
     return buffer ? out : out.toString("utf8").replace(/\n$/, "");
   };
   const tryGit = (args, o) => { try { return git(args, o); } catch { return null; } };
   const resolve = (ref) => tryGit(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
-  const html = `https://github.com/${owner}/${name}`;
+  const html = () => `https://github.com/${owner}/${name}`;
+  const repoJSON = (n) => ({ id: Object.keys(repos).indexOf(n) + 1, name: n, full_name: `${owner}/${n}`, owner: { login: owner, avatar_url: AVATAR, type: "Organization" },
+    private: state.private, default_branch: defaultBranch, pushed_at: "2026-11-29T12:00:00Z" });
+  const page = (list, url) => { const per = +(url.searchParams.get("per_page") || 30), p = +(url.searchParams.get("page") || 1); return list.slice((p - 1) * per, p * per); };
   const commitJSON = (sha) => {
     const [msg, an, ad, cd] = git(["log", "-1", "--format=%B%x00%an%x00%aI%x00%cI", sha]).split("\0");
-    return { sha, html_url: `${html}/commit/${sha}`, commit: { message: msg.trim(), author: { name: an, date: ad }, committer: { date: cd } } };
+    return { sha, html_url: `${html()}/commit/${sha}`, commit: { message: msg.trim(), author: { name: an, date: ad }, committer: { date: cd } } };
   };
   const state = { installed: true, private: false, remaining: { anon: 60, auth: 5000 }, reset: Math.floor(Date.now() / 1000) + 3600 };
   const tokens = new Set(["test-token"]);
@@ -89,15 +100,42 @@ export async function fakeGitHub({ bare, owner, name, defaultBranch = "main" }) 
       }
 
       if (bearer && !authed) return send(401, { message: "Bad credentials" });
-      if (url.pathname === "/user") return authed ? send(200, { login: "reviewer" }) : send(401, { message: "Requires authentication" });
-      const pre = `/repos/${owner}/${name}`;
-      if (!url.pathname.startsWith(pre)) return send(404, { message: "Not Found" });
+      if (url.pathname === "/user") return authed ? send(200, { login: "reviewer", avatar_url: AVATAR }) : send(401, { message: "Requires authentication" });
+      if (url.pathname === "/user/installations") {
+        if (!authed) return send(401, { message: "Requires authentication" });
+        if (!bearer.startsWith("ghu_")) return send(403, { message: "You must authenticate with an access token authorized to a GitHub App in order to list installations" });
+        return send(200, { total_count: 1, installations: page([{ id: INSTALLATION, account: { login: owner, avatar_url: AVATAR, type: "Organization" } }], url) });
+      }
+      if (url.pathname === `/user/installations/${INSTALLATION}/repositories`) {
+        if (!authed || !bearer.startsWith("ghu_")) return send(403, { message: "Forbidden" });
+        const all = Object.keys(repos).map(repoJSON);
+        return send(200, { total_count: all.length, repositories: page(all, url) });
+      }
+      if (url.pathname === "/user/repos") return authed ? send(200, page(Object.keys(repos).map(repoJSON), url)) : send(401, { message: "Requires authentication" });
+      const rm = url.pathname.match(new RegExp(`^/repos/${owner}/([^/]+)`));
+      if (!rm || !repos[decodeURIComponent(rm[1])]) return send(404, { message: "Not Found" });
+      const repoName = decodeURIComponent(rm[1]); name = repoName; cwd = repos[repoName];
+      const pin = () => { name = repoName; cwd = repos[repoName]; };        // after an await, another request may have switched repos
+      const pre = `/repos/${owner}/${rm[1]}`;
       if (state.private && !authed) return send(404, { message: "Not Found" });
       if (state.private && !state.installed && bearer.startsWith("ghu_")) return send(404, { message: "Not Found" });   // the App isn't installed on it
       if ((authed ? state.remaining.auth : state.remaining.anon) <= 0) return send(403, { message: "API rate limit exceeded" });
       const p = decodeURIComponent(url.pathname.slice(pre.length));
       const accept = String(req.headers.accept || "");
-      if (p === "") return send(200, { full_name: `${owner}/${name}`, default_branch: defaultBranch, private: state.private });
+      if (p === "") return send(200, repoJSON(name));
+      if (p === "/branches") {
+        const out = git(["for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads"]).split("\n").filter(Boolean)
+          .map((l) => { const i = l.lastIndexOf(" "); return { name: l.slice(0, i), commit: { sha: l.slice(i + 1) }, protected: false }; });
+        return send(200, page(out, url));
+      }
+      if (p === "/git/refs" && req.method === "POST") {
+        if (!authed) return send(401, { message: "Requires authentication" });
+        const v = JSON.parse(await readBody(req)); pin();
+        if (!/^refs\/heads\/./.test(v.ref || "") || !resolve(v.sha || "")) return send(422, { message: "Invalid request" });
+        if (resolve(v.ref)) return send(422, { message: "Reference already exists" });
+        git(["update-ref", v.ref, v.sha, ""]);
+        return send(201, { ref: v.ref, object: { sha: v.sha, type: "commit" } });
+      }
 
       let m;
       if ((m = p.match(/^\/commits\/(.+)$/))) {
@@ -142,7 +180,7 @@ export async function fakeGitHub({ bare, owner, name, defaultBranch = "main" }) 
         }
         if (req.method === "PUT") {
           if (!authed) return send(401, { message: "Requires authentication" });
-          const v = JSON.parse(await readBody(req));
+          const v = JSON.parse(await readBody(req)); pin();
           const branch = v.branch || defaultBranch, parent = resolve("refs/heads/" + branch);
           if (!parent) return send(404, { message: "Branch not found" });
           const cur = tryGit(["rev-parse", "--verify", "--quiet", `${parent}:${file}`]);
@@ -158,7 +196,7 @@ export async function fakeGitHub({ bare, owner, name, defaultBranch = "main" }) 
           const commit = git(["commit-tree", tree, "-p", parent, "-m", v.message || `Update ${file}`],
             { env: { GIT_AUTHOR_NAME: "reviewer", GIT_AUTHOR_EMAIL: "reviewer@example.com", GIT_COMMITTER_NAME: "GitHub", GIT_COMMITTER_EMAIL: "noreply@github.com" } });
           if (tryGit(["update-ref", "refs/heads/" + branch, commit, parent]) === null) return send(409, { message: "Branch moved" });
-          return send(200, { content: { path: file, sha: blob }, commit: { sha: commit, html_url: `${html}/commit/${commit}` } });
+          return send(200, { content: { path: file, sha: blob }, commit: { sha: commit, html_url: `${html()}/commit/${commit}` } });
         }
       }
       return send(404, { message: "Not Found" });
@@ -174,7 +212,8 @@ export async function fakeGitHub({ bare, owner, name, defaultBranch = "main" }) 
     if (req.method === "OPTIONS") return done(403, "");                 // raw refuses every preflight (Authorization, or Range where it's preflighted)
     const parts = url.pathname.split("/").slice(1).map(decodeURIComponent);
     const [o, n, ref, ...rest] = parts;
-    if (o !== owner || n !== name || state.private) return done(404, "404: Not Found");
+    if (o !== owner || !repos[n] || state.private) return done(404, "404: Not Found");
+    name = n; cwd = repos[n];
     const blob = blobAt(ref, rest.join("/"));
     if (!blob) return done(404, "404: Not Found");
     const data = git(["cat-file", "blob", blob], { buffer: true });
