@@ -1,6 +1,10 @@
 {
   "text": {},
-  "styles": {},
+  "styles": {
+    "feat-w2": {
+      "color": "#477eff"
+    }
+  },
   "tokens": {},
   "timing": {}
 }
