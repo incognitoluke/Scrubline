@@ -3,8 +3,13 @@
   "styles": {
     "feat-w2": {
       "color": "#1a5eff"
+    },
+    "title-w1": {
+      "color": "#0fffef"
     }
   },
   "tokens": {},
-  "timing": {}
+  "timing": {
+    "title:title-w1": 0.6
+  }
 }
