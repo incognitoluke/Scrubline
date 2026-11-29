@@ -20,6 +20,15 @@ const TYPES = { html: "text/html; charset=utf-8", js: "text/javascript", mjs: "t
   mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime", glb: "model/gltf-binary", gltf: "model/gltf+json", txt: "text/plain; charset=utf-8" };
 const MEDIA = /\.(mp4|webm|mov|m4v|mp3|wav|m4a|ogg)$/i;
 const typeOf = (p) => TYPES[(p.split(".").pop() || "").toLowerCase()] || "application/octet-stream";
+const escHTML = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/** A short page instead of a bare error, for a navigation that landed on a project path (a folder, or a missing file). */
+function lostPage(message) {
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Scrubline</title>
+<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0a12;color:#ebebf3;font:15px/1.5 system-ui,sans-serif">
+<div style="max-width:460px;padding:16px"><b style="color:#2087ff;font-size:18px">Scrubline</b><p>${escHTML(message)}</p>
+<p><a style="color:#2087ff" href="${escHTML(self.registration.scope)}">Back to the studio</a></p></div></body></html>`,
+    { status: 404, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+}
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil((async () => {
@@ -81,7 +90,13 @@ function sliced(blob, range, type, size) {
 async function serve(e, commit, p) {
   let tree = trees.get(commit);
   if (!tree) { const r = await ask(e.clientId, { type: "tree", commit }); setTree(commit, r.entries, r.raw); tree = trees.get(commit); }
+  const nav = e.request.mode === "navigate";
+  if (p === "" || p.endsWith("/")) {                                     // a folder: its index.html for a subresource; a page saying so for a navigation
+    if (nav) return lostPage(`“${p || "/"}” is a folder of the project (commit ${commit.slice(0, 7)}), not a page of the studio. The link that brought you here went to the wrong place.`);
+    if (tree.map.has(p + "index.html")) p += "index.html";
+  }
   const ent = tree.map.get(p);
+  if (!ent && nav) return lostPage(`“${p}” isn't in this commit of the project (${commit.slice(0, 7)}).`);
   if (!ent) return new Response(`Scrubline: ${p} isn't in commit ${commit.slice(0, 7)}`, { status: 404, headers: { "Content-Type": "text/plain" } });
   const type = typeOf(p), range = e.request.headers.get("range"), size = ent.n;
   const cache = await caches.open(BLOBS), key = new URL(`__blob/${ent.s}`, self.registration.scope).href;
@@ -114,6 +129,8 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url), prefix = new URL("p/", self.registration.scope);
   if (url.origin !== prefix.origin || !url.pathname.startsWith(prefix.pathname) || e.request.method !== "GET") return;
   const [commit, ...rest] = url.pathname.slice(prefix.pathname.length).split("/").map(decodeURIComponent);
-  if (!/^[0-9a-f]{40}$/.test(commit) || !rest.length) return;
-  e.respondWith(serve(e, commit, rest.join("/")).catch((x) => new Response(`Scrubline: ${x.message}`, { status: 502, headers: { "Content-Type": "text/plain" } })));
+  if (!/^[0-9a-f]{40}$/.test(commit)) return;
+  e.respondWith(serve(e, commit, rest.join("/")).catch((x) => e.request.mode === "navigate"
+    ? lostPage(`This page of the project couldn't be loaded (${x.message}).`)
+    : new Response(`Scrubline: ${x.message}`, { status: 502, headers: { "Content-Type": "text/plain" } })));
 });

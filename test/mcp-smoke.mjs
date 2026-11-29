@@ -12,11 +12,14 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { addVertical } from "./formats.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "scrubline-smoke-"));
 const repo = path.join(tmp, "film");
 fs.cpSync(path.join(here, "..", "examples", "northstar-launch"), path.join(repo, "video"), { recursive: true });
+addVertical(path.join(repo, "video"));                                   // a second format, to check the format switch
 const sh = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8" }).trim();
 sh("init", "-q", "-b", "main"); sh("config", "user.email", "smoke@example.com"); sh("config", "user.name", "Smoke");
 sh("remote", "add", "origin", "https://github.com/example/film.git");
@@ -55,6 +58,38 @@ try {
   assert.equal(hop.status, 302); const ck = hop.headers.get("set-cookie").split(";")[0];
   assert.equal((await fetch(origin + "/studio/", { headers: { Cookie: ck } })).status, 200);
   console.log("link: private ✓ (401 without the key, 403 for other hosts, cookie after the link)");
+
+  // the format switch (16:9 ↔ 9:16), in this local studio and in the static demo (tools/stage_demo.py)
+  let pw = null; try { pw = createRequire(path.join(here, "..", "noop.js"))("playwright"); } catch {}
+  if (!pw) console.log("formats: skipped (no Playwright)");
+  else {
+    const browser = await pw.chromium.launch().catch(() => pw.chromium.launch({ executablePath: "/opt/pw-browsers/chromium" }));
+    try {
+      const switchTo = async (page, id) => {
+        await page.evaluate(() => window.scrubline.seek(2.5));
+        await page.click(`#scrubline-formats a[data-format="${id}"]`);
+        await page.waitForFunction((want) => window.scrubline?.state?.fmt?.id === want && window.scrubline.state.layers.length > 0, id, { timeout: 30000 });
+        return page.evaluate(() => ({ fmt: window.scrubline.state.fmt.id, size: `${window.scrubline.state.fmt.width}x${window.scrubline.state.fmt.height}`, t: window.scrubline.state.cur, url: location.href }));
+      };
+      const pg = await browser.newPage(); await pg.goto(open.studio_link);
+      await pg.waitForFunction(() => window.scrubline?.state?.layers?.length > 0, null, { timeout: 60000 });
+      const v = await switchTo(pg, "vertical");
+      assert.equal(v.size, "1080x1920"); assert.ok(Math.abs(v.t - 2.5) < 0.01); assert.match(new URL(v.url).pathname, /^\/studio\/$/);
+      assert.equal((await switchTo(pg, "landscape")).size, "1920x1080");
+      // the static demo: format links are #hash links there
+      const demo = path.join(tmp, "demo");
+      execFileSync("python3", [path.join(here, "..", "tools", "stage_demo.py"), path.join(repo, "video"), demo], { stdio: "ignore" });
+      const web = http.createServer((q, r) => { const f = path.join(demo, decodeURIComponent(new URL(q.url, "http://x").pathname)); if (!f.startsWith(demo) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
+        r.writeHead(200, { "Content-Type": { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json" }[path.extname(f)] || "application/octet-stream" }); fs.createReadStream(f).pipe(r); });
+      await new Promise((ok) => web.listen(0, "127.0.0.1", ok));
+      const dp = await browser.newPage(); await dp.goto(`http://localhost:${web.address().port}/scrubline.html`);
+      await dp.waitForFunction(() => window.scrubline?.state?.layers?.length > 0, null, { timeout: 60000 });
+      const dv = await switchTo(dp, "vertical");
+      assert.equal(dv.size, "1080x1920"); assert.equal(new URL(dv.url).hash, "#vertical"); assert.ok(Math.abs(dv.t - 2.5) < 0.01);
+      web.close();
+      console.log("formats: local studio 16:9 → 9:16 → 16:9 ✓ (playhead kept) · static demo #vertical ✓");
+    } finally { await browser.close(); }
+  }
 
   const proj = json(await call("scrubline_project"));
   console.log("project:", proj.formats.map((f) => `${f.id} ${f.size} ${f.scenes.length} scenes`).join(" | "));

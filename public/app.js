@@ -46,7 +46,12 @@
     S.fmt = S.project.formats.find((f) => f.id === want) || S.project.formats[0];
     ss.set("scrubline.format", S.fmt.id);
     if (STATIC) window.addEventListener("hashchange", () => location.reload());
-    $("scrubline-formats").innerHTML = S.project.formats.map((f) => `<a href="${STATIC ? "#" : "?format="}${f.id}" ${f.id === S.fmt.id ? 'aria-current="true"' : ""}>${f.width > f.height ? "16:9" : f.width < f.height ? "9:16" : "1:1"} · ${esc(f.id)}</a>`).join("");
+    // The format links are absolute URLs built from this page's own address: in the hosted studio the document has a
+    // <base> pointing at the project's folder, so a relative "?format=" would leave the studio. They stay real links
+    // (keyboard, middle-click); a click keeps the playhead, as live reload does.
+    const formatHref = (id) => { const u = new URL(location.href); if (STATIC) u.hash = id; else { u.searchParams.set("format", id); u.searchParams.delete("t"); u.hash = ""; } return u.href; };
+    $("scrubline-formats").innerHTML = S.project.formats.map((f) => `<a href="${esc(formatHref(f.id))}" data-format="${esc(f.id)}" ${f.id === S.fmt.id ? 'aria-current="true"' : ""}>${f.width > f.height ? "16:9" : f.width < f.height ? "9:16" : "1:1"} · ${esc(f.id)}</a>`).join("");
+    $("scrubline-formats").addEventListener("click", (e) => { const a = e.target.closest("a[data-format]"); if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return; ss.set("scrubline.t", S.cur.toFixed(3)); ss.set("scrubline.format", a.dataset.format); });
     S.v1 = S.fmt.duration;
     S.overrides = await api("overrides"); S.comments = await api("comments");
     const doc = new DOMParser().parseFromString(await (await fetch(S.fmt.base + "index.html")).text(), "text/html");
