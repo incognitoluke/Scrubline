@@ -3,7 +3,8 @@
 //
 //   node tools/stage_hosted.mjs [OUT_DIR]        (default _site/; vercel.json runs this on every deploy)
 //
-//   OUT/index.html, broker.js, broker.css      the broker: the link people open; holds the token; runs no project code
+//   OUT/index.html, broker.js, broker.css,     the broker: the link people open; holds the token; runs no project code;
+//       dashboard.js                           with no session link, the dashboard (pick a repo, project and branch)
 //   OUT/auth/callback.html, callback.js        GitHub sign-in callback (broker origin)
 //   OUT/scenes/index.html, scenes.js, sw.js,   the studio + the project's code, in a sandboxed iframe on the scenes
 //              app.js, app.css                 origin; never sees the token
@@ -27,7 +28,7 @@ const config = `window.SCRUBLINE_HOSTED = Object.freeze(${JSON.stringify({ pairs
 
 // broker origin
 put("index.html", read("hosted", "broker.html"));
-copy("hosted/broker.js", "broker.js"); copy("hosted/broker.css", "broker.css"); put("config.js", config);
+copy("hosted/broker.js", "broker.js"); copy("hosted/dashboard.js", "dashboard.js"); copy("hosted/broker.css", "broker.css"); put("config.js", config);
 put("auth/callback.html", read("hosted", "callback.html")); copy("hosted/callback.js", "auth/callback.js");
 
 // scenes origin
