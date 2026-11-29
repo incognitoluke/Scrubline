@@ -607,8 +607,8 @@ try {
     const sha = (b) => run(labBare, "rev-parse", `refs/heads/${b}`);
     const c12 = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     await c12.addInitScript((b) => { if (location.origin === b) try { localStorage.setItem("scrubline.auth", JSON.stringify({ kind: "pat", access: "github_pat_scan" })); } catch {} }, srv.broker);
+    const a0 = apiCalls().length;                                         // before navigating: the broker's /user call counts too
     const p12 = await studio(c12, DASH + "#repo=example/lab");
-    const a0 = apiCalls().length;
     // main has no project: the scan starts on its own, finds video/ on claude/video-abc, and stops at the budget (10)
     await p12.waitForSelector(".d-proj");
     await until("first pass done", () => p12.evaluate(() => /Check \d+ more branch/.test(document.getElementById("d-scan-actions").textContent)), 20000);
@@ -617,7 +617,7 @@ try {
     assert.equal(trees.length, 11, "main's tree + 10 branch scans (the budget)");
     assert.equal(new Set(trees.map((c) => c.path)).size, trees.length, "no commit is scanned twice");
     assert.ok(!trees.some((c) => c.path.includes(sha("main")) && c !== trees[0]), "branches at main's commit aren't scanned again");
-    assert.equal(calls.length, 15, "repo + head + main's tree + branches + activity + 10 trees");
+    assert.equal(calls.length, 16, "/user + repo + head + main's tree + branches + activity + 10 trees");
     assert.equal(await p12.textContent(".d-proj .d-item b"), "video/");
     assert.equal(await p12.textContent(".d-proj .d-where"), "on 2 branches");                   // claude/video-abc and claude/<i>y</i>, same commit
     const chips = await p12.locator(".d-proj .d-chip b").allTextContents();
@@ -650,12 +650,12 @@ try {
     await c12.close();
 
     // signed out: a public repo still opens, with a budget of 3
-    const c12b = await browser.newContext(); const q = await studio(c12b, DASH + "#repo=example/lab");
-    const b0 = apiCalls().length;
+    const c12b = await browser.newContext(); const b0 = apiCalls().length; const q = await studio(c12b, DASH + "#repo=example/lab");
     await until("signed-out pass done", () => q.evaluate(() => /Check \d+ more branch/.test(document.getElementById("d-scan-actions")?.textContent || "")), 20000);
     const anon = apiCalls().slice(b0);
     assert.equal(anon.filter((c) => c.path.includes("/git/trees/")).length, 4, "main's tree + 3 branch scans");
     assert.ok(anon.every((c) => !c.auth));
+    assert.equal(anon.length, 8, "repo + head + main's tree + branches + activity + 3 trees");
     assert.equal(await q.textContent(".d-proj .d-item b"), "video/", "session branches come first, newest first");
     console.log(`  signed out: ${anon.length} API calls, 3 branch scans, video/ found ✓`);
     await c12b.close();
