@@ -148,7 +148,17 @@ escapes the count when it's authorized. So:
 - The token lives in the broker origin's `localStorage` only.
 - **Pasted token** (fallback, and for self-hosting without an App): a fine-grained personal access token with
   *Contents: Read and write* on the repo.
-- If the App isn't installed on the repo, the broker links to the App's installation page.
+- If the App isn't installed on the repo, the broker links to the App's installation page, and saves the page you're
+  on (`scrubline.installReturn` in the broker origin's `localStorage`) so you can come back to it.
+- **After installing the App**, GitHub sends you to `<broker>/auth/callback.html?installation_id=…&setup_action=install`
+  (or `update`). With *Request user authorization (OAuth) during installation* turned on it adds a `code`, but never a
+  `state`, so that code can't be told apart from a forged link (CSRF) and is **not exchanged**. `callback.js`
+  recognises the install return before the state check and goes back to the saved page if it's on the broker's own
+  origin (otherwise to the site root), adding `?installed=1`: the broker drops the flag from the address, shows
+  "Scrubline app installed" and checks access again, which clears the install banner. If nobody is signed in, it also
+  adds `&signin=1`, and the broker starts a normal sign-in (with `state` and PKCE).
+- Every other callback still needs the `state` saved in this tab when sign-in started. A stale tab or a link from
+  elsewhere (a `code` with no `state` and no install parameters) is refused, with a **Back to Scrubline** link.
 
 ### The dashboard (`hosted/dashboard.js`)
 

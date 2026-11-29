@@ -17,6 +17,9 @@
 //      (installations), search, a repo with no project, finding the project, branches (escaped), the warning on main,
 //      "Start a review branch" creating scrubline/video and opening the studio on it, "← Projects", recent sessions;
 //      then a pasted token: /user/repos, "owner/name", reusing the review branch
+//  10. back from installing the GitHub App: GitHub's callback with a code, an installation id and no state lands back on
+//      the studio without exchanging that code, and the install banner clears; signed out, a fresh sign-in starts; a
+//      return address on another origin goes to the broker's root; a forged callback (code, no state) is refused
 //
 //   npm run test:github  [-- screenshot.png]      (SCRUBLINE_SHOTS=<dir> also saves the dashboard's views, at phone size)
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -392,6 +395,58 @@ try {
     assert.equal(gh.requests.filter((r) => r.method === "POST").length, posts, "an existing review branch is reused, not created again");
     await c9b.close();
     console.log("  pasted token: /user/repos ✓ · owner/name ✓ · review branch reused ✓");
+  }
+
+  // ------------------------------------------------------------------ 10. back from installing the GitHub App
+  {
+    gh.setPrivate(true); gh.setInstalled(false);                         // a private repo the App isn't installed on yet
+    const c9 = await browser.newContext(); const p9 = await studio(c9, STUDIO);
+    await until("the menu opens on its own (can't see the private repo)", () => p9.isVisible("#b-menu"));
+    await p9.click("#b-github");
+    await p9.waitForURL((u) => u.href.startsWith(srv.broker + "/?repo="), { timeout: 20000 });
+    await until("install banner", () => p9.isVisible("#b-install"));
+    assert.match(await p9.getAttribute("#b-install a", "href"), /^https:\/\/github\.com\/apps\/scrubline-test\/installations\/new$/);
+    const saved = await p9.evaluate(() => localStorage.getItem("scrubline.installReturn"));
+    assert.equal(saved, p9.url(), "the page that showed the install link is saved to come back to");
+    const same = (u) => { const a = new URL(u), b = new URL(saved); return a.origin === b.origin && ["repo", "branch", "project"].every((k) => a.searchParams.get(k) === b.searchParams.get(k)); };
+    // with "Request user authorization (OAuth) during installation" on, GitHub adds a code; as a Setup URL, it doesn't
+    const installCallback = (code, action = "install") => `${srv.broker}/auth/callback.html?${code ? "code=" + code + "&" : ""}installation_id=187250183&setup_action=${action}`;
+    const usedCode = (code) => gh.oauth.attempts.some((a) => a.code === code);
+
+    // installed: GitHub sends the user to the callback with a code, an installation id, and no state
+    gh.setInstalled(true);
+    await p9.goto(installCallback("install_code_1"));
+    await p9.waitForURL((u) => same(u.href) && !u.searchParams.has("installed"), { timeout: 20000 });
+    await loaded(p9);
+    assert.ok(!usedCode("install_code_1"), "the install code (no state) is never exchanged");
+    assert.ok(!(await p9.isVisible("#b-install")), "the install banner clears once the App can see the repo");
+    assert.match(await p9.textContent("#b-installed"), /Scrubline app installed/);
+    assert.equal(await p9.evaluate(() => localStorage.getItem("scrubline.installReturn")), null);
+    console.log("10 install return: back on the studio, banner cleared, install code not exchanged ✓");
+
+    // the same while signed out: a normal sign-in (state + PKCE) starts from there
+    const ex = gh.oauth.exchanges.length;
+    await p9.evaluate((u) => { localStorage.removeItem("scrubline.auth"); localStorage.setItem("scrubline.installReturn", u); }, saved);
+    await p9.goto(installCallback("install_code_2", "update"));
+    await until("signed in again on the studio", async () => same(p9.url()) && !new URL(p9.url()).searchParams.has("signin") && /@reviewer/.test(await p9.textContent("#b-account").catch(() => "")), 30000);
+    await loaded(p9);
+    assert.equal(gh.oauth.exchanges.length, ex + 1, "one fresh sign-in");
+    assert.ok(!usedCode("install_code_2"), "the install code still isn't exchanged");
+    console.log("  signed out: a fresh sign-in started and came back to the studio ✓");
+
+    // a saved return address on another origin is ignored: the broker's root instead (here as a Setup URL: no code)
+    await p9.evaluate(() => localStorage.setItem("scrubline.installReturn", "https://evil.example/?repo=x/y"));
+    await p9.goto(installCallback(null));
+    await until("on the broker's root", () => { const u = new URL(p9.url()); return u.origin === srv.broker && u.pathname === "/" && !u.search.includes("evil"); });
+
+    // a forged callback: a code, no state, no install parameters: refused, with a way back
+    await p9.goto(`${srv.broker}/auth/callback.html?code=forged_1`);
+    await p9.waitForSelector("#b-note a");
+    assert.match(await p9.textContent("#b-note"), /stale or wasn't started here/);
+    assert.equal(await p9.textContent("#b-note a"), "Back to Scrubline"); assert.equal(await p9.getAttribute("#b-note a", "href"), "/");
+    assert.ok(!usedCode("forged_1"), "a forged code is never exchanged");
+    console.log("  Setup-URL return (no code) with a foreign return address → the broker's root ✓ · forged callback refused, with Back to Scrubline ✓");
+    gh.setPrivate(false); await c9.close();
   }
 
   assert.deepEqual(errors, [], "no page errors");

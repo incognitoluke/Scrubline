@@ -15,6 +15,7 @@ a { color: var(--accent); }
 .b-btn { font: 600 12px var(--ui); color: var(--fg); background: var(--raise); border: 1px solid var(--line); border-radius: 7px; padding: 5px 10px; cursor: pointer; white-space: nowrap; }
 .b-btn:hover { border-color: #3a3a58; } .b-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .b-install { padding: 8px 12px; background: #2a1e00; color: var(--warn); border-bottom: 1px solid var(--line); }
+.b-installed { padding: 8px 12px; background: #062a1f; color: var(--ok); border-bottom: 1px solid var(--line); }
 .b-menu { position: fixed; top: 46px; right: 12px; z-index: 10; width: min(380px, calc(100vw - 24px)); display: grid; gap: 10px; padding: 14px;
   background: var(--raise); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,.6); }
 .b-menu input { width: 100%; margin: 6px 0; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 7px; font: 12px var(--mono); }
