@@ -1,6 +1,6 @@
 {
   "name": "scrubline-studio",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "A private, live timeline studio for code-built video (Hyperframes) on a GitHub branch, with a Claude Code plugin so Claude can open sessions, read your comments, grab frames and commit the edits.",
   "type": "module",

@@ -10,7 +10,9 @@
 //
 // The repo, branch and project are pinned from this page's own link; a message can't change them. Every message is
 // checked for origin and source. Writes go only to <project>/overrides.json and <project>/.scrubline/comments.json on
-// the pinned branch, are validated, author-stamped here, and rate limited.
+// the pinned branch, are validated, author-stamped here, and rate limited. Studio edits (overrides.put) aren't committed
+// one by one: the broker holds them as a draft (in this origin's localStorage) and commits them together after 3 idle
+// minutes, at most 10 minutes after the first, on "Save now", and before a comment or sign-out ("Studio edits" below).
 //
 // Opened with no ?repo (https://scrubline.video/), it hands over to the dashboard (hosted/dashboard.js): sign in, pick
 // a repository, a project and a branch, then come back here with a session link. The dashboard is broker-only too.
@@ -169,6 +171,114 @@
     throw err("The branch kept changing; try again.", 409);
   }
 
+  // ---------------------------------------------------------------- studio edits: held as a draft, committed in batches
+  // draft = { base, baseSha, mine, firstAt, lastAt, conflicts, resolve }: `base` is overrides.json as the studio last saw
+  // it on GitHub (blob `baseSha`), `mine` is the studio's whole overrides object with the user's edits. Before a commit
+  // the draft is merged three ways with the file at the branch tip (src/merge-core.js); a key both sides changed is a
+  // conflict the user settles ("keep mine" / "keep theirs"). Kept in localStorage so a closed tab loses nothing.
+  const SAVE = { idleMs: 3 * 60_000, maxMs: 10 * 60_000 };               // commit after 3 idle minutes, at most 10 after the first edit
+  if (LOCAL && +qs.get("idle")) SAVE.idleMs = +qs.get("idle") * 1000;     // test-only, like poll=
+  if (LOCAL && +qs.get("maxwait")) SAVE.maxMs = +qs.get("maxwait") * 1000;
+  const M = () => window.ScrublineMerge;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const ck = (c) => c.bucket + "\u0000" + c.key;
+  const getK = (o, c) => (o && o[c.bucket] ? o[c.bucket][c.key] : undefined);
+  const setK = (o, c, v) => { o[c.bucket] ||= {}; if (v === undefined) delete o[c.bucket][c.key]; else o[c.bucket][c.key] = v; };
+  const DK = () => `scrubline.draft.${OWNER}/${NAME}\u0000${BRANCH}\u0000${PROJECT}`;
+  let draft = null, saving = false, saveError = null, saveTimer = null;
+  G.served = null;                                                         // { sha, value }: overrides.json as last handed to the studio
+  const loadDraft = () => { try { const d = JSON.parse(localStorage.getItem(DK()) || "null"); return d && d.base && d.mine ? { conflicts: {}, resolve: {}, ...d } : null; } catch { return null; } };
+  const storeDraft = () => { try { draft ? localStorage.setItem(DK(), JSON.stringify(draft)) : localStorage.removeItem(DK()); } catch {} };
+  const pendingCount = () => (draft ? M().diffOverrides(draft.base, draft.mine).length : 0);
+  const openConflicts = () => (draft ? Object.values(draft.conflicts).filter((c) => !draft.resolve[ck(c)] && !same(getK(draft.mine, c), getK(draft.base, c))) : []);
+  /** Fold a newer overrides.json from GitHub into the draft: the user's values stay on top; keys both changed become conflicts. */
+  function rebase(tip) {
+    if (!draft || (tip.sha && tip.sha === draft.baseSha && same(tip.value, draft.base))) return;
+    const { merged, conflicts } = M().mergeOverrides(draft.base, draft.mine, tip.value);
+    for (const c of conflicts) { setK(merged, c, c.ours); draft.conflicts[ck(c)] = { bucket: c.bucket, key: c.key }; delete draft.resolve[ck(c)]; }
+    draft.base = tip.value; draft.baseSha = tip.sha; draft.mine = merged;
+  }
+  /** The value to commit: the user's edits, with "keep theirs" choices applied. */
+  function resolved() {
+    const v = JSON.parse(JSON.stringify(draft.mine));
+    for (const c of Object.values(draft.conflicts)) if (draft.resolve[ck(c)] === "theirs") setK(v, c, getK(draft.base, c));
+    return v;
+  }
+  const LABEL = { text: "text", styles: "color", tokens: "token", timing: "timing" };
+  const label = (c) => `${LABEL[c.bucket] || c.bucket} ${c.key}`;
+  const show = (v) => v === undefined ? "(none)" : typeof v === "number" ? `${v > 0 ? "+" : ""}${v} s` : typeof v === "string" ? JSON.stringify(v) : v && v.color && Object.keys(v).length === 1 ? v.color : JSON.stringify(v);
+  function commitMessage(changes) {
+    const parts = changes.map(label);
+    return `Scrubline studio: ${changes.length} edit${changes.length === 1 ? "" : "s"} (${parts.slice(0, 6).join("; ")}${parts.length > 6 ? "; …" : ""})\n\n`
+      + changes.map((c) => `- ${label(c)}: ${show(c.from)} → ${show(c.to)}`).join("\n");
+  }
+  const dueAt = () => (draft ? Math.min(draft.lastAt + SAVE.idleMs, draft.firstAt + SAVE.maxMs) : 0);
+  function schedule() {
+    clearTimeout(saveTimer);
+    if (!draft || saving || saveError || openConflicts().length) return;
+    saveTimer = setTimeout(() => flush("timer"), Math.max(0, dueAt() - Date.now()));
+  }
+  /** Commit the draft as one commit (re-reading the tip and merging first). Returns "saved", "nothing", "conflict" or "error". */
+  async function flush(why) {
+    if (!draft) return "nothing";
+    if (saving) { while (saving) await new Promise((r) => setTimeout(r, 100)); return draft ? flush(why) : "saved"; }
+    saving = true; saveError = null; renderSave();
+    try {
+      if (!(await token())) { openMenu(); throw err("Sign in (top right) to save your edits.", 401); }
+      for (let i = 0; i < 4; i++) {
+        const tip = await readData("overrides");
+        rebase(tip);
+        const open = openConflicts();
+        if (open.length) { storeDraft(); showConflicts(open); return "conflict"; }
+        const value = resolved(), changes = M().diffOverrides(tip.value, value);
+        if (!changes.length) { draft = null; storeDraft(); hideConflicts(); return "nothing"; }
+        const snapshot = JSON.stringify(draft.mine), json = JSON.stringify(overridesValue(value), null, 2) + "\n";
+        const r = await gh(`${R()}/contents/${enc(DATA.overrides())}`, { method: "PUT", body: { message: commitMessage(changes), branch: BRANCH, content: b64(json), ...(tip.sha ? { sha: tip.sha } : {}) } });
+        if (r.ok) {
+          const j = await r.json().catch(() => ({}));
+          G.served = { sha: j.content?.sha || null, value };
+          if (JSON.stringify(draft.mine) === snapshot) draft = null;          // edits made while saving stay pending, on the new base
+          else { draft.base = value; draft.baseSha = G.served.sha; draft.conflicts = {}; draft.resolve = {}; draft.firstAt = draft.lastAt; }
+          storeDraft(); hideConflicts(); return "saved";
+        }
+        if (r.status === 403 || r.status === 404) { needsInstall(true); throw err(`GitHub refused the save (${r.status}): your sign-in can't write to ${OWNER}/${NAME}.`, r.status); }
+        if (r.status !== 409 && r.status !== 422) throw err(`GitHub ${r.status}: ${(await r.text()).slice(0, 200)}`, r.status);
+      }
+      throw err("The branch kept changing; try again.", 409);
+    } catch (e) { saveError = String(e.message || e); return "error"; }
+    finally { saving = false; renderSave(); schedule(); }
+  }
+  function showConflicts(list) {
+    const box = $("b-conflicts"); box.hidden = false;
+    box.innerHTML = `<p><b>Someone changed the same ${list.length === 1 ? "edit" : "edits"} on GitHub while yours were waiting.</b> Choose what to keep, then save.</p>`
+      + list.map((c, i) => `<div class="b-cf"><span class="b-cf-k">${esc(label(c))}</span>
+          <label><input type="radio" name="b-cf-${i}" value="mine" checked> keep mine <code>${esc(show(getK(draft.mine, c)))}</code></label>
+          <label><input type="radio" name="b-cf-${i}" value="theirs"> keep theirs <code>${esc(show(getK(draft.base, c)))}</code></label></div>`).join("")
+      + `<button class="b-btn b-primary" type="button" id="b-cf-save">Save with these choices</button>`;
+    $("b-cf-save").addEventListener("click", () => {
+      list.forEach((c, i) => { draft.resolve[ck(c)] = box.querySelector(`input[name="b-cf-${i}"]:checked`).value; });
+      storeDraft(); hideConflicts(); flush("resolved");
+    });
+    renderSave();
+  }
+  function hideConflicts() { const b = $("b-conflicts"); if (b) { b.hidden = true; b.replaceChildren(); } }
+  function renderSave() {
+    const el = $("b-savestate"), btn = $("b-savenow"); if (!el) return;
+    const on = G.mode === "studio" && !!G.frame && (!!G.login || !!draft);
+    el.hidden = !on; btn.hidden = true; if (!on) return;
+    const n = pendingCount(), conflicts = openConflicts().length;
+    el.title = "Claude can't see unsaved changes yet: they're only in this browser until they're committed to the branch.";
+    if (saving) { el.className = "b-save busy"; el.textContent = "Saving…"; return; }
+    if (conflicts) { el.className = "b-save warn"; el.textContent = `${n} unsaved · ${conflicts} to decide below`; return; }
+    if (saveError) { el.className = "b-save err"; el.textContent = "Couldn't save"; el.title = saveError; btn.hidden = false; btn.textContent = "Retry"; return; }
+    if (!n) { el.className = "b-save ok"; el.textContent = "Saved"; el.title = "All studio edits are committed to the branch."; return; }
+    const left = Math.max(0, Math.ceil((dueAt() - Date.now()) / 1000));
+    el.className = "b-save pending";
+    el.replaceChildren(document.createTextNode(`${n} unsaved change${n === 1 ? "" : "s"} · saving in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`));
+    const note = document.createElement("span"); note.className = "b-save-note"; note.textContent = " · Claude can't see these yet"; el.appendChild(note);
+    btn.hidden = false; btn.textContent = "Save now";
+  }
+
   // ---------------------------------------------------------------- validation of what the scenes frame may send
   const str = (v, max, name, { empty = false } = {}) => { if (typeof v !== "string" || v.length > max || (!empty && !v.trim())) throw err(`Bad ${name}.`, 400); return v; };
   const num = (v, name, lo = -1e6, hi = 1e6) => { if (typeof v !== "number" || !Number.isFinite(v) || v < lo || v > hi) throw err(`Bad ${name}.`, 400); return v; };
@@ -213,14 +323,27 @@
       return { base, commits: list.map((c) => ({ sha: c.sha, subject: String(c.commit.message).split("\n")[0], author: c.commit.author?.name || c.author?.login || "",
         date: c.commit.committer?.date || c.commit.author?.date, url: `https://github.com/${OWNER}/${NAME}/commit/${c.sha}` })) };
     },
-    read: async ({ kind }) => { if (!Object.hasOwn(DATA, kind)) throw err("Bad kind.", 400); return (await readData(kind)).value; },
+    read: async ({ kind }) => {
+      if (!Object.hasOwn(DATA, kind)) throw err("Bad kind.", 400);
+      const d = await readData(kind);
+      if (kind !== "overrides") return d.value;
+      G.served = d;
+      if (!draft) return d.value;
+      rebase(d);                                                            // GitHub moved: merge it in, the user's pending values on top
+      if (!pendingCount() && !openConflicts().length) draft = null;
+      storeDraft(); renderSave(); schedule();
+      if (openConflicts().length) showConflicts(openConflicts());
+      return draft ? draft.mine : d.value;
+    },
     "comment.add": async (v) => {
+      await flush("comment");                                               // Claude sees the comment and the edits together
       const c = { id: rid(), t: num(v.t, "time", 0, 1e5), format: str(v.format, 60, "format"), scene: v.scene == null ? null : str(v.scene, 120, "scene"),
                   x: num(v.x, "x"), y: num(v.y, "y"), target: v.target == null ? null : str(v.target, 200, "target"), text: str(v.text, 4000, "comment"),
                   author: G.login || "you", status: "open", created: new Date().toISOString(), replies: [] };
       return writeData("comments", (list) => ({ value: [...list, c], result: c }), `Scrubline: comment at ${c.t.toFixed(2)}s`);
     },
     "comment.update": async (v) => {
+      await flush("comment");
       const id = str(v.id, 40, "id"); if (!/^[\w-]+$/.test(id)) throw err("Bad id.", 400);
       if (v.status != null && v.status !== "open" && v.status !== "resolved") throw err("Bad status.", 400);
       const reply = v.reply == null ? null : str(v.reply, 4000, "reply");
@@ -232,7 +355,18 @@
         return { value: list, result: c };
       }, `Scrubline: ${reply ? "reply to" : v.status === "resolved" ? "resolve" : "reopen"} comment ${id}`);
     },
-    "overrides.put": async ({ value }) => { const o = overridesValue(value); return writeData("overrides", () => ({ value: o, result: { ok: true } }), "Scrubline studio: edit overrides"); },
+    "overrides.put": async ({ value }) => {                                 // held, not committed (see "Studio edits" above)
+      const o = overridesValue(value);
+      if (!(await token())) { openMenu(); throw err("Sign in (top right) to save edits.", 401); }
+      if (!draft) {
+        const base = G.served || (await readData("overrides"));             // what the studio's view was based on
+        draft = { base: base.value, baseSha: base.sha, mine: o, firstAt: Date.now(), lastAt: Date.now(), conflicts: {}, resolve: {} };
+      } else { draft.mine = o; draft.lastAt = Date.now(); }
+      saveError = null;
+      if (!pendingCount() && !openConflicts().length) draft = null;         // back to what's on GitHub
+      storeDraft(); renderSave(); schedule();
+      return { ok: true, pending: pendingCount() };
+    },
   });
 
   window.addEventListener("message", async (e) => {
@@ -335,7 +469,29 @@
     $("b-refresh").addEventListener("click", () => (G.mode === "studio" ? poll(true) : G.onRefresh && G.onRefresh()));
     $("b-github").addEventListener("click", signInWithGitHub);
     $("b-cancel").addEventListener("click", () => ($("b-menu").hidden = true));
-    $("b-signout").addEventListener("click", () => { auth.clear(); location.reload(); });
+    $("b-signout").addEventListener("click", async () => {
+      if (draft && (await flush("signout")) !== "saved" && draft && !confirm("Your studio edits couldn't be saved yet. Sign out anyway? They stay in this browser as a draft.")) return;
+      auth.clear(); location.reload();
+    });
+    $("b-savenow").addEventListener("click", () => { saveError = null; flush("now"); });
+    $("b-back").addEventListener("click", async (e) => {                   // switching to another project: save first
+      if (!draft) return;
+      e.preventDefault(); await flush("leave"); location.assign($("b-back").href);
+    });
+    setInterval(() => { if (draft || saving) renderSave(); }, 1000);
+    // leaving: try to save. Hidden tab: a normal save. Closing: one keepalive PUT against the last known tip (if that
+    // fails, e.g. the branch moved, the draft is still here next time).
+    document.addEventListener("visibilitychange", () => { if (document.hidden && draft && !openConflicts().length) flush("hidden"); });
+    window.addEventListener("pagehide", () => {
+      if (!draft || saving || openConflicts().length) return;
+      const a = auth.get(); if (!a || !a.access || (a.expiresAt && Date.now() > a.expiresAt - 60000)) return;
+      const value = resolved(), changes = M().diffOverrides(draft.base, value); if (!changes.length) return;
+      try {
+        fetch(`${API}${R()}/contents/${enc(DATA.overrides())}`, { method: "PUT", keepalive: true, credentials: "omit", referrerPolicy: "no-referrer",
+          headers: { Authorization: "Bearer " + a.access, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "Content-Type": "application/json" },
+          body: JSON.stringify({ message: commitMessage(changes), branch: BRANCH, content: b64(JSON.stringify(value, null, 2) + "\n"), ...(draft.baseSha ? { sha: draft.baseSha } : {}) }) });
+      } catch {}
+    });
     $("b-save").addEventListener("click", async () => { const m = await savePat($("b-pat").value); if (m) $("b-msg").textContent = m; });
   }
 
@@ -400,8 +556,10 @@
     f.setAttribute("allow", "autoplay; fullscreen");
     f.referrerPolicy = "no-referrer";
     f.src = `${SCENES}/scenes/${T.scenes ? "?broker=" + encodeURIComponent(location.origin) : ""}`;
+    draft = loadDraft(); if (draft) { renderSave(); schedule(); }          // edits left from an earlier visit: shown as unsaved
     $("b-main").replaceChildren(f); G.frame = f;
     recent.add(`${OWNER}/${NAME}`, BRANCH, PROJECT);
+    renderSave();
     startLive();
     window.__scrublineBroker = { calls: () => G.calls, head: () => G.head, rate: () => ({ ...rate }) };   // read-only, for tests and debugging
   }

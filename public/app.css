@@ -137,3 +137,4 @@ body.frame-mode .scrubline-frame { box-shadow: none; }
 
 .scrubline-loading code { font-family: var(--c-mono); color: var(--c-fg); }
 .scrubline-hosted .scrubline-brand b { display: none; }
+.scrubline-stale label { color: var(--c-pin); } .scrubline-stale li { display: flex; gap: 8px; align-items: center; }

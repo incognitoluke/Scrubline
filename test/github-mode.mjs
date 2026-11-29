@@ -17,6 +17,9 @@
 //      (installations), search, a repo with no project, finding the project, branches (escaped), the warning on main,
 //      "Start a review branch" creating scrubline/video and opening the studio on it, "← Projects", recent sessions;
 //      then a pasted token: /user/repos, "owner/name", reusing the review branch
+//  11. studio edits are held and committed in batches: several edits → one commit after the idle timer; Save now; a
+//      comment saves pending edits first; a draft survives a reload (on the broker origin only); a remote change merges
+//      in live; a same-key conflict is shown, settled and committed; the 10-minute cap; edits on removed elements
 //  10. back from installing the GitHub App: GitHub's callback with a code, an installation id and no state lands back on
 //      the studio without exchanging that code, and the install banner clears; signed out, a fresh sign-in starts; a
 //      return address on another origin goes to the broker's root; a forged callback (code, no state) is refused
@@ -447,6 +450,129 @@ try {
     assert.ok(!usedCode("forged_1"), "a forged code is never exchanged");
     console.log("  Setup-URL return (no code) with a foreign return address → the broker's root ✓ · forged callback refused, with Back to Scrubline ✓");
     gh.setPrivate(false); await c9.close();
+  }
+
+  // ------------------------------------------------------------------ 11. studio edits, held and committed in batches
+  {
+    const B = "scrubline/batch", OV = "video/overrides.json";
+    run(bare, "branch", B, "main");
+    const link = (extra) => `${srv.broker}/?repo=example%2Ffilm&branch=${encodeURIComponent(B)}&project=video` + TEST("").replace("&poll=1", "&poll=1" + extra);
+    const tipOf = () => run(bare, "rev-parse", `refs/heads/${B}`);
+    const since = (sha) => +run(bare, "rev-list", "--count", `${sha}..refs/heads/${B}`);
+    const fileAtTip = () => JSON.parse(run(bare, "show", `refs/heads/${B}:${OV}`));
+    const subject = (rev = "") => run(bare, "log", "-1", "--format=%s", `refs/heads/${B}${rev}`);
+    const c11 = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await c11.addInitScript((b) => { if (location.origin === b) try { localStorage.setItem("scrubline.auth", JSON.stringify({ kind: "pat", access: "github_pat_batch" })); } catch {} }, srv.broker);
+    let pg = await studio(c11, link("&idle=2&maxwait=600")), sf = await loaded(pg);
+    const status = () => pg.textContent("#b-savestate");
+    // an edit, as app.js makes one: the whole overrides object, PUT through the broker
+    const edit = (changes) => sf.evaluate(async (ch) => {
+      const o = await window.SCRUBLINE_API("overrides");
+      for (const [b, k, v] of ch) { o[b] ||= {}; if (v === null) delete o[b][k]; else o[b][k] = v; }
+      return window.SCRUBLINE_API("overrides", { method: "PUT", body: JSON.stringify(o) });
+    }, changes);
+    // a commit made elsewhere (Claude, or another reviewer) to overrides.json on the branch
+    async function remote(mutate) {
+      const url = `${gh.url}/repos/example/film/contents/${OV}`, h = { Authorization: "Bearer test-token", "Content-Type": "application/json" };
+      const g = await (await fetch(`${url}?ref=${encodeURIComponent(B)}`, { headers: h })).json();
+      const v = JSON.parse(Buffer.from(g.content, "base64")); mutate(v);
+      const r = await fetch(url, { method: "PUT", headers: h, body: JSON.stringify({ message: "Claude: tweak overrides", branch: B, sha: g.sha, content: Buffer.from(JSON.stringify(v, null, 2) + "\n").toString("base64") }) });
+      assert.ok(r.ok, "remote commit");
+    }
+    assert.equal(await status(), "Saved");
+
+    // several edits → nothing committed while editing → one commit after the idle timer (2 s here; 3 min live)
+    let t0 = tipOf();
+    for (const ch of [["text", "title-w1", "NORTHSTAR!"], ["styles", "title-w1", { color: "#ff0000" }], ["timing", "features:feat-card-board", 0.25], ["tokens", "--brand-accent", "#ffb547"]]) { await edit([ch]); await sleep(300); }
+    assert.match(await status(), /^4 unsaved changes · saving in 0:0\d · Claude can't see these yet$/);
+    assert.equal(since(t0), 0, "nothing committed while editing");
+    await until("one commit after the idle timer", () => since(t0) === 1, 10000);
+    await sleep(1500); assert.equal(since(t0), 1, "one commit for the batch");
+    assert.equal(subject(), "Scrubline studio: 4 edits (text title-w1; color title-w1; token --brand-accent; timing features:feat-card-board)");
+    assert.match(run(bare, "log", "-1", "--format=%b", `refs/heads/${B}`), /- text title-w1: "NORTHSTAR\." → "NORTHSTAR!"|- text title-w1: \(none\) → "NORTHSTAR!"/);
+    assert.equal(fileAtTip().text["title-w1"], "NORTHSTAR!");
+    await until("Saved", async () => (await status()) === "Saved");
+    console.log("11 batching: 4 edits → 1 commit after the idle timer ✓ ·", JSON.stringify(subject()));
+
+    // from here on, a long idle timer: only Save now, a comment or the cap commit
+    await pg.goto(link("&idle=600&maxwait=600")); sf = await loaded(pg);
+    t0 = tipOf();
+    await edit([["text", "title-eb", "Say hello to"]]);
+    assert.match(await status(), /^1 unsaved change · saving in (10:00|9:5\d)/);
+    await pg.click("#b-savenow");
+    await until("Save now commits", () => since(t0) === 1);
+    assert.match(subject(), /^Scrubline studio: 1 edit \(text title-eb\)$/);
+    // a comment saves the pending edits first: edits commit, then the comment
+    t0 = tipOf();
+    await edit([["styles", "title-eb", { color: "#00aaff" }]]);
+    await sf.evaluate(() => window.SCRUBLINE_API("comments", { method: "POST", body: JSON.stringify({ t: 1, format: "landscape", scene: "title", x: 5, y: 5, target: null, text: "Reviewer: see my colour change." }) }));
+    assert.equal(since(t0), 2);
+    assert.match(subject("~1"), /^Scrubline studio: 1 edit \(color title-eb\)$/); assert.match(subject(), /^Scrubline: comment at 1\.00s$/);
+    console.log("  Save now ✓ · a comment commits the pending edits first ✓");
+
+    // leaving the page tries a best-effort save (keepalive): normally it lands
+    t0 = tipOf();
+    await edit([["tokens", "--brand-ink", "#eeeeee"]]);
+    await pg.reload(); sf = await loaded(pg);
+    await until("saved on the way out", () => since(t0) === 1);
+    await until("nothing left unsaved", async () => (await status()) === "Saved");
+    // if that save fails (offline, the branch moved…), the draft survives the reload, on the broker origin only
+    await edit([["tokens", "--brand-ink", "#fafafa"]]);
+    assert.ok(await pg.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith("scrubline.draft."))), "the draft is in the broker's storage");
+    gh.failWrites(true); t0 = tipOf();
+    await pg.reload(); await sleep(500); gh.failWrites(false); sf = await loaded(pg);
+    assert.equal(since(t0), 0, "the save on the way out was blocked");
+    await until("restored as unsaved", async () => /^1 unsaved change/.test(await status()));
+    assert.equal(await sf.evaluate(() => window.scrubline.state.overrides.tokens["--brand-ink"]), "#fafafa", "the studio shows the restored edit");
+    assert.ok(!(await sf.evaluate(() => Object.keys(localStorage).some((k) => k.includes("draft")) || JSON.stringify({ ...localStorage }).includes("#fafafa"))), "nothing of the draft on the scenes origin");
+    t0 = tipOf(); await pg.click("#b-savenow"); await until("saved", () => since(t0) === 1);
+    assert.equal(fileAtTip().tokens["--brand-ink"], "#fafafa");
+    console.log("  leaving saves (keepalive) ✓ · when that fails, the draft survives the reload (broker origin only) ✓");
+
+    // a remote change to another key while edits are pending: merged into the live view, then committed together
+    await edit([["text", "title-sub", "Mine"]]);
+    await remote((v) => { v.tokens["--brand-accent"] = "#123456"; });
+    await until("remote change merged live", () => sf.evaluate(() => window.scrubline.state.overrides.tokens["--brand-accent"] === "#123456" && window.scrubline.state.overrides.text["title-sub"] === "Mine"), 15000);
+    t0 = tipOf(); await pg.click("#b-savenow"); await until("saved", () => since(t0) === 1);
+    assert.ok(!(await pg.isVisible("#b-conflicts")), "no conflict");
+    assert.equal(fileAtTip().tokens["--brand-accent"], "#123456"); assert.equal(fileAtTip().text["title-sub"], "Mine");
+    console.log("  remote change during pending edits: merged live, committed with no conflict ✓");
+
+    // the same keys changed on both sides: shown, settled per key (keep theirs / keep mine), committed
+    await edit([["text", "title-sub", "Mine again"], ["text", "title-eb", "My hello"]]);
+    await remote((v) => { v.text["title-sub"] = "Theirs"; v.text["title-eb"] = "Their hello"; });
+    await until("conflicts shown", () => pg.isVisible("#b-conflicts"), 15000);
+    assert.equal(await pg.locator(".b-cf").count(), 2);
+    assert.match(await pg.textContent("#b-conflicts"), /text title-sub.*keep mine "Mine again".*keep theirs "Theirs"/s);
+    assert.match(await status(), /to decide below/);
+    t0 = tipOf();
+    await pg.check('.b-cf:has-text("title-sub") input[value="theirs"]');       // title-eb: the default, keep mine
+    await pg.click("#b-cf-save");
+    await until("settled and committed", () => since(t0) === 1);
+    assert.equal(fileAtTip().text["title-sub"], "Theirs"); assert.equal(fileAtTip().text["title-eb"], "My hello");
+    assert.ok(!(await pg.isVisible("#b-conflicts")));
+    await until("Saved", async () => (await status()) === "Saved");
+    console.log("  same-key conflict: shown, settled (theirs / mine), committed ✓");
+
+    // edits on elements that no longer exist: flagged in the inspector, removable
+    await remote((v) => { v.text["gone-element"] = "x"; v.timing["features:gone-too"] = 0.5; });
+    await pg.reload(); sf = await loaded(pg);
+    await until("flagged", () => sf.evaluate(() => /No longer applies · 2/.test(document.getElementById("scrubline-insp").textContent)), 15000);
+    await sf.click('[data-drop-key="gone-element"]'); await sf.click('[data-drop-key="features:gone-too"]');
+    await until("2 unsaved", async () => /^2 unsaved changes/.test(await status()), 5000);
+    t0 = tipOf(); await pg.click("#b-savenow"); await until("saved", () => since(t0) === 1);
+    assert.ok(!("gone-element" in fileAtTip().text) && !("features:gone-too" in fileAtTip().timing));
+    assert.ok(!(await sf.evaluate(() => /No longer applies/.test(document.getElementById("scrubline-insp").textContent))));
+    console.log("  edits on removed elements: flagged \"no longer applies\", removed ✓");
+
+    // the cap: still editing, but a commit lands at most maxwait after the first pending edit (3 s here; 10 min live)
+    await pg.goto(link("&idle=600&maxwait=3")); sf = await loaded(pg);
+    t0 = tipOf(); let committedWhileEditing = false;
+    for (let i = 0; i < 8; i++) { await edit([["timing", "features:feat-card-board", 0.1 * (i + 1)]]); await sleep(700); if (since(t0) > 0 && i < 7) committedWhileEditing = true; }
+    assert.ok(committedWhileEditing, "the cap committed while the user kept editing");
+    await until("second batch at the cap", () => since(t0) === 2, 8000);
+    console.log("  10-minute cap: committed while still editing ✓");
+    await c11.close();
   }
 
   assert.deepEqual(errors, [], "no page errors");
