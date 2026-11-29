@@ -28,7 +28,7 @@ const config = `window.SCRUBLINE_HOSTED = Object.freeze(${JSON.stringify({ pairs
 
 // broker origin
 put("index.html", read("hosted", "broker.html"));
-copy("hosted/broker.js", "broker.js"); copy("hosted/dashboard.js", "dashboard.js"); copy("hosted/broker.css", "broker.css"); put("config.js", config);
+copy("hosted/broker.js", "broker.js"); copy("hosted/dashboard.js", "dashboard.js"); copy("src/merge-core.js", "merge-core.js"); copy("hosted/broker.css", "broker.css"); put("config.js", config);
 put("auth/callback.html", read("hosted", "callback.html")); copy("hosted/callback.js", "auth/callback.js");
 
 // scenes origin

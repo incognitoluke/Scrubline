@@ -6,7 +6,7 @@
 //   gh.raw     raw.githubusercontent.com: /<owner>/<name>/<ref>/<path>, honours Range, answers preflights 403, exposes
 //              no headers to scripts (as the real one does)
 //   gh.requests / gh.rawRequests   logs: { method, path, auth, status, range }
-//   gh.setPrivate(bool) · gh.setRemaining(n, { auth }) · gh.setInstalled(bool) · gh.oauth (codes, exchanges, attempts, refreshes)
+//   gh.setPrivate(bool) · gh.setRemaining(n, { auth }) · gh.setInstalled(bool) · gh.failWrites(bool) · gh.oauth (codes, exchanges, attempts, refreshes)
 //   An App token ("ghu_…") can't see a private repo while the App isn't installed on it (setInstalled(false)), as on GitHub.
 //   Dashboard: GET /user/installations (App tokens only; a PAT gets 403, as on GitHub), /user/installations/{id}/repositories,
 //   /user/repos, /repos/{o}/{r}/branches, POST /repos/{o}/{r}/git/refs.
@@ -180,6 +180,7 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
         }
         if (req.method === "PUT") {
           if (!authed) return send(401, { message: "Requires authentication" });
+          if (state.failWrites) return send(503, { message: "Service unavailable (test)" });
           const v = JSON.parse(await readBody(req)); pin();
           const branch = v.branch || defaultBranch, parent = resolve("refs/heads/" + branch);
           if (!parent) return send(404, { message: "Branch not found" });
@@ -230,6 +231,7 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
     url: `http://localhost:${api.address().port}`, raw: `http://localhost:${raw.address().port}`, requests, rawRequests, oauth,
     setPrivate: (v) => { state.private = !!v; },
     setInstalled: (v) => { state.installed = !!v; },
+    failWrites: (v) => { state.failWrites = !!v; },                         // contents PUTs answer 503 (a save that can't land)
     setRemaining: (n, { auth = false } = {}) => { state.remaining[auth ? "auth" : "anon"] = n; },
     close: () => Promise.all([api, raw].map((s) => new Promise((ok) => { s.closeAllConnections?.(); s.close(() => ok()); }))),
   };

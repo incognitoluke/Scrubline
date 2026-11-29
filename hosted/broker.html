@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/broker.css">
   <!-- The broker: holds the GitHub token and runs no project code. The studio runs in the iframe, on the scenes origin. -->
   <script src="/config.js"></script>
+  <script src="/merge-core.js" type="module"></script>
   <script src="/dashboard.js" defer></script>
   <script src="/broker.js" defer></script>
 </head>
@@ -17,11 +18,14 @@
     <a class="b-back" id="b-back" href="/" hidden>← Projects</a>
     <span class="b-repo" id="b-repo"></span>
     <span class="b-live" id="b-live"></span>
+    <span class="b-save" id="b-savestate" role="status" hidden></span>
+    <button class="b-btn" id="b-savenow" type="button" hidden>Save now</button>
     <button class="b-btn" id="b-refresh" type="button" title="Check GitHub for new commits now">Refresh</button>
     <button class="b-btn b-account" id="b-account" type="button">Sign in</button>
   </header>
   <div class="b-install" id="b-install" hidden></div>
   <div class="b-installed" id="b-installed" role="status" hidden></div>
+  <div class="b-conflicts" id="b-conflicts" hidden></div>
   <div class="b-menu" id="b-menu" hidden>
     <p class="b-who" id="b-who" hidden></p>
     <div class="b-signin" id="b-signin">

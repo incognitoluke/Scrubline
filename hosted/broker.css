@@ -75,3 +75,15 @@ a.d-add { display: inline-flex; align-items: center; text-decoration: none; }
 .d-empty { color: var(--mute); }
 #d-open-go { margin-top: 8px; }
 @media (max-width: 640px) { .b-repo { display: none; } .b-bar { gap: 8px; } .d h1 { margin-top: 4vh; } }
+
+/* studio edits waiting to be committed (the broker holds them; see "Studio edits" in broker.js) */
+.b-save { font: 11.5px var(--mono); color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.b-save.ok { color: var(--ok); } .b-save.pending, .b-save.busy { color: var(--fg); } .b-save.warn { color: var(--warn); } .b-save.err { color: #ff8a8a; }
+.b-save-note { color: var(--mute); }
+.b-conflicts { padding: 10px 12px; background: #2a1e00; border-bottom: 1px solid var(--line); display: grid; gap: 8px; max-height: 45vh; overflow-y: auto; }
+.b-conflicts p { margin: 0; color: var(--warn); }
+.b-cf { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+.b-cf-k { font: 600 12px var(--mono); min-width: 200px; overflow-wrap: anywhere; }
+.b-cf label { display: inline-flex; gap: 6px; align-items: center; min-height: 36px; cursor: pointer; }
+.b-cf code { font: 12px var(--mono); color: var(--fg); overflow-wrap: anywhere; }
+@media (max-width: 640px) { .b-save-note { display: none; } }

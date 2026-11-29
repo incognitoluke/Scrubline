@@ -277,9 +277,22 @@
         for (const p of r.style) if (p.startsWith("--") && /^#[0-9a-f]{3,8}$/i.test(r.style.getPropertyValue(p).trim())) out.add(p); }
     return [...out].slice(0, 12);
   }
+  /** Edits whose element isn't in this format any more (Claude renamed or removed it): shown, so they can be removed. */
+  function staleOverrides() {
+    const o = S.overrides || {}, out = [];
+    const has = (id, scene) => (scene ? S.mounts.filter((m) => m.cid === scene).map((m) => m.el) : [stage]).some((r) => r && r.querySelector("#" + CSS.escape(id)));
+    for (const id of Object.keys(o.text || {})) if (!has(id)) out.push({ bucket: "text", key: id, label: "text · " + id });
+    for (const id of Object.keys(o.styles || {})) if (!has(id)) out.push({ bucket: "styles", key: id, label: "colour · " + id });
+    for (const k of Object.keys(o.timing || {})) { const i = k.indexOf(":"), sc = k.slice(0, i), id = k.slice(i + 1); if (i < 1 || !id || !has(id, sc)) out.push({ bucket: "timing", key: k, label: "timing · " + k }); }
+    return out;
+  }
   function renderInspector() {
     const box = $("scrubline-insp"); const ly = allLayers().find((l) => l.key === S.sel);
     let h = "";
+    const stale = staleOverrides();
+    if (stale.length) h += `<div class="scrubline-field scrubline-stale"><label>No longer applies · ${stale.length}</label>
+      <p class="scrubline-sub">These edits point at elements that aren't in this cut any more (renamed or removed). They do nothing; remove them to tidy up.</p>
+      <ul class="scrubline-files">${stale.map((x) => `<li><span>${esc(x.label)}</span> <button class="scrubline-link" type="button" data-drop-ovr="${esc(x.bucket)}" data-drop-key="${esc(x.key)}">remove</button></li>`).join("")}</ul></div>`;
     if (ly) {
       const segs = ly.segs.map(([a, d]) => `${a.toFixed(2)}–${(a + d).toFixed(2)}s`);
       h += `<div><div class="scrubline-h">${esc(ly.id)}</div><div class="scrubline-sub"><span class="scrubline-tag">${ly.kind}</span> in <b>${esc(ly.scene)}</b></div></div>
@@ -319,6 +332,7 @@
     box.querySelectorAll("[data-token]").forEach((inp) => inp.addEventListener("input", () => { (S.overrides.tokens ||= {})[inp.dataset.token] = inp.value; saveOverrides(); }));
     box.querySelectorAll("[data-reset-text]").forEach((b) => b.addEventListener("click", () => { delete S.overrides.text[b.dataset.resetText]; saveOverrides(); renderInspector(); renderTimeline(); }));
     box.querySelectorAll("[data-reset-color]").forEach((b) => b.addEventListener("click", () => { delete S.overrides.styles[b.dataset.resetColor]; saveOverrides(); renderInspector(); renderTimeline(); }));
+    box.querySelectorAll("[data-drop-ovr]").forEach((b) => b.addEventListener("click", () => { delete (S.overrides[b.dataset.dropOvr] || {})[b.dataset.dropKey]; applyOverrides(); applyTiming(); saveOverrides(); renderInspector(); renderTimeline(); }));
     box.querySelectorAll("[data-reset-token]").forEach((b) => b.addEventListener("click", () => { delete S.overrides.tokens[b.dataset.resetToken]; saveOverrides(); renderInspector(); }));
     const ask = $("scrubline-ask"); if (ask) ask.addEventListener("click", () => { const r = ly.el?.getBoundingClientRect(), f = frame.getBoundingClientRect();
       openCompose(r && r.width ? (r.left + r.width / 2 - f.left) / S.k : S.fmt.width / 2, r && r.width ? (r.top + r.height / 2 - f.top) / S.k : S.fmt.height / 2, ly.id); });

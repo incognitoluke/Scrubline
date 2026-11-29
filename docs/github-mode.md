@@ -83,11 +83,50 @@ come from the broker's own link, never from a message. Anything not in this tabl
 | `read { kind }` | `comments` or `overrides` at the branch tip |
 | `comment.add { t, format, scene, x, y, target, text }` | append a comment (id and author set by the broker) |
 | `comment.update { id, status?, reply? }` | resolve / reopen / reply |
-| `overrides.put { value }` | replace `overrides.json` (shape and sizes validated) |
+| `overrides.put { value }` | the studio's whole `overrides.json` (shape and sizes validated): **held** as a draft, not committed; see "Studio edits" |
 
 Writes go only to `<project>/.scrubline/comments.json` and `<project>/overrides.json` on the pinned branch, through the
-contents API (`PUT` with the blob sha; on `409`/`422` it re-reads, re-applies and retries), at most 20 a minute. The
-broker pushes two events into the frame: `{ event: "head", sha }` when the branch moves, and `{ event: "live", on }`.
+contents API (`PUT` with the blob sha; on `409`/`422` it re-reads, re-applies and retries). Comments commit at once (at
+most 20 a minute); studio edits are batched (below). The broker pushes two events into the frame:
+`{ event: "head", sha }` when the branch moves, and `{ event: "live", on }`.
+
+### Studio edits: held, then committed in batches
+
+A text, colour, token or timing tweak used to be a commit of its own, so a review session left dozens of tiny commits
+(a scripted 12-edit session: 12 commits before, 1 after). Now the broker holds them:
+
+- **Pending.** `overrides.put` updates a draft and returns at once; the studio shows the edit live as before. The draft
+  is `{ base, baseSha, mine, firstAt, lastAt, conflicts, resolve }`: `base` is `overrides.json` as the studio last saw
+  it on GitHub (not a fresh read at the first edit, so a change Claude made since the page loaded isn't mistaken for the
+  user reverting it), `mine` the studio's whole object. It's saved on every change in the broker origin's
+  `localStorage`, keyed by repo, branch and project, and never on the scenes origin. Reopening the same session restores
+  it and shows it as unsaved.
+- **When it commits** (one commit per batch): after **3 minutes** with no edits; at most **10 minutes** after the first
+  pending edit, even while the user keeps editing; on **Save now**; before a **comment** or a reply is posted (so Claude
+  sees the comment and the edits together); before **sign-out**; and before **← Projects** (switching project or branch).
+  Hiding the tab tries a normal save; closing it sends one `keepalive` PUT against the last known tip (if that fails,
+  for example because the branch moved, the draft is still there next time). The two durations are `SAVE` in
+  `hosted/broker.js`; on localhost, `idle=` and `maxwait=` (seconds) override them for tests.
+- **Status** in the bar: "Saved", "3 unsaved changes · saving in 2:41 · Claude can't see these yet", "Saving…",
+  "Couldn't save" with **Retry**, or "… to decide below" for a conflict. Claude reads the branch, so it can't see
+  anything unsaved.
+- **Commit message**: a summary and the full list, e.g. `Scrubline studio: 4 edits (text title-w1; color title-w1;
+  token --brand-accent; timing features:feat-card-board)`, then one line per edit with its old and new value.
+
+**Conflicts.** The longer edits wait, the likelier Claude or another reviewer changes `overrides.json` meanwhile.
+
+- Before committing, the broker re-reads the file at the branch tip and merges three ways, key by key: `base`, the tip,
+  and `mine`. A key only the user changed takes the user's value; a key only the other side changed is kept; a key both
+  changed to different values is a conflict. The merge is `mergeOverrides` in `src/merge-core.js`, the same function the
+  git merge driver (`src/merge-json.mjs`) uses for Claude's clone; the browser loads it as `/merge-core.js`.
+- A conflict is never settled silently: a panel under the bar lists each one (for example `text title-sub`) with
+  **keep mine** (the default) and **keep theirs**, and **Save with these choices** commits. Until then the timers wait.
+- While edits are pending, a new `overrides.json` on GitHub (seen by the poller) is merged into the live view at once,
+  with the user's pending values on top, so the studio never shows a stale state; clashes found then are kept for the
+  panel.
+- The final `PUT` keeps the `409`/`422` retry: it re-reads, merges again and retries.
+- Edits whose element is gone from the project (Claude renamed or removed it) are listed in the inspector as **No longer
+  applies**, each with **remove**, instead of failing silently.
 
 The scenes origin can still do what any repo code could do with the repo itself: read the repo's files (it's the
 repo's code) and, if the viewer is signed in, add comments and overrides on this branch through the API above. It
@@ -244,7 +283,11 @@ ignored, so a crafted link can't point the token at another server.
   dashboard at phone size: the signed-out landing (no API calls), sign-in back to the dashboard, the repo list from
   installations with search, caching and Refresh, a repo with no project, finding the project with its size and length,
   escaped branch names, the warning on main, "Start a review branch" creating `scrubline/video` and opening the studio
-  on it, ← Projects, recent sessions, and a pasted token (`/user/repos`, owner/name, reusing the review branch).
+  on it, ← Projects, recent sessions, and a pasted token (`/user/repos`, owner/name, reusing the review branch); and
+  batched studio edits: four edits giving one commit after the idle timer (with the summary message), Save now, a
+  comment committing pending edits first, the save on leaving (keepalive), a draft surviving a reload when that save
+  fails (and never on the scenes origin), a remote change merged live with no conflict, a two-key conflict settled
+  per key and committed, edits on removed elements flagged and removed, and the 10-minute cap committing mid-edit.
   `SCRUBLINE_SHOTS=<dir>` saves the dashboard's views as screenshots.
 
 ## Later
