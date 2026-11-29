@@ -1,25 +1,43 @@
 #!/usr/bin/env node
-// Build the hosted studio (GitHub mode) into a static folder: the same UI, with the GitHub adapter and service worker.
+// Build the hosted studio (GitHub mode, docs/github-mode.md) into a static folder.
 //
-//   node tools/stage_hosted.mjs [OUT_DIR]        (default _site/)  ->  deploy OUT_DIR to any static HTTPS host
+//   node tools/stage_hosted.mjs [OUT_DIR]        (default _site/; vercel.json runs this on every deploy)
 //
-// The page is opened with ?repo=<owner>/<name>&branch=<branch>&project=<folder>; see docs/github-mode.md.
-// .github/workflows/pages.yml runs this and deploys to GitHub Pages.
+//   OUT/index.html, broker.js, broker.css      the broker: the link people open; holds the token; runs no project code
+//   OUT/auth/callback.html, callback.js        GitHub sign-in callback (broker origin)
+//   OUT/scenes/index.html, scenes.js, sw.js,   the studio + the project's code, in a sandboxed iframe on the scenes
+//              app.js, app.css                 origin; never sees the token
+//   OUT/config.js, OUT/scenes/config.js        origin pairs (hosted/origins.json) and the GitHub App's public client id
+//
+// Build environment: GITHUB_APP_CLIENT_ID and GITHUB_APP_SLUG (both public) turn on "Sign in with GitHub"; without
+// them the studio offers the pasted-token sign-in only (self-hosting).
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const out = path.resolve(process.argv[2] || path.join(ROOT, "_site"));
-fs.rmSync(out, { recursive: true, force: true });
-fs.mkdirSync(out, { recursive: true });
-for (const f of ["app.js", "app.css", "github.js", "sw.js"]) fs.copyFileSync(path.join(ROOT, "public", f), path.join(out, f));
+const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), "utf8");
+const put = (rel, body) => { const f = path.join(out, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); };
+const copy = (from, rel) => put(rel, fs.readFileSync(path.join(ROOT, from)));
 
-const page = fs.readFileSync(path.join(ROOT, "public", "index.html"), "utf8");
+fs.rmSync(out, { recursive: true, force: true });
+const { pairs } = JSON.parse(read("hosted", "origins.json"));
+const config = `window.SCRUBLINE_HOSTED = Object.freeze(${JSON.stringify({ pairs, clientId: process.env.GITHUB_APP_CLIENT_ID || "", appSlug: process.env.GITHUB_APP_SLUG || "" })});\n`;
+
+// broker origin
+put("index.html", read("hosted", "broker.html"));
+copy("hosted/broker.js", "broker.js"); copy("hosted/broker.css", "broker.css"); put("config.js", config);
+put("auth/callback.html", read("hosted", "callback.html")); copy("hosted/callback.js", "auth/callback.js");
+
+// scenes origin
+for (const [from, to] of [["public/app.js", "app.js"], ["public/app.css", "app.css"], ["hosted/scenes.js", "scenes.js"], ["hosted/sw.js", "sw.js"]]) copy(from, "scenes/" + to);
+put("scenes/config.js", config);
+const page = read("public", "index.html");
 const body = page.match(/<body>([\s\S]*)<\/body>/)[1];
 const APP = '<script src="/studio/app.js"></script>';
 if (!body.includes(APP)) throw new Error("public/index.html no longer loads " + APP + "; update tools/stage_hosted.mjs");
-fs.writeFileSync(path.join(out, "index.html"), `<!doctype html>
+put("scenes/index.html", `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -27,10 +45,11 @@ fs.writeFileSync(path.join(out, "index.html"), `<!doctype html>
   <meta name="referrer" content="no-referrer">
   <title>Scrubline Studio</title>
   <link rel="stylesheet" href="app.css" data-scrubline-ui>
-  <!-- Hosted studio: github.js reads the project from GitHub, sets <base> to it (served by sw.js), then loads app.js. -->
+  <!-- Scenes origin: scenes.js asks the broker (the parent page) for the project, points <base> at it (served by sw.js),
+       then loads app.js. Nothing here ever holds a GitHub token. -->
+  <script src="config.js"></script>
 </head>
-<body>${body.replace(APP, '<script src="github.js"></script>')}</body>
+<body>${body.replace(APP, '<script src="scenes.js"></script>')}</body>
 </html>
 `);
-fs.writeFileSync(path.join(out, ".nojekyll"), "");
 console.log(`hosted studio -> ${out}`);

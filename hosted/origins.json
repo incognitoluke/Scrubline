@@ -1,0 +1,7 @@
+{
+  "//": "The hosted studio's origin pairs. broker = the link people open (holds the GitHub token, runs no project code); scenes = the studio UI and the project's own code, in a sandboxed iframe (never sees the token). vercel.json's host rules must match this file (test/github-mode.mjs checks).",
+  "pairs": [
+    { "broker": "https://scrubline.video", "scenes": "https://scenes.scrubline.video" },
+    { "broker": "https://scrubline-ten.vercel.app", "scenes": "https://scrubline-scenes.vercel.app" }
+  ]
+}

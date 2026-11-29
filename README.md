@@ -54,18 +54,25 @@ The plugin has no npm dependencies. Node 20+ and `git` are all it needs. To grab
 
 When Claude Code isn't on your computer, a localhost studio can't reach you. In GitHub mode the branch on GitHub is the meeting point instead (full spec: [`docs/github-mode.md`](docs/github-mode.md)):
 
-- `scrubline_open` (GitHub mode is its default when `CLAUDE_CODE_REMOTE=true`; or pass `mode: "github"`) stays on the session's branch, pushes it, and returns a link to the **hosted studio**: `https://incognitoluke.github.io/Scrubline/?repo=owner/name&branch=…&project=…`.
-- The hosted studio is a static page. It reads the project from that branch through the GitHub API, and a service worker serves the project's files, so the film plays exactly as it does locally. It follows the branch: when Claude pushes, it reloads on the new commit.
-- Viewing a public repo needs nothing. To comment or edit (and to open a private repo), press **Sign in** and paste a [fine-grained token](https://github.com/settings/personal-access-tokens/new) with *Contents: Read and write* on that repo. It stays in your browser and is only sent to GitHub. Each comment, reply and edit is a commit on the branch.
+- `scrubline_open` (GitHub mode is its default when `CLAUDE_CODE_REMOTE=true`; or pass `mode: "github"`) stays on the session's branch, pushes it, and returns a link to the **hosted studio**: `https://scrubline.video/?repo=owner/name&branch=…&project=…`.
+- The hosted studio is static pages on Vercel. It reads the project from that branch on GitHub, and a service worker serves the project's files, so the film plays exactly as it does locally. It follows the branch: when Claude pushes, it reloads on the new commit, downloading only the files that changed.
+- **Your GitHub sign-in never meets the project's code.** The page you open (`scrubline.video`) holds the token and runs nothing from the repo; the studio and the project's scenes run in a sandboxed frame on a second origin (`scenes.scrubline.video`) that asks the page for files and can only write comments and studio edits on this branch.
+- Viewing a public repo needs nothing (it updates when you come back to the tab or press **Refresh**, since GitHub allows 60 requests an hour without signing in). To comment, edit, get live updates or open a private repo, press **Sign in** → **Sign in with GitHub** (the first time, GitHub asks which repositories the Scrubline app may use). A pasted [fine-grained token](https://github.com/settings/personal-access-tokens/new) (*Contents: Read and write*) works too. Each comment, reply and edit is a commit on the branch.
 - Claude's tools pull those commits in before reading (keeping Claude's uncommitted work), push replies right away, and `scrubline_checkpoint` pushes by default. Concurrent comments merge by id (a small git merge driver), not as conflicts.
 - The studio shows committed, pushed work only. Uncommitted edits stay in the cloud session until a checkpoint.
 
-**Set up the hosted studio once:** in this repo's Settings → Pages, set *Source* to **GitHub Actions**. `.github/workflows/pages.yml` then deploys `public/` on every push to `main`. To host it elsewhere, run `npm run build:hosted` (→ `_site/`), put that folder on any HTTPS static host, and point Claude at it with `SCRUBLINE_STUDIO_URL`.
+**Hosting.** `vercel.json` builds `_site/` with `node tools/stage_hosted.mjs` and serves it, with the sign-in function in `api/github/token.js`. Each broker/scenes pair in `hosted/origins.json` is two domains on the one Vercel project (`scrubline.video` + `scenes.scrubline.video`, and `scrubline-ten.vercel.app` + `scrubline-scenes.vercel.app` until the custom domain is live). Sign-in needs a GitHub App and three Vercel environment variables: see [`docs/github-mode.md`](docs/github-mode.md#sign-in-a-github-app) and the setup list below. To self-host elsewhere, change `hosted/origins.json` and `vercel.json` to your two hosts, deploy, and point Claude at the broker with `SCRUBLINE_STUDIO_URL`; without a GitHub App, the studio offers the pasted-token sign-in only.
+
+**One-time setup (Vercel + GitHub):**
+
+1. Vercel → the project → *Settings → Domains*: add `scrubline.video` and `scenes.scrubline.video` (and, for before DNS is live, `scrubline-scenes.vercel.app`).
+2. GitHub → *Settings → Developer settings → GitHub Apps → New GitHub App*: callback URLs `https://scrubline.video/auth/callback.html` and `https://scrubline-ten.vercel.app/auth/callback.html`; *Expire user authorization tokens* on; *Request user authorization (OAuth) during installation* on; webhook off; repository permissions *Contents: Read and write* and *Metadata: Read-only*; any account may install it. Then generate a client secret.
+3. Vercel → *Settings → Environment Variables* (Production): `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_SLUG` (the App's URL name). Redeploy.
 
 | Variable | Default | |
 |---|---|---|
 | `SCRUBLINE_MODE` | `github` in cloud sessions, else `local` | default `mode` for `scrubline_open` |
-| `SCRUBLINE_STUDIO_URL` | `https://incognitoluke.github.io/Scrubline/` | where the hosted studio lives |
+| `SCRUBLINE_STUDIO_URL` | `https://scrubline.video/` | where the hosted studio (its broker page) lives |
 
 ### Without Claude
 
@@ -186,13 +193,16 @@ src/studio.mjs        studio server (overrides, comments, assets, live reload, b
 src/git.mjs           git helpers (branch, state, checkpoint, push, clone, github-mode sync)
 src/merge-json.mjs    merge driver for comments.json / overrides.json (github mode)
 src/server.mjs        `npm start`: a standalone studio
-public/               the studio UI (index.html, app.js, app.css); github.js + sw.js for the hosted studio
+public/               the studio UI (index.html, app.js, app.css)
+hosted/               the hosted studio: broker (broker.*, callback.*), scenes side (scenes.js, sw.js), origins.json
+api/github/token.js   the hosted studio's sign-in function (GitHub App code exchange; Vercel)
+vercel.json           Vercel build, host rules and security headers
 tools/overrides.py    apply overrides.json to composition HTML (for generators)
 tools/bake.py         bake overrides into a render-ready copy of a project
 tools/stage_demo.py   package a static, hostable demo
 tools/stage_hosted.mjs build the hosted studio (GitHub mode) into _site/
 test/mcp-smoke.mjs    end-to-end session test, local mode, using the official MCP client
-test/github-mode.mjs  end-to-end github mode: MCP + hosted studio in Chromium + test/fake-github.mjs
+test/github-mode.mjs  end-to-end github mode: MCP + hosted studio in Chromium + test/fake-github.mjs + test/hosted-server.mjs
 examples/northstar-launch/   sample project
 ```
 
@@ -204,7 +214,7 @@ examples/northstar-launch/   sample project
 - Scripted values (3D cameras, counters) show as one layer and can't be dragged yet.
 - One person at a time; the last write wins. Comments are a JSON file in the project, so they're versioned with it.
 - The studio follows the working tree, so it shows whatever branch is checked out. Don't switch branches in that checkout during a session; use a separate clone or worktree for other work.
-- Local mode's studio runs where Claude Code runs. Cloud sessions use GitHub mode instead, which only shows pushed commits and needs a GitHub token to comment.
+- Local mode's studio runs where Claude Code runs. Cloud sessions use GitHub mode instead, which only shows pushed commits and needs a GitHub sign-in to comment.
 - `scrubline_frame` needs Playwright, and Chromium with WebGL for 3D scenes.
 - Some static hosts refuse `.glb` 3D models or block `data:` URLs. Serve models in a format your host allows.
 

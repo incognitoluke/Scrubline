@@ -1,15 +1,25 @@
-// A stand-in for the GitHub REST API, backed by a bare git repository: just the endpoints the hosted studio uses.
-// For tests only (test/github-mode.mjs). Any bearer token is accepted and maps to the login "reviewer".
+// A stand-in for GitHub, backed by a bare git repository: just what the hosted studio and its sign-in use.
+// For tests only (test/github-mode.mjs).
 //
-//   const gh = await fakeGitHub({ bare: "/path/origin.git", owner: "example", name: "film", port: 0 });
-//   gh.url  -> http://localhost:<port>       gh.requests -> [{ method, path, auth }]       await gh.close()
+//   const gh = await fakeGitHub({ bare, owner, name });
+//   gh.url     the REST API (api.github.com) and the OAuth pages (github.com/login/oauth/...)
+//   gh.raw     raw.githubusercontent.com: /<owner>/<name>/<ref>/<path>, honours Range, answers preflights 403, exposes
+//              no headers to scripts (as the real one does)
+//   gh.requests / gh.rawRequests   logs: { method, path, auth, status, range }
+//   gh.setPrivate(bool) · gh.setRemaining(n, { auth }) · gh.oauth (codes, refreshes)
+//
+// Tokens: "ghu_…" (from the OAuth exchange), "github_pat_…" and "test-token" are accepted, all as the login "reviewer".
+// Rate limit: 60 an hour without a token, 5000 with; a 304 doesn't count when authorized (as on GitHub).
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 
-export async function fakeGitHub({ bare, owner, name, defaultBranch = "main", port = 0 }) {
+export const CLIENT = { id: "Iv1.testclient", secret: "test-secret", slug: "scrubline-test" };
+
+export async function fakeGitHub({ bare, owner, name, defaultBranch = "main" }) {
   const git = (args, { input, env, buffer } = {}) => {
     const out = execFileSync("git", args, { cwd: bare, input, env: { ...process.env, ...env }, maxBuffer: 64 << 20, stdio: ["pipe", "pipe", "pipe"] });
     return buffer ? out : out.toString("utf8").replace(/\n$/, "");
@@ -18,77 +28,123 @@ export async function fakeGitHub({ bare, owner, name, defaultBranch = "main", po
   const resolve = (ref) => tryGit(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
   const html = `https://github.com/${owner}/${name}`;
   const commitJSON = (sha) => {
-    const [subject, an, ad, cd] = git(["log", "-1", "--format=%B%x00%an%x00%aI%x00%cI", sha]).split("\0");
-    return { sha, html_url: `${html}/commit/${sha}`, commit: { message: subject.trim(), author: { name: an, date: ad }, committer: { date: cd } } };
+    const [msg, an, ad, cd] = git(["log", "-1", "--format=%B%x00%an%x00%aI%x00%cI", sha]).split("\0");
+    return { sha, html_url: `${html}/commit/${sha}`, commit: { message: msg.trim(), author: { name: an, date: ad }, committer: { date: cd } } };
   };
-  const requests = [];
+  const state = { private: false, remaining: { anon: 60, auth: 5000 }, reset: Math.floor(Date.now() / 1000) + 3600 };
+  const tokens = new Set(["test-token"]);
+  const validToken = (t) => tokens.has(t) || /^github_pat_/.test(t);
+  const oauth = { codes: new Map(), exchanges: [], refreshes: [] };
+  const requests = [], rawRequests = [];
   const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept, If-None-Match, X-GitHub-Api-Version",
-                 "Access-Control-Allow-Methods": "GET, PUT, OPTIONS", "Access-Control-Expose-Headers": "ETag" };
-  const send = (res, code, body, headers = {}) => {
-    const raw = Buffer.isBuffer(body) || typeof body === "string";
-    res.writeHead(code, { ...CORS, "Content-Type": raw ? "application/octet-stream" : "application/json", "Cache-Control": "no-store", ...headers });
-    res.end(raw ? body : JSON.stringify(body));
-  };
-  const readBody = (req) => new Promise((ok) => { let s = ""; req.on("data", (c) => (s += c)); req.on("end", () => ok(s ? JSON.parse(s) : {})); });
+                 "Access-Control-Allow-Methods": "GET, PUT, OPTIONS",
+                 "Access-Control-Expose-Headers": "ETag, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, X-RateLimit-Used" };
+  const readBody = (req) => new Promise((ok) => { let s = ""; req.on("data", (c) => (s += c)); req.on("end", () => ok(s)); });
+  const blobAt = (ref, file) => { const sha = resolve(ref); return sha && tryGit(["rev-parse", "--verify", "--quiet", `${sha}:${file}`]); };
 
-  const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, "http://x"), auth = String(req.headers.authorization || "");
-    requests.push({ method: req.method, path: url.pathname + url.search, auth: !!auth });
-    if (req.method === "OPTIONS") return send(res, 204, "");
+  // ------------------------------------------------------------------ api.github.com (+ github.com/login/oauth)
+  const api = http.createServer(async (req, res) => {
+    const url = new URL(req.url, "http://x");
+    const bearer = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+    const authed = !!bearer && validToken(bearer);
+    const entry = { method: req.method, path: url.pathname + url.search, auth: !!bearer, status: 0 };
+    if (req.method !== "OPTIONS") requests.push(entry);
+    const send = (code, body, headers = {}) => {
+      entry.status = code;
+      const raw = Buffer.isBuffer(body) || typeof body === "string";
+      const rl = {};
+      if (!url.pathname.startsWith("/login/")) {
+        const k = authed ? "auth" : "anon";
+        if (!(authed && code === 304) && req.method !== "OPTIONS") state.remaining[k] = Math.max(0, state.remaining[k] - 1);
+        Object.assign(rl, { "X-RateLimit-Limit": authed ? "5000" : "60", "X-RateLimit-Remaining": String(state.remaining[k]), "X-RateLimit-Reset": String(state.reset) });
+      }
+      res.writeHead(code, { ...CORS, ...rl, "Content-Type": raw ? "application/octet-stream" : "application/json", "Cache-Control": "no-store", ...headers });
+      res.end(code === 304 ? undefined : raw ? body : JSON.stringify(body));
+    };
+    if (req.method === "OPTIONS") { res.writeHead(204, CORS); return res.end(); }
     try {
-      if (url.pathname === "/user") return auth ? send(res, 200, { login: "reviewer" }) : send(res, 401, { message: "Requires authentication" });
+      // OAuth (github.com): authorize redirects straight back with a code; the exchange checks the secret and PKCE
+      if (url.pathname === "/login/oauth/authorize") {
+        const q = url.searchParams;
+        if (q.get("client_id") !== CLIENT.id) return send(400, "bad client_id", { "Content-Type": "text/plain" });
+        const code = "code_" + crypto.randomBytes(6).toString("hex");
+        oauth.codes.set(code, { challenge: q.get("code_challenge"), method: q.get("code_challenge_method"), redirect: q.get("redirect_uri") });
+        const back = new URL(q.get("redirect_uri")); back.searchParams.set("code", code); back.searchParams.set("state", q.get("state"));
+        res.writeHead(302, { Location: back.href }); return res.end();
+      }
+      if (url.pathname === "/login/oauth/access_token" && req.method === "POST") {
+        const f = new URLSearchParams(await readBody(req));
+        if (f.get("client_id") !== CLIENT.id || f.get("client_secret") !== CLIENT.secret) return send(200, { error: "incorrect_client_credentials" });
+        const issue = (expires) => { const t = "ghu_" + crypto.randomBytes(8).toString("hex"), r = "ghr_" + crypto.randomBytes(8).toString("hex"); tokens.add(t); return { access_token: t, expires_in: expires, refresh_token: r, refresh_token_expires_in: 15897600, token_type: "bearer", scope: "" }; };
+        if (f.get("grant_type") === "refresh_token") { oauth.refreshes.push(f.get("refresh_token")); return send(200, issue(28800)); }
+        const c = oauth.codes.get(f.get("code")); oauth.codes.delete(f.get("code"));
+        if (!c || c.redirect !== f.get("redirect_uri")) return send(200, { error: "bad_verification_code" });
+        const verifier = f.get("code_verifier") || "";
+        const ok = c.method === "S256" && crypto.createHash("sha256").update(verifier).digest("base64url") === c.challenge;
+        if (!ok) return send(200, { error: "invalid_grant", error_description: "PKCE verification failed" });
+        oauth.exchanges.push({ code: f.get("code") });
+        return send(200, issue(30));                                   // expires at once (< 60 s): the broker must refresh it
+      }
+
+      if (bearer && !authed) return send(401, { message: "Bad credentials" });
+      if (url.pathname === "/user") return authed ? send(200, { login: "reviewer" }) : send(401, { message: "Requires authentication" });
       const pre = `/repos/${owner}/${name}`;
-      if (!url.pathname.startsWith(pre)) return send(res, 404, { message: "Not Found" });
+      if (!url.pathname.startsWith(pre)) return send(404, { message: "Not Found" });
+      if (state.private && !authed) return send(404, { message: "Not Found" });
+      if ((authed ? state.remaining.auth : state.remaining.anon) <= 0) return send(403, { message: "API rate limit exceeded" });
       const p = decodeURIComponent(url.pathname.slice(pre.length));
       const accept = String(req.headers.accept || "");
-      if (p === "") return send(res, 200, { full_name: `${owner}/${name}`, default_branch: defaultBranch, private: false });
+      if (p === "") return send(200, { full_name: `${owner}/${name}`, default_branch: defaultBranch, private: state.private });
 
       let m;
       if ((m = p.match(/^\/commits\/(.+)$/))) {
         const sha = resolve(m[1]);
-        if (!sha) return send(res, 422, { message: "No commit found for SHA: " + m[1] });
+        if (!sha) return send(422, { message: "No commit found for SHA: " + m[1] });
         const etag = `"${sha}"`;
-        if (req.headers["if-none-match"] === etag) return send(res, 304, "", { ETag: etag });
-        if (accept.includes("vnd.github.sha")) return send(res, 200, sha, { ETag: etag, "Content-Type": "text/plain" });
-        return send(res, 200, commitJSON(sha), { ETag: etag });
+        if (req.headers["if-none-match"] === etag) return send(304, "", { ETag: etag });
+        if (accept.includes("vnd.github.sha")) return send(200, sha, { ETag: etag, "Content-Type": "text/plain" });
+        return send(200, commitJSON(sha), { ETag: etag });
       }
       if (p === "/commits") {
         const sha = resolve(url.searchParams.get("sha") || defaultBranch);
-        const n = +(url.searchParams.get("per_page") || 30);
-        return send(res, 200, git(["rev-list", "-n", String(n), sha]).split("\n").filter(Boolean).map(commitJSON));
+        return send(200, git(["rev-list", "-n", url.searchParams.get("per_page") || "30", sha]).split("\n").filter(Boolean).map(commitJSON));
       }
       if ((m = p.match(/^\/git\/trees\/(.+)$/))) {
         const out = git(["ls-tree", "-r", "-l", "--full-tree", m[1]]);
         const tree = out.split("\n").filter(Boolean).map((l) => { const [meta, file] = l.split("\t"); const [, type, sha, size] = meta.split(/\s+/); return { path: file, type, sha, size: +size || 0 }; });
-        return send(res, 200, { sha: m[1], tree, truncated: false });
+        return send(200, { sha: m[1], tree, truncated: false });
+      }
+      if ((m = p.match(/^\/git\/blobs\/([0-9a-f]{40})$/))) {
+        const data = tryGit(["cat-file", "blob", m[1]], { buffer: true });
+        if (!data) return send(404, { message: "Not Found" });
+        return accept.includes("vnd.github.raw") ? send(200, data) : send(200, { sha: m[1], encoding: "base64", content: data.toString("base64"), size: data.length });
       }
       if ((m = p.match(/^\/compare\/(.+)\.\.\.(.+)$/))) {
         const a = resolve(m[1]), b = resolve(m[2]);
-        if (!a || !b) return send(res, 404, { message: "Not Found" });
+        if (!a || !b) return send(404, { message: "Not Found" });
         const base = git(["merge-base", a, b]);
         const status = a === b ? "identical" : base === a ? "ahead" : base === b ? "behind" : "diverged";
         const commits = git(["rev-list", "--reverse", `${a}..${b}`]).split("\n").filter(Boolean).map(commitJSON);
         const files = git(["diff", "--name-only", base, b]).split("\n").filter(Boolean).map((filename) => ({ filename }));
-        return send(res, 200, { status, ahead_by: commits.length, commits, files });
+        return send(200, { status, ahead_by: commits.length, commits, files });
       }
       if ((m = p.match(/^\/contents\/(.+)$/))) {
         const file = m[1];
         if (req.method === "GET") {
-          const ref = url.searchParams.get("ref") || defaultBranch, sha = resolve(ref);
-          const blob = sha && tryGit(["rev-parse", "--verify", "--quiet", `${sha}:${file}`]);
-          if (!blob) return send(res, 404, { message: "Not Found" });
+          const blob = blobAt(url.searchParams.get("ref") || defaultBranch, file);
+          if (!blob) return send(404, { message: "Not Found" });
           const data = git(["cat-file", "blob", blob], { buffer: true });
-          if (accept.includes("vnd.github.raw")) return send(res, 200, data);
-          return send(res, 200, { type: "file", path: file, sha: blob, encoding: "base64", content: data.toString("base64") });
+          if (accept.includes("vnd.github.raw")) return send(200, data);
+          return send(200, { type: "file", path: file, sha: blob, encoding: "base64", content: data.toString("base64") });
         }
         if (req.method === "PUT") {
-          if (!auth) return send(res, 401, { message: "Requires authentication" });
-          const v = await readBody(req);
+          if (!authed) return send(401, { message: "Requires authentication" });
+          const v = JSON.parse(await readBody(req));
           const branch = v.branch || defaultBranch, parent = resolve("refs/heads/" + branch);
-          if (!parent) return send(res, 404, { message: "Branch not found" });
+          if (!parent) return send(404, { message: "Branch not found" });
           const cur = tryGit(["rev-parse", "--verify", "--quiet", `${parent}:${file}`]);
-          if (cur && v.sha !== cur) return send(res, 409, { message: `${file} does not match ${v.sha}` });
-          if (!cur && v.sha) return send(res, 422, { message: "sha wasn't supplied correctly" });
+          if (cur && v.sha !== cur) return send(409, { message: `${file} does not match ${v.sha}` });
+          if (!cur && v.sha) return send(422, { message: "sha wasn't supplied correctly" });
           const blob = git(["hash-object", "-w", "--stdin"], { input: Buffer.from(v.content, "base64") });
           const idx = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "fakegh-")), "index");
           const env = { GIT_INDEX_FILE: idx };
@@ -98,13 +154,40 @@ export async function fakeGitHub({ bare, owner, name, defaultBranch = "main", po
           fs.rmSync(path.dirname(idx), { recursive: true, force: true });
           const commit = git(["commit-tree", tree, "-p", parent, "-m", v.message || `Update ${file}`],
             { env: { GIT_AUTHOR_NAME: "reviewer", GIT_AUTHOR_EMAIL: "reviewer@example.com", GIT_COMMITTER_NAME: "GitHub", GIT_COMMITTER_EMAIL: "noreply@github.com" } });
-          if (tryGit(["update-ref", "refs/heads/" + branch, commit, parent]) === null) return send(res, 409, { message: "Branch moved" });
-          return send(res, 200, { content: { path: file, sha: blob }, commit: { sha: commit, html_url: `${html}/commit/${commit}` } });
+          if (tryGit(["update-ref", "refs/heads/" + branch, commit, parent]) === null) return send(409, { message: "Branch moved" });
+          return send(200, { content: { path: file, sha: blob }, commit: { sha: commit, html_url: `${html}/commit/${commit}` } });
         }
       }
-      return send(res, 404, { message: "Not Found" });
-    } catch (e) { return send(res, 500, { message: String(e.message || e) }); }
+      return send(404, { message: "Not Found" });
+    } catch (e) { return send(500, { message: String(e.message || e) }); }
   });
-  await new Promise((ok) => server.listen(port, "127.0.0.1", ok));
-  return { url: `http://localhost:${server.address().port}`, requests, close: () => new Promise((ok) => { server.closeAllConnections?.(); server.close(() => ok()); }) };
+
+  // ------------------------------------------------------------------ raw.githubusercontent.com
+  const raw = http.createServer((req, res) => {
+    const url = new URL(req.url, "http://x");
+    const entry = { method: req.method, path: url.pathname, range: req.headers.range || null, auth: !!req.headers.authorization, status: 0 };
+    rawRequests.push(entry);
+    const done = (code, body, headers = {}) => { entry.status = code; res.writeHead(code, { "Access-Control-Allow-Origin": "*", ...headers }); res.end(body); };
+    if (req.method === "OPTIONS") return done(403, "");                 // raw refuses every preflight (Authorization, or Range where it's preflighted)
+    const parts = url.pathname.split("/").slice(1).map(decodeURIComponent);
+    const [o, n, ref, ...rest] = parts;
+    if (o !== owner || n !== name || state.private) return done(404, "404: Not Found");
+    const blob = blobAt(ref, rest.join("/"));
+    if (!blob) return done(404, "404: Not Found");
+    const data = git(["cat-file", "blob", blob], { buffer: true });
+    const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || "");
+    if (m) {
+      const a = m[1] === "" ? Math.max(0, data.length - +m[2]) : +m[1], z = m[1] === "" || m[2] === "" ? data.length - 1 : Math.min(+m[2], data.length - 1);
+      return done(206, data.subarray(a, z + 1), { "Content-Range": `bytes ${a}-${z}/${data.length}`, "Accept-Ranges": "bytes", "Content-Type": "application/octet-stream" });
+    }
+    return done(200, data, { "Accept-Ranges": "bytes", "Content-Type": "application/octet-stream" });
+  });
+
+  await Promise.all([api, raw].map((s) => new Promise((ok) => s.listen(0, "127.0.0.1", ok))));
+  return {
+    url: `http://localhost:${api.address().port}`, raw: `http://localhost:${raw.address().port}`, requests, rawRequests, oauth,
+    setPrivate: (v) => { state.private = !!v; },
+    setRemaining: (n, { auth = false } = {}) => { state.remaining[auth ? "auth" : "anon"] = n; },
+    close: () => Promise.all([api, raw].map((s) => new Promise((ok) => { s.closeAllConnections?.(); s.close(() => ok()); }))),
+  };
 }

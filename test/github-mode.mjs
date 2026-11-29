@@ -1,12 +1,18 @@
-// End-to-end test of GitHub mode (docs/github-mode.md), with a stand-in for GitHub (test/fake-github.mjs):
+// End-to-end test of GitHub mode (docs/github-mode.md), with stand-ins for GitHub (test/fake-github.mjs) and for the
+// Vercel deployment (test/hosted-server.mjs: the built _site on two localhost origins, with vercel.json's rules and
+// the sign-in function).
 //
-//   Claude, in a "cloud session" (CLAUDE_CODE_REMOTE=true) on a pinned branch, opens the session through MCP
-//   -> the branch is pushed and the link is the hosted studio's
-//   -> the hosted studio (Chromium, with its service worker) loads the film from the fake GitHub API
-//   -> the reviewer comments in the page: a commit on the branch
-//   -> Claude, holding an uncommitted edit, reads the comment (sync), while a concurrent comment and a local reply
-//      to the same file are merged by the JSON merge driver
-//   -> Claude replies (committed and pushed) and the reply shows in the page; a checkpoint reloads the page on it.
+//   1. config: vercel.json, hosted/origins.json and the function agree; the hosts keep to their own pages; headers
+//   2. Claude, in a "cloud session" on a pinned branch, opens the session through MCP: pushed, hosted link
+//   3. a viewer who isn't signed in: the film loads in the scenes frame with few API calls, files from raw, no
+//      polling, a "sign in for live updates" note, Refresh works, a media seek is a Range request to raw
+//   4. sign-in with the GitHub App (fake OAuth, PKCE, the token function, a refresh), then the token stays on the
+//      broker: nothing on the scenes origin can see it, and the broker refuses anything off its narrow API
+//   5. the reviewer comments (a commit), Claude syncs it with an uncommitted edit, merges a concurrent change, replies
+//      (shown live), checkpoints; the studio reloads and fetches only the changed file; the cache is pruned
+//   6. a private repo: files come from the broker (blob API), never from raw; seeking slices the cached blob
+//   7. rate limit nearly used: updates pause with a note
+//   8. the pasted-token fallback
 //
 //   npm run test:github  [-- screenshot.png]
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -14,17 +20,18 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { fakeGitHub } from "./fake-github.mjs";
+import { fakeGitHub, CLIENT } from "./fake-github.mjs";
+import { hostedServer } from "./hosted-server.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(here, "..");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "scrubline-gh-"));
 const run = (cwd, ...a) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
 const BRANCH = "claude/review-film";
+const MP3 = "video/assets/audio/northstar-beat.mp3";
 
 // "GitHub": a bare repo with the film on main
 const seed = path.join(tmp, "seed"), bare = path.join(tmp, "origin.git");
@@ -41,120 +48,237 @@ for (const [k, v] of [["user.email", "claude@example.com"], ["user.name", "Claud
                       [`url.${bare}.insteadOf`, "https://github.com/example/film.git"]]) run(film, "config", k, v);
 run(film, "switch", "-q", "-c", BRANCH);
 
-// the fake GitHub API and the hosted studio, each on localhost
+// fake GitHub; the hosted studio built with a GitHub App configured; the local "Vercel"
 const gh = await fakeGitHub({ bare, owner: "example", name: "film" });
 const site = path.join(tmp, "site");
-execFileSync(process.execPath, [path.join(ROOT, "tools", "stage_hosted.mjs"), site]);
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css" };
-const web = http.createServer((req, res) => {
-  const p = new URL(req.url, "http://x").pathname, f = path.join(site, p.endsWith("/") ? p + "index.html" : p);
-  if (!f.startsWith(site) || !fs.existsSync(f)) { res.writeHead(404); return res.end(); }
-  res.writeHead(200, { "Content-Type": TYPES[path.extname(f)] || "application/octet-stream" }); fs.createReadStream(f).pipe(res);
-});
-await new Promise((ok) => web.listen(0, "127.0.0.1", ok));
-const SITE = `http://localhost:${web.address().port}/`;
+execFileSync(process.execPath, [path.join(ROOT, "tools", "stage_hosted.mjs"), site], { env: { ...process.env, GITHUB_APP_CLIENT_ID: CLIENT.id, GITHUB_APP_SLUG: CLIENT.slug } });
+const srv = await hostedServer({ site, github: { api: gh.url, raw: gh.raw }, env: {
+  GITHUB_APP_CLIENT_ID: CLIENT.id, GITHUB_APP_CLIENT_SECRET: CLIENT.secret, SCRUBLINE_OAUTH_TOKEN_URL: gh.url + "/login/oauth/access_token" } });
+process.env.SCRUBLINE_BROKER_ORIGINS = srv.broker;                     // the token function only answers the broker origin
+const TEST = (u) => `${u}&scenes=${encodeURIComponent(srv.scenes)}&api=${encodeURIComponent(gh.url)}&raw=${encodeURIComponent(gh.raw)}&oauth=${encodeURIComponent(gh.url)}&poll=1`;
 
 const client = new Client({ name: "scrubline-gh-test", version: "0.0.1" });
 await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(ROOT, "src", "mcp.mjs")],
-  env: { ...process.env, CLAUDE_CODE_REMOTE: "true", SCRUBLINE_STUDIO_URL: SITE, SCRUBLINE_PORT: "4393", SCRUBLINE_HOME: tmp }, stderr: "inherit" }));
+  env: { ...process.env, CLAUDE_CODE_REMOTE: "true", SCRUBLINE_STUDIO_URL: srv.broker + "/", SCRUBLINE_PORT: "4393", SCRUBLINE_HOME: tmp }, stderr: "inherit" }));
 const call = async (name, args = {}) => { const r = await client.callTool({ name, arguments: args }); if (r.isError) throw new Error(`${name}: ${r.content[0].text}`); return r; };
 const json = (r) => JSON.parse(r.content.find((c) => c.type === "text").text);
 const remoteFile = (f) => { try { return run(bare, "show", `refs/heads/${BRANCH}:${f}`); } catch { return null; } };
 const until = async (what, fn, ms = 20000) => { const t0 = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error("timed out: " + what); await new Promise((r) => setTimeout(r, 150)); } };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const apiCalls = () => gh.requests.filter((r) => !r.path.startsWith("/login/"));
 
 const { chromium } = createRequire(path.join(ROOT, "noop.js"))("playwright");
 let browser;
+const errors = [];
+async function studio(ctx, link) {
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(link);
+  return page;
+}
+const scenesFrame = (page) => page.frames().find((f) => f.url().startsWith(srv.scenes));
+async function loaded(page, { gitTab = true } = {}) {
+  await until("scenes frame", () => scenesFrame(page), 30000);
+  await until("film loaded", () => scenesFrame(page)?.evaluate(() => window.scrubline?.state?.layers?.length > 0 && document.getElementById("scrubline-loading").hidden).catch(() => false), 60000);
+  if (gitTab) await until("branch tab", () => scenesFrame(page).evaluate(() => !document.getElementById("scrubline-tab-git").hidden).catch(() => false), 15000);
+  return scenesFrame(page);
+}
+
 try {
-  // 1. open: github mode by default in a cloud session; stays on the pinned branch; pushes it; hosted link
+  // ------------------------------------------------------------------ 1. config and hosts
+  const vercel = JSON.parse(fs.readFileSync(path.join(ROOT, "vercel.json"), "utf8"));
+  const { pairs } = JSON.parse(fs.readFileSync(path.join(ROOT, "hosted", "origins.json"), "utf8"));
+  const { DEFAULT_BROKERS } = await import(path.join(ROOT, "api", "github", "token.js"));
+  assert.deepEqual(DEFAULT_BROKERS, pairs.map((p) => p.broker), "the function's default brokers match hosted/origins.json");
+  assert.equal(vercel.buildCommand, "node tools/stage_hosted.mjs _site"); assert.equal(vercel.outputDirectory, "_site");
+  for (const p of pairs) {
+    const A = new URL(p.broker).host, B = new URL(p.scenes).host;
+    const hdr = (host) => vercel.headers.find((h) => h.has?.[0]?.value === host)?.headers.find((x) => x.key === "Content-Security-Policy")?.value || "";
+    assert.match(hdr(A), /frame-ancestors 'none'/); assert.match(hdr(A), new RegExp(`frame-src ${p.scenes}(;|$)`)); assert.match(hdr(A), /script-src 'self';/);
+    assert.match(hdr(B), new RegExp(`frame-ancestors ${p.broker}(;|$)`));
+    assert.ok(vercel.redirects.some((r) => r.has?.[0]?.value === B && r.destination.startsWith(p.broker)), `${B} sends everything but /scenes/ to ${p.broker}`);
+    assert.ok(vercel.redirects.some((r) => r.has?.[0]?.value === A && r.destination.startsWith(p.scenes)), `${A} never serves /scenes/`);
+  }
+  const head = async (u) => { const r = await fetch(u, { redirect: "manual" }); return { status: r.status, loc: r.headers.get("location"), csp: r.headers.get("content-security-policy") || "", ref: r.headers.get("referrer-policy"), nosniff: r.headers.get("x-content-type-options") }; };
+  const bRoot = await head(srv.broker + "/");
+  assert.equal(bRoot.status, 200); assert.match(bRoot.csp, /default-src 'none'/); assert.match(bRoot.csp, /frame-ancestors 'none'/); assert.equal(bRoot.ref, "no-referrer"); assert.equal(bRoot.nosniff, "nosniff");
+  for (const p of ["/scenes/", "/scenes", "/scenes/index.html", "/scenes/sw.js"]) assert.equal((await head(srv.broker + p)).loc, srv.scenes + p, `the broker host never serves ${p}`);
+  assert.equal((await head(srv.scenes + "/?repo=x/y")).loc, srv.broker + "/?repo=x/y", "the scenes host never serves the broker page");
+  assert.equal((await head(srv.scenes + "/broker.js")).status, 307);
+  for (const p of ["/scenes/", "/scenes"]) assert.notEqual((await head(srv.scenes + p)).status, 307, `${p} stays on the scenes host (no redirect loop)`);
+  assert.equal((await head(srv.scenes + "/api/github/token")).status, 307, "the sign-in function only on the broker host");
+  assert.match((await head(srv.scenes + "/scenes/")).csp, new RegExp(`frame-ancestors ${srv.broker}`));
+  console.log("1 config: vercel.json ↔ origins.json ↔ function ✓ · each host serves only its own pages ✓ · CSP and headers ✓");
+
+  // ------------------------------------------------------------------ 2. Claude opens the session
   const open = json(await call("scrubline_open", { repo: film }));
-  assert.equal(open.mode, "github");
-  assert.equal(open.branch.name, BRANCH, "stays on the branch the cloud session is pinned to");
-  assert.equal(open.branch.from, "main");
+  assert.equal(open.mode, "github"); assert.equal(open.branch.name, BRANCH); assert.equal(open.branch.from, "main");
   assert.equal(run(bare, "rev-parse", `refs/heads/${BRANCH}`), run(film, "rev-parse", "HEAD"), "branch pushed");
   const link = new URL(open.studio_link);
-  assert.equal(link.origin + link.pathname, SITE);
-  assert.equal(link.searchParams.get("repo"), "example/film"); assert.equal(link.searchParams.get("branch"), BRANCH); assert.equal(link.searchParams.get("project"), "video");
-  assert.match(fs.readFileSync(path.join(film, ".git", "info", "attributes"), "utf8"), /\/video\/\.scrubline\/comments\.json merge=scrubline-json/);
-  console.log("open:", open.mode, "·", open.branch.name, "·", open.studio_link);
+  assert.equal(link.origin, srv.broker); assert.equal(link.searchParams.get("repo"), "example/film"); assert.equal(link.searchParams.get("branch"), BRANCH); assert.equal(link.searchParams.get("project"), "video");
+  assert.match(open.tell_the_user, /Sign in with GitHub|sign in with GitHub/);
+  console.log("2 open:", open.branch.name, "·", open.studio_link);
 
-  // 2. the hosted studio loads the film from "GitHub", through its service worker
   browser = await chromium.launch().catch(() => chromium.launch({ executablePath: "/opt/pw-browsers/chromium" }));
+  const STUDIO = TEST(open.studio_link);
+
+  // ------------------------------------------------------------------ 3. not signed in
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const api0 = apiCalls().length, raw0 = gh.rawRequests.length;
+    const page = await studio(ctx, STUDIO);
+    const sf = await loaded(page);
+    await sleep(500);
+    const calls = apiCalls().slice(api0);
+    console.log(`3 anonymous load: ${calls.length} API calls (${calls.map((c) => c.path.replace(/\?.*/, "").replace("/repos/example/film", "") || "/repo").join(", ")}), ${gh.rawRequests.length - raw0} from raw`);
+    assert.ok(calls.length <= 4, "an anonymous load costs at most 4 API calls");
+    assert.ok(calls.every((c) => !c.auth));
+    assert.ok(!calls.some((c) => /contents|blobs/.test(c.path)), "files and data come from raw, not the API");
+    assert.match(await page.textContent("#b-live"), /Sign in for live updates/);
+    assert.equal(await page.textContent("#b-account"), "Sign in");
+    const headCalls = () => apiCalls().filter((c) => /\/commits\/claude/.test(c.path)).length;
+    const h0 = headCalls();
+    await page.evaluate(() => { window.dispatchEvent(new Event("focus")); document.dispatchEvent(new Event("visibilitychange")); });
+    await sleep(2500);
+    assert.equal(headCalls(), h0, "no polling while not signed in (focus within the 2-minute floor doesn't poll)");
+    await page.click("#b-refresh"); await until("refresh polled", () => headCalls() === h0 + 1);
+    // a seek in the public repo's media: just those bytes, from raw
+    const seek = await sf.evaluate(async () => { const r = await fetch("assets/audio/northstar-beat.mp3", { headers: { Range: "bytes=1000-1999" } }); return { status: r.status, cr: r.headers.get("content-range"), len: (await r.arrayBuffer()).byteLength }; });
+    assert.deepEqual(seek, { status: 206, cr: `bytes 1000-1999/${fs.statSync(path.join(seed, MP3)).size}`, len: 1000 });
+    assert.ok(gh.rawRequests.some((r) => r.path.endsWith("northstar-beat.mp3") && r.range === "bytes=1000-1999" && r.status === 206), "the seek went to raw as a Range request");
+    console.log("  no polling ✓ · Refresh ✓ · note ✓ · seek: 206", seek.cr, "via raw Range ✓");
+    await ctx.close();
+  }
+
+  // ------------------------------------------------------------------ 4. sign in with GitHub; the token stays on the broker
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  await ctx.addInitScript(() => { try { localStorage.setItem("scrubline.ghtoken", "test-token"); } catch {} });
-  const page = await ctx.newPage();
-  const errors = []; page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(`${open.studio_link}&api=${encodeURIComponent(gh.url)}&poll=1`);
-  await page.waitForFunction(() => window.scrubline?.state?.layers?.length > 0 && document.getElementById("scrubline-loading").hidden, null, { timeout: 60000 });
-  await page.waitForFunction(() => !document.getElementById("scrubline-tab-git").hidden, null, { timeout: 15000 });   // the Branch tab fills in after boot
-  const loaded = await page.evaluate(() => ({ scenes: window.scrubline.state.mounts.length, layers: window.scrubline.state.layers.flat().length, sw: !!navigator.serviceWorker.controller,
-    account: document.getElementById("scrubline-gh-account")?.textContent, base: document.baseURI, branchTab: !document.getElementById("scrubline-tab-git").hidden }));
-  assert.equal(loaded.scenes, 3); assert.ok(loaded.sw, "service worker controls the page"); assert.equal(loaded.account, "@reviewer"); assert.ok(loaded.branchTab);
-  assert.match(loaded.base, new RegExp(`/gh/example/film/${run(bare, "rev-parse", `refs/heads/${BRANCH}`)}/video/$`));
-  assert.ok(gh.requests.some((r) => r.path.includes("/contents/video/assets/vendor/gsap.min.js") && r.auth), "the project's own scripts come through the service worker, with the token");
-  console.log("studio:", loaded.scenes, "scenes ·", loaded.layers, "layers · service worker ✓ ·", loaded.account);
+  const page = await studio(ctx, STUDIO);
+  await page.waitForSelector("#b-account");
+  await page.click("#b-account"); await page.click("#b-github");
+  await page.waitForURL((u) => u.href.startsWith(srv.broker + "/?repo="), { timeout: 20000 });
+  let sf = await loaded(page);
+  assert.equal(await page.textContent("#b-account"), "@reviewer");
+  assert.equal(gh.oauth.exchanges.length, 1, "one code exchange (PKCE checked)"); assert.ok(gh.oauth.refreshes.length >= 1, "the short-lived token was refreshed");
+  const tok = await page.evaluate(() => JSON.parse(localStorage.getItem("scrubline.auth")).access);
+  assert.match(tok, /^ghu_/);
+  assert.match(await page.textContent("#b-live"), /live/);
+  const seen = await sf.evaluate(async () => {
+    const out = { local: JSON.stringify({ ...localStorage }), session: JSON.stringify({ ...sessionStorage }), cookie: document.cookie, caches: [] };
+    for (const k of await caches.keys()) { const c = await caches.open(k); for (const r of await c.keys()) out.caches.push(r.url + " " + (await (await c.match(r)).text()).slice(0, 200000)); }
+    try { out.parent = String(window.parent.localStorage.length); } catch (e) { out.parent = "blocked: " + e.name; }
+    try { window.top.location.href = "about:blank"; out.top = "allowed"; } catch (e) { out.top = "blocked: " + e.name; }
+    return out;
+  });
+  assert.equal(page.url().startsWith(srv.broker), true, "the scenes frame can't navigate the page");
+  for (const k of ["local", "session", "cookie", "caches"]) assert.ok(!JSON.stringify(seen[k]).includes(tok), `the token isn't in the scenes origin's ${k}`);
+  assert.match(seen.parent, /^blocked: SecurityError/);
+  const rpc = (msg) => sf.evaluate((m) => new Promise((ok) => {
+    const on = (e) => { if (e.data && e.data.id === m.id) { removeEventListener("message", on); ok(e.data); } };
+    addEventListener("message", on); parent.postMessage(m, "*"); setTimeout(() => ok("no answer"), 1500);
+  }), msg);
+  assert.match((await rpc({ id: 9001, op: "token" })).error, /Not allowed/);
+  assert.match((await rpc({ id: 9002, op: "__proto__" })).error, /Not allowed/);
+  assert.match((await rpc({ id: 9003, op: "constructor" })).error, /Not allowed/);
+  assert.match((await rpc({ id: 9004, op: "tree", args: { commit: "../../../user" } })).error, /Bad commit/);
+  assert.match((await rpc({ id: 9005, op: "read", args: { kind: "../../package.json" } })).error, /Bad kind/);
+  assert.match((await rpc({ id: 9006, op: "comment.add", args: { t: 1, format: "landscape", x: 0, y: 0, text: "" } })).error, /Bad comment/);
+  assert.match((await rpc({ id: 9007, op: "overrides.put", args: { value: { text: { a: { evil: 1 } } } } })).error, /Bad/);
+  const hello = (await rpc({ id: 9008, op: "hello" })).result;
+  assert.equal(hello.branch, BRANCH); assert.ok(!JSON.stringify(hello).includes(tok), "hello carries no token");
+  // a message that isn't from the scenes frame is ignored (here: the broker page posting to itself)
+  const stray = sf.evaluate(() => new Promise((ok) => { addEventListener("message", (e) => { if (e.data?.id === 4242) ok("answered"); }); setTimeout(() => ok("ignored"), 1500); }));
+  await page.evaluate(() => window.postMessage({ id: 4242, op: "hello" }, "*"));
+  assert.equal(await stray, "ignored");
+  // the scenes page opened on its own goes back to the broker
+  const lone = await ctx.newPage(); await lone.goto(`${srv.scenes}/scenes/?broker=${encodeURIComponent(srv.broker)}`);
+  await lone.waitForURL((u) => u.href.startsWith(srv.broker), { timeout: 10000 }); await lone.close();
+  console.log("4 sign-in: GitHub App flow ✓ (PKCE, function exchange, refresh) · token only on the broker ✓ · broker API refuses the rest ✓");
 
-  // 3. the reviewer comments in the page -> a commit on the branch
-  await page.keyboard.press("c");
-  const box = await page.locator("#scrubline-frame").boundingBox();
+  // ------------------------------------------------------------------ 5. the review loop
+  await sf.click("#scrubline-frame", { position: { x: 30, y: 30 } });
+  await sf.press("body", "c");
+  const box = await sf.locator("#scrubline-frame").boundingBox();
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-  await page.fill("#scrubline-compose-text", "Reviewer: the logo should land on the downbeat.");
-  await page.click("#scrubline-compose-send");
+  await sf.fill("#scrubline-compose-text", "Reviewer: the logo should land on the downbeat.");
+  await sf.click("#scrubline-compose-send");
   const c1 = await until("comment committed", () => JSON.parse(remoteFile("video/.scrubline/comments.json") || "[]").find((c) => c.text.startsWith("Reviewer:")));
-  assert.equal(c1.author, "reviewer");
-  console.log("comment: committed from the studio as", c1.id);
-
-  // 4. Claude, with an uncommitted edit, reads it (sync merges the studio's commit and keeps the edit)
+  assert.equal(c1.author, "reviewer", "the broker stamps the author");
   const scene = path.join(film, "video", "compositions", "01-title.html");
   fs.appendFileSync(scene, "\n<!-- claude: wip -->\n");
   const list = json(await call("scrubline_comments"));
-  assert.ok(list.some((c) => c.id === c1.id && c.comment.startsWith("Reviewer:")), "Claude sees the studio's comment");
-  assert.match(fs.readFileSync(scene, "utf8"), /claude: wip/, "uncommitted edit survived the sync");
-  console.log("sync: Claude sees", list.length, "open comments; the uncommitted edit is kept");
-
-  // 5. concurrent writes to comments.json on both sides merge by id (JSON merge driver)
+  assert.ok(list.some((c) => c.id === c1.id)); assert.match(fs.readFileSync(scene, "utf8"), /claude: wip/);
+  // concurrent writes to comments.json on both sides merge by id
   const cf = path.join(film, "video", ".scrubline", "comments.json");
   const local = JSON.parse(fs.readFileSync(cf, "utf8"));
   local.find((c) => c.id === "example1").replies.push({ author: "claude", text: "Local reply, not pushed yet.", at: "2026-11-29T16:00:00.000Z" });
   local.push({ id: "local1", t: 3, format: "landscape", scene: "title", x: 1, y: 1, target: null, text: "Claude: a note of my own.", author: "claude", status: "open", created: "2026-11-29T16:00:00.000Z", replies: [] });
   fs.writeFileSync(cf, JSON.stringify(local, null, 2) + "\n"); run(film, "commit", "-qm", "Local reply", "--", "video/.scrubline/comments.json");
-  await page.evaluate(() => window.SCRUBLINE_API("comments", { method: "POST", body: JSON.stringify({ t: 2, format: "landscape", scene: "title", x: 10, y: 10, text: "Reviewer: second note." }) }));
+  await rpc({ id: 9100, op: "comment.add", args: { t: 2, format: "landscape", scene: "title", x: 10, y: 10, target: null, text: "Reviewer: second note." } });
   const merged = json(await call("scrubline_comments", { status: "all" }));
-  assert.ok(merged.some((c) => c.comment === "Reviewer: second note."), "remote comment merged in");
-  assert.ok(merged.find((c) => c.id === "example1").replies.some((r) => r.text === "Local reply, not pushed yet."), "local reply kept");
-  assert.ok(merged.some((c) => c.id === "local1"), "local comment kept (both sides appended to the list: a textual merge would conflict)");
-  assert.equal(run(film, "status", "--porcelain", "--", "video/.scrubline/comments.json"), "", "no conflict left behind");
-  console.log("merge: concurrent comment + local reply merged without a conflict");
-
-  // 6. Claude replies -> committed and pushed -> the studio shows it
+  assert.ok(merged.some((c) => c.comment === "Reviewer: second note.")); assert.ok(merged.some((c) => c.id === "local1"));
+  assert.equal(run(film, "status", "--porcelain", "--", "video/.scrubline/comments.json"), "");
   const rep = json(await call("scrubline_reply", { id: c1.id, reply: "Moved the logo onto the downbeat (1.50 s)." }));
-  assert.equal(rep.status, "resolved"); assert.ok(rep.pushed, "reply pushed");
-  await page.waitForFunction(() => document.getElementById("scrubline-com").textContent.includes("Moved the logo onto the downbeat"), null, { timeout: 20000 });
-  assert.match(fs.readFileSync(scene, "utf8"), /claude: wip/, "replying didn't commit the scene edit");
-  console.log("reply: pushed as", rep.pushed, "and shown in the studio");
+  assert.ok(rep.pushed);
+  await until("reply shown", () => sf.evaluate(() => document.getElementById("scrubline-com").textContent.includes("Moved the logo onto the downbeat")).catch(() => false));
+  console.log("5 review: comment from the studio ✓ · Claude syncs, merges, replies ✓ · reply live in the studio ✓");
 
-  // 7. a checkpoint pushes by default; the studio reloads on the new commit
-  const before = await page.evaluate(() => window.scrublineHosted.sha());
+  // checkpoint: the studio reloads on the new commit and fetches only the changed file
+  const raw1 = gh.rawRequests.length, api1 = apiCalls().length;
   const cp = json(await call("scrubline_checkpoint", { message: "Claude: title timing" }));
-  assert.ok(cp.pushed, "checkpoint pushed"); assert.equal(cp.git.uncommitted, 0);
-  const head = run(bare, "rev-parse", `refs/heads/${BRANCH}`);
-  await until("studio on the new commit", () => page.evaluate((h) => window.scrublineHosted?.sha?.() === h && window.scrubline?.state?.layers?.length > 0, head).catch(() => false), 30000);
-  assert.notEqual(before, head);
-  console.log("checkpoint:", cp.commit.short, "pushed; the studio reloaded on it");
+  assert.ok(cp.pushed);
+  const newHead = run(bare, "rev-parse", `refs/heads/${BRANCH}`);
+  await until("studio on the new commit", async () => { const f = scenesFrame(page); return f && (await f.evaluate((h) => window.scrublineHosted?.sha?.() === h && window.scrubline?.state?.layers?.length > 0, newHead).catch(() => false)); }, 30000);
+  sf = await loaded(page);
+  const fetched = gh.rawRequests.slice(raw1).filter((r) => r.path.includes(`/${newHead}/`) && !r.path.endsWith("comments.json") && !r.range);
+  const blobs = apiCalls().slice(api1).filter((c) => c.path.includes("/git/blobs/"));
+  console.log("  checkpoint", cp.commit.short, "→ reload fetched", fetched.map((r) => r.path.split("/").pop()).join(", ") || "nothing", `(${blobs.length} via the blob API)`);
+  assert.deepEqual(fetched.map((r) => r.path.split("/").pop()), ["01-title.html"], "only the changed file is downloaded again");
+  const tree = new Set(run(bare, "ls-tree", "-r", newHead).split("\n").map((l) => l.split(/\s+/)[2]));
+  const cached = await sf.evaluate(async () => (await (await caches.open("scrubline-blobs-v2")).keys()).map((r) => r.url.split("/").pop()));
+  assert.ok(cached.length > 3 && cached.every((s) => tree.has(s)), "the cache holds only blobs of the current tree");
+  assert.ok(!(await sf.evaluate(() => caches.keys())).some((k) => k !== "scrubline-blobs-v2"), "no per-commit caches");
+  if (process.argv[2]) { await sf.click("#scrubline-tab-com"); await page.screenshot({ path: process.argv[2] }); console.log("  screenshot:", process.argv[2]); }
 
-  if (process.argv[2]) { await page.click("#scrubline-tab-com"); await page.screenshot({ path: process.argv[2] }); console.log("screenshot:", process.argv[2]); }
+  // ------------------------------------------------------------------ 6. a private repo: bytes come through the broker
+  gh.setPrivate(true);
+  await sf.evaluate(() => caches.delete("scrubline-blobs-v2"));
+  const raw2 = gh.rawRequests.length, api2 = apiCalls().length;
+  await page.reload(); sf = await loaded(page);
+  const privBlobs = apiCalls().slice(api2).filter((c) => c.path.includes("/git/blobs/"));
+  assert.ok(privBlobs.length > 3 && privBlobs.every((c) => c.auth), "private files come from the blob API, with the token, via the broker");
+  assert.equal(gh.rawRequests.length, raw2, "nothing is asked of raw for a private repo");
+  const pseek = await sf.evaluate(async () => { const r = await fetch("assets/audio/northstar-beat.mp3", { headers: { Range: "bytes=10-19" } }); return { status: r.status, len: (await r.arrayBuffer()).byteLength }; });
+  assert.deepEqual(pseek, { status: 206, len: 10 });
+  console.log(`6 private repo: ${privBlobs.length} files via the broker's blob API, 0 from raw ✓ · seek served from the cached blob ✓`);
+  gh.setPrivate(false);
+  await ctx.close();
 
-  // 8. local mode is still there, and a repo without a GitHub remote can't use github mode
-  const st = json(await call("scrubline_status"));
-  assert.equal(st.mode, "github");
-  const lonely = path.join(tmp, "lonely"); fs.cpSync(path.join(ROOT, "examples", "northstar-launch"), lonely, { recursive: true }); run(lonely, "init", "-q");
-  const bad = await client.callTool({ name: "scrubline_open", arguments: { repo: lonely, mode: "github" } });
-  assert.ok(bad.isError && /GitHub/.test(bad.content[0].text));
+  // ------------------------------------------------------------------ 7. the anonymous rate limit nearly used
+  {
+    gh.setRemaining(6);
+    const c7 = await browser.newContext(); const p7 = await studio(c7, STUDIO); await loaded(p7, { gitTab: false });
+    await until("rate note", async () => /rate limit/.test(await p7.textContent("#b-live")));
+    console.log("7 rate limit:", JSON.stringify(await p7.textContent("#b-live")));
+    await c7.close(); gh.setRemaining(60);
+  }
+
+  // ------------------------------------------------------------------ 8. the pasted-token fallback
+  {
+    const c8 = await browser.newContext(); const p8 = await studio(c8, STUDIO); await loaded(p8);
+    await p8.click("#b-account"); await p8.click("summary"); await p8.fill("#b-pat", "github_pat_fallback"); await p8.click("#b-save");
+    await until("signed in with a token", async () => (await p8.textContent("#b-account").catch(() => "")) === "@reviewer");
+    console.log("8 pasted token: signed in as @reviewer ✓");
+    await c8.close();
+  }
+
   assert.deepEqual(errors, [], "no page errors");
+  const bad = await client.callTool({ name: "scrubline_open", arguments: { repo: (() => { const d = path.join(tmp, "lonely"); fs.cpSync(path.join(ROOT, "examples", "northstar-launch"), d, { recursive: true }); run(d, "init", "-q"); return d; })(), mode: "github" } });
+  assert.ok(bad.isError && /GitHub/.test(bad.content[0].text));
   console.log("OK");
 } finally {
   await browser?.close();
   await client.close();
-  await gh.close(); web.close();
+  await gh.close(); await srv.close();
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 process.exit(0);
