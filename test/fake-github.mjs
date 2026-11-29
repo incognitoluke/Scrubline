@@ -9,7 +9,8 @@
 //   gh.setPrivate(bool) · gh.setRemaining(n, { auth }) · gh.setInstalled(bool) · gh.failWrites(bool) · gh.oauth (codes, exchanges, attempts, refreshes)
 //   An App token ("ghu_…") can't see a private repo while the App isn't installed on it (setInstalled(false)), as on GitHub.
 //   Dashboard: GET /user/installations (App tokens only; a PAT gets 403, as on GitHub), /user/installations/{id}/repositories,
-//   /user/repos, /repos/{o}/{r}/branches, POST /repos/{o}/{r}/git/refs.
+//   /user/repos, /repos/{o}/{r}/branches, POST /repos/{o}/{r}/git/refs, and /repos/{o}/{r}/activity (one "push" per branch,
+//   at its head commit's date, newest first: what the dashboard orders branches by).
 //
 // Tokens: "ghu_…" (from the OAuth exchange), "github_pat_…" and "test-token" are accepted, all as the login "reviewer".
 // Rate limit: 60 an hour without a token, 5000 with; a 304 doesn't count when authorized (as on GitHub).
@@ -126,6 +127,12 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
       if (p === "/branches") {
         const out = git(["for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads"]).split("\n").filter(Boolean)
           .map((l) => { const i = l.lastIndexOf(" "); return { name: l.slice(0, i), commit: { sha: l.slice(i + 1) }, protected: false }; });
+        return send(200, page(out, url));
+      }
+      if (p === "/activity") {
+        const out = git(["for-each-ref", "--format=%(refname)%00%(objectname)%00%(committerdate:iso-strict)", "refs/heads"]).split("\n").filter(Boolean)
+          .map((l, i) => { const [ref, sha, ts] = l.split("\0"); return { id: i + 1, ref, after: sha, timestamp: ts, activity_type: "push" }; })
+          .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
         return send(200, page(out, url));
       }
       if (p === "/git/refs" && req.method === "POST") {
