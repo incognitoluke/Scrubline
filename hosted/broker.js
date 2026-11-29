@@ -426,7 +426,7 @@
     const low = rate.remaining !== null && rate.limit && rate.remaining <= (G.login ? 50 : 5) && Date.now() < rate.reset;
     if (low) { el.className = "b-live off"; el.textContent = `GitHub rate limit: ${rate.remaining} left until ${clock(rate.reset)}. ${G.mode === "studio" ? "Updates paused." : "Lists may be out of date."}${G.login ? "" : " Sign in for a higher limit."}`; return; }
     if (G.mode !== "studio") { el.className = "b-live anon"; el.textContent = ""; return; }
-    if (G.login) { el.className = live ? "b-live" : "b-live off"; el.textContent = live ? "● live" : "● offline"; return; }
+    if (G.login) { el.className = live ? "b-live" : "b-live off"; el.textContent = live ? "Live" : "Offline"; return; }
     el.className = "b-live anon"; el.textContent = "Not signed in: updates when you return to this tab or press Refresh. Sign in for live updates.";
   }
   // After installing the App, GitHub sends people to /auth/callback.html with no state; callback.js brings them back

@@ -214,7 +214,7 @@ try {
   assert.equal(gh.oauth.exchanges.length, 1, "one code exchange (PKCE checked)"); assert.ok(gh.oauth.refreshes.length >= 1, "the short-lived token was refreshed");
   const tok = await page.evaluate(() => JSON.parse(localStorage.getItem("scrubline.auth")).access);
   assert.match(tok, /^ghu_/);
-  assert.match(await page.textContent("#b-live"), /live/);
+  assert.match(await page.textContent("#b-live"), /live/i);
   const seen = await sf.evaluate(async () => {
     const out = { local: JSON.stringify({ ...localStorage }), session: JSON.stringify({ ...sessionStorage }), cookie: document.cookie, caches: [] };
     for (const k of await caches.keys()) { const c = await caches.open(k); for (const r of await c.keys()) out.caches.push(r.url + " " + (await (await c.match(r)).text()).slice(0, 200000)); }

@@ -112,7 +112,7 @@
 
   // ---------------------------------------------------------------- live: the broker tells us when the branch moves
   function live(onEvent, status) {
-    const el = $("scrubline-live"); el.textContent = "● GitHub"; el.title = `${H.hello.owner}/${H.hello.name} on ${H.hello.branch}`;
+    const el = $("scrubline-live"); (el.lastElementChild || el).textContent = "GitHub"; el.title = `${H.hello.owner}/${H.hello.name} on ${H.hello.branch}`;
     listeners.add(async (m) => {
       if (m.event === "live") return status(!!m.on);
       if (m.event !== "head" || !/^[0-9a-f]{40}$/.test(m.sha) || m.sha === H.seen) return;

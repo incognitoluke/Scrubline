@@ -8,6 +8,7 @@
 //   OUT/auth/callback.html, callback.js        GitHub sign-in callback (broker origin)
 //   OUT/scenes/index.html, scenes.js, sw.js,   the studio + the project's code, in a sandboxed iframe on the scenes
 //              app.js, app.css                 origin; never sees the token
+//   OUT/fonts/, OUT/scenes/fonts/            the UI's self-hosted fonts (public/fonts)
 //   OUT/config.js, OUT/scenes/config.js        origin pairs (hosted/origins.json) and the GitHub App's public client id
 //
 // Build environment: GITHUB_APP_CLIENT_ID and GITHUB_APP_SLUG (both public) turn on "Sign in with GitHub"; without
@@ -30,6 +31,8 @@ const config = `window.SCRUBLINE_HOSTED = Object.freeze(${JSON.stringify({ pairs
 put("index.html", read("hosted", "broker.html"));
 copy("hosted/broker.js", "broker.js"); copy("hosted/dashboard.js", "dashboard.js"); copy("src/merge-core.js", "merge-core.js"); copy("hosted/broker.css", "broker.css"); put("config.js", config);
 put("auth/callback.html", read("hosted", "callback.html")); copy("hosted/callback.js", "auth/callback.js");
+// self-hosted fonts (both origins' CSP allow font-src 'self' only): broker.css and app.css load them from fonts/ beside themselves
+for (const f of fs.readdirSync(path.join(ROOT, "public", "fonts"))) { copy("public/fonts/" + f, "fonts/" + f); copy("public/fonts/" + f, "scenes/fonts/" + f); }
 
 // scenes origin
 for (const [from, to] of [["public/app.js", "app.js"], ["public/app.css", "app.css"], ["hosted/scenes.js", "scenes.js"], ["hosted/sw.js", "sw.js"]]) copy(from, "scenes/" + to);

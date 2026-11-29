@@ -6,7 +6,7 @@
   const $ = (id) => document.getElementById(id);
   const qs = new URLSearchParams(location.search);
   const FRAME_MODE = qs.has("frame");
-  const stage = $("stage"), frame = $("scrubline-frame"), view = $("scrubline-view"), tracks = $("scrubline-tl-tracks"), audio = $("scrubline-audio");
+  const stage = $("stage"), frame = $("scrubline-frame"), view = $("scrubline-stagewrap"), tracks = $("scrubline-tl-tracks"), audio = $("scrubline-audio");
   window.__timelines = window.__timelines || {};
   const S = { project: null, fmt: null, mounts: [], videos: [], beats: [], cur: 0, playing: false, clock0: 0,
               overrides: { text: {}, styles: {}, tokens: {}, timing: {} }, orig: new Map(), rt: null, comments: [], layers: [], sel: null, focus: null,
@@ -34,7 +34,15 @@
   }
   // window.SCRUBLINE_API: an adapter that stands in for the server (the hosted studio: hosted/scenes.js, which asks the broker)
   const api = (p, o = {}) => window.SCRUBLINE_API ? window.SCRUBLINE_API(p, o) : STATIC ? staticApi(p, o) : fetch("/api/" + p, { headers: { "Content-Type": "application/json" }, ...o }).then((r) => r.json());
-  const KIND_COLOR = { text: "var(--c-text)", "3d": "var(--c-3d)", fx: "var(--c-fx)", media: "var(--c-media)", shape: "var(--c-shape)" };
+  const KIND_COLOR = { text: "var(--sl-layer-text)", "3d": "var(--sl-layer-3d)", fx: "var(--sl-layer-fx)", media: "var(--sl-layer-media)", shape: "var(--sl-layer-shape)" };
+  // Theme: the editor is dark by default; light is the same tokens with other values (html.sl-light). The stage stays neutral grey either way.
+  const theme = { get() { try { return localStorage.getItem("scrubline.theme") === "light" ? "light" : "dark"; } catch { return "dark"; } },
+    apply(t) { document.documentElement.classList.toggle("sl-light", t === "light"); const b = $("scrubline-theme"); if (!b) return;
+      const label = t === "light" ? "Switch to dark theme" : "Switch to light theme"; b.setAttribute("aria-label", label); b.title = label;
+      b.innerHTML = `<i class="sl-i ${t === "light" ? "i-moon" : "i-sun"}" aria-hidden="true"></i>`; },
+    toggle() { const t = theme.get() === "light" ? "dark" : "light"; try { localStorage.setItem("scrubline.theme", t); } catch {} theme.apply(t); } };
+  theme.apply(theme.get());
+  const playBtn = (on) => { const b = $("scrubline-play"), l = on ? "Pause (Space)" : "Play (Space)"; b.innerHTML = `<i class="sl-i ${on ? "i-pause" : "i-play"}" aria-hidden="true"></i>`; b.setAttribute("aria-label", l); b.title = l; };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   if (FRAME_MODE) document.body.classList.add("frame-mode");
 
@@ -71,6 +79,7 @@
     const au = doc.querySelector("audio"); if (au) { audio.src = res(au.getAttribute("src")); S.fade = +(au.dataset.fadeOut || 0); }
     try { const bm = (au && au.getAttribute("src") || "").split("/").pop().replace(/\.\w+$/, ".json"); S.beats = (await (await fetch("beats/" + bm)).json()).beatTimes.filter((b) => b <= S.fmt.duration); } catch { S.beats = []; }
     $("scrubline-meta").textContent = `${S.fmt.width}×${S.fmt.height} · ${S.fmt.duration.toFixed(2)} s · ${S.fmt.scenes.length} scenes`;
+    $("scrubline-dur").textContent = "/ " + fmtTC(S.fmt.duration);
     for (const m of S.fmt.scenes) {
       $("scrubline-loading").textContent = "Loading " + m.cid + "…";
       const tdoc = new DOMParser().parseFromString(await (await fetch(S.fmt.base + m.src)).text(), "text/html");
@@ -94,7 +103,7 @@
     const t = qs.has("t") ? +qs.get("t") : +(ss.get("scrubline.t") || 0);
     if (FRAME_MODE) { seek(t); requestAnimationFrame(() => requestAnimationFrame(() => { window.__scrublineReady = true; })); return; }
     loadAssets(); if (!STATIC) api("git").then(renderGit).catch(() => {});
-    if (STATIC) { $("scrubline-live").textContent = "● demo · edits stay in this browser"; $("scrubline-live").classList.add("off"); } else live(); seek(t); renderTimeline(); renderInspector(); renderComments();
+    if (STATIC) { $("scrubline-live").lastElementChild.textContent = "Demo · edits stay in this browser"; $("scrubline-live").classList.add("off"); } else live(); seek(t); renderTimeline(); renderInspector(); renderComments();
   }
 
   function fit() {
@@ -207,8 +216,8 @@
     if (t >= S.fmt.duration) { seek(S.fmt.duration); pause(); return; }
     seek(t); requestAnimationFrame(loop);
   }
-  function play() { if (S.cur >= S.fmt.duration - 0.02) seek(0); S.playing = true; $("scrubline-play").textContent = "Pause"; S.clock0 = performance.now() - S.cur * 1000; try { audio.currentTime = S.cur; } catch {} audio.play().catch(() => {}); requestAnimationFrame(loop); }
-  function pause() { S.playing = false; audio.pause(); $("scrubline-play").textContent = "Play"; seek(S.cur); }
+  function play() { if (S.cur >= S.fmt.duration - 0.02) seek(0); S.playing = true; playBtn(true); S.clock0 = performance.now() - S.cur * 1000; try { audio.currentTime = S.cur; } catch {} audio.play().catch(() => {}); requestAnimationFrame(loop); }
+  function pause() { S.playing = false; audio.pause(); playBtn(false); seek(S.cur); }
   function stepBeat(dir) { if (!S.beats.length) return seek(S.cur + dir * 0.5); const i = beatAt(S.cur), on = Math.abs(S.beats[i] - S.cur) < 0.02; seek(S.beats[clamp(dir > 0 ? i + 1 : on ? i - 1 : i, 0, S.beats.length - 1)]); }
 
   // ------------------------------------------------------------ timeline
@@ -233,13 +242,13 @@
     th += "</div>";
     const L = S.layers.find((g) => g.m.cid === S.focus);
     if (L) {
-      lh += `<div class="scene-l" style="color:var(--c-mute)">${esc(L.m.cid)} · ${L.layers.length} layers${S.pinnedFocus ? " · pinned" : ""}</div>`; th += `<div class="scrubline-row-t"></div>`;
+      lh += `<div class="scene-l" style="color:var(--sl-text-tertiary)">${esc(L.m.cid)} · ${L.layers.length} layers${S.pinnedFocus ? " · pinned" : ""}</div>`; th += `<div class="scrubline-row-t"></div>`;
       for (const ly of L.layers) {
         const ov = ly.el && (ly.el.id in (S.overrides.text || {}) || ly.el.id in (S.overrides.styles || {})) ? " ✎" : "";
         const words = ly.kind === "text" && ly.el ? textOf(ly.el).slice(0, 28) : "";
         const dt = +(S.overrides.timing || {})[ly.key] || 0;
         const tmark = dt ? ` <span class="scrubline-ovr">${dt > 0 ? "+" : ""}${(dt / beatLen()).toFixed(2).replace(/\.?0+$/, "")}b</span>` : "";
-        lh += `<div data-key="${esc(ly.key)}" class="${S.sel === ly.key ? "sel" : ""}" title="${esc(ly.id)}${words ? " · " + esc(words) : ""}"><i style="background:${KIND_COLOR[ly.kind]}"></i>${esc(ly.id)}${words ? ` <span style="color:var(--c-dim)">· ${esc(words)}</span>` : ""}${ov}${tmark}</div>`;
+        lh += `<div data-key="${esc(ly.key)}" class="${S.sel === ly.key ? "sel" : ""}" title="${esc(ly.id)}${words ? " · " + esc(words) : ""}"><i style="background:${KIND_COLOR[ly.kind]}"></i>${esc(ly.id)}${words ? ` <span>· ${esc(words)}</span>` : ""}${ov}${tmark}</div>`;
         const moved = +(S.overrides.timing || {})[ly.key] ? " moved" : "", grab = isRetimable(ly) ? " grab" : "";
         th += `<div class="scrubline-row-t${S.sel === ly.key ? " sel" : ""}${moved}" data-key="${esc(ly.key)}">` +
           ly.segs.map(([a, d]) => `<div class="scrubline-bar-seg${grab}" style="left:${x(a)}px;width:${Math.max(3, x(a + d) - x(a))}px;background:${KIND_COLOR[ly.kind]}"></div>`).join("") + `</div>`;
@@ -357,7 +366,7 @@
     $("scrubline-compose").hidden = true; S.draft = null; setCommenting(false);
     S.comments = await api("comments"); renderComments(); renderTimeline(); renderPins(); showTab("com");
   }
-  function setCommenting(on) { S.commenting = on; frame.classList.toggle("commenting", on); $("scrubline-comment-mode").classList.toggle("on", on); }
+  function setCommenting(on) { S.commenting = on; frame.classList.toggle("commenting", on); $("scrubline-comment-mode").setAttribute("aria-pressed", on); }
   function renderPins() {
     const box = $("scrubline-pins"); if (!box) return;
     const mine = S.comments.filter((c) => c.format === S.fmt.id);
@@ -367,12 +376,14 @@
     const mine = S.comments.filter((c) => c.format === S.fmt.id).sort((a, b) => a.t - b.t);
     $("scrubline-open-n").textContent = mine.filter((c) => c.status === "open").length;
     const others = S.comments.length - mine.length;
+    const pinN = new Map(S.comments.filter((c) => c.format === S.fmt.id).map((c, i) => [c.id, i + 1]));   // the same numbers as the pins on the frame
     $("scrubline-com").innerHTML = (mine.length ? mine.map((c) => `<div class="scrubline-comment${c.status === "open" ? "" : " done"}">
-        <div class="scrubline-row"><button class="scrubline-link" data-goto="${c.id}">${fmtTC(c.t)} · ${esc(c.scene || "")}${c.target ? " · " + esc(c.target) : ""}</button><span class="scrubline-small">${esc(c.author)}</span></div>
+        <div class="scrubline-row"><button class="scrubline-link" data-goto="${c.id}"><span class="scrubline-pinbadge">${pinN.get(c.id)}</span>${fmtTC(c.t)} · ${esc(c.scene || "")}${c.target ? " · " + esc(c.target) : ""}</button><span class="scrubline-small">${esc(c.author)}</span></div>
         <p>${esc(c.text)}</p>
-        ${c.replies.map((r) => `<div class="scrubline-reply"><b>${esc(r.author)}</b> ${esc(r.text)}</div>`).join("")}
-        <div class="scrubline-row"><span class="scrubline-small">${c.status}</span>${c.status === "open" ? `<button class="scrubline-link" data-resolve="${c.id}">Mark resolved</button>` : `<button class="scrubline-link" data-reopen="${c.id}">Reopen</button>`}</div>
-      </div>`).join("") : `<p class="scrubline-sub">No comments yet. Press <b>+ Comment</b> (or C), click the frame where something should change, and describe it. Claude reads these through the Scrubline MCP server and replies here.</p>`)
+        ${c.replies.map((r) => `<div class="scrubline-reply${/claude/i.test(r.author) ? " claude" : ""}"><b>${esc(r.author)}</b>${esc(r.text)}</div>`).join("")}
+        <div class="scrubline-row">${c.status === "open" ? `<span class="scrubline-status open"><i class="sl-i i-pin" aria-hidden="true"></i>Open</span><button class="scrubline-btn scrubline-sm" type="button" data-resolve="${c.id}"><i class="sl-i sm i-check" aria-hidden="true"></i>Mark resolved</button>`
+          : `<span class="scrubline-status resolved"><i class="sl-i i-check" aria-hidden="true"></i>Resolved</span><button class="scrubline-btn scrubline-sm scrubline-quiet" type="button" data-reopen="${c.id}">Reopen</button>`}</div>
+      </div>`).join("") : `<p class="scrubline-sub">No comments yet. Press <b>Comment</b> (or C), click the frame where something should change, and describe it. Claude reads these through the Scrubline MCP server and replies here.</p>`)
       + (others ? `<p class="scrubline-small">${others} more on other formats.</p>` : "");
     $("scrubline-com").querySelectorAll("[data-goto]").forEach((b) => b.addEventListener("click", () => { const c = S.comments.find((x) => x.id === b.dataset.goto); seek(c.t); }));
     $("scrubline-com").querySelectorAll("[data-resolve],[data-reopen]").forEach((b) => b.addEventListener("click", async () => {
@@ -451,6 +462,7 @@
     $("scrubline-next").addEventListener("click", () => { if (S.playing) pause(); stepBeat(1); });
     $("scrubline-fit").addEventListener("click", () => { S.v0 = 0; S.v1 = S.fmt.duration; S.pinnedFocus = false; renderTimeline(); });
     $("scrubline-comment-mode").addEventListener("click", () => setCommenting(!S.commenting));
+    $("scrubline-theme").addEventListener("click", theme.toggle);
     $("scrubline-compose-cancel").addEventListener("click", () => { $("scrubline-compose").hidden = true; S.draft = null; });
     $("scrubline-compose-send").addEventListener("click", sendComment);
     $("scrubline-compose-text").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) sendComment(); e.stopPropagation(); });

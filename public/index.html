@@ -13,24 +13,37 @@
 <body>
 <div class="scrubline" id="scrubline">
   <header class="scrubline-bar">
-    <div class="scrubline-brand"><b>Scrubline</b><span id="scrubline-project">studio</span></div>
+    <span class="scrubline-brand" aria-label="Scrubline">
+      <svg class="scrubline-logo" width="20" height="20" viewBox="0 0 22 22" aria-hidden="true"><path d="M2 15v4M6 13v6M10 15v4M18 15v4" stroke="currentColor" stroke-width="1.5"/><path d="M14 4v16" stroke="#D8AE2C" stroke-width="2"/><path d="M11 2h6l-3 4z" fill="#D8AE2C"/></svg><b>Scrubline</b>
+    </span>
+    <nav class="scrubline-crumbs" aria-label="Where you are"><span class="sep">/</span><span id="scrubline-project">studio</span>
+      <button class="scrubline-git" id="scrubline-git" type="button" hidden title="The branch this session works on"></button></nav>
     <span class="scrubline-meta" id="scrubline-meta">Loading…</span>
-    <span class="scrubline-live" id="scrubline-live" title="Reloads when project files change">● live</span>
-    <button class="scrubline-git" id="scrubline-git" type="button" hidden title="The branch this session works on"></button>
-    <nav class="scrubline-formats" id="scrubline-formats" aria-label="Format"></nav>
+    <span class="scrubline-spacer"></span>
+    <span class="scrubline-live" id="scrubline-live" title="Reloads when project files change"><i class="scrubline-dot" aria-hidden="true"></i><span>Live</span></span>
+    <span class="scrubline-vr" aria-hidden="true"></span>
+    <button class="scrubline-btn scrubline-quiet scrubline-icon" id="scrubline-theme" type="button" aria-label="Switch to light theme" title="Switch to light theme"><i class="sl-i i-sun" aria-hidden="true"></i></button>
   </header>
 
   <aside class="scrubline-assets" aria-label="Assets">
-    <div class="scrubline-panel-h"><span>Assets</span><label class="scrubline-check"><input type="checkbox" id="scrubline-asset-scene" checked> this scene</label></div>
+    <div class="scrubline-panel-h"><span class="scrubline-tabl">Assets</span><label class="scrubline-check"><input type="checkbox" id="scrubline-asset-scene" checked> Used in this scene</label></div>
     <div class="scrubline-asset-grid" id="scrubline-assets"></div>
   </aside>
 
   <main class="scrubline-view" id="scrubline-view">
-    <div class="scrubline-frame" id="scrubline-frame"><div id="stage"></div><div class="scrubline-pins" id="scrubline-pins"></div></div>
-    <div class="scrubline-loading" id="scrubline-loading">Loading scenes…</div>
-    <div class="scrubline-compose" id="scrubline-compose" hidden>
-      <textarea id="scrubline-compose-text" rows="3" placeholder="What should change here?"></textarea>
-      <div class="scrubline-row"><span class="scrubline-small" id="scrubline-compose-where"></span><button class="scrubline-btn" id="scrubline-compose-cancel" type="button">Cancel</button><button class="scrubline-btn scrubline-primary" id="scrubline-compose-send" type="button">Comment</button></div>
+    <div class="scrubline-viewbar">
+      <nav class="scrubline-formats" id="scrubline-formats" aria-label="Format"></nav>
+      <button class="scrubline-btn scrubline-sm" id="scrubline-comment-mode" type="button" title="Click the frame to pin a comment (C)"><i class="sl-i sm i-pin" aria-hidden="true"></i>Comment <kbd class="scrubline-kbd">C</kbd></button>
+    </div>
+    <div class="scrubline-stagewrap" id="scrubline-stagewrap">
+      <div class="scrubline-frame" id="scrubline-frame"><div id="stage"></div><div class="scrubline-pins" id="scrubline-pins"></div></div>
+      <div class="scrubline-loading" id="scrubline-loading">Loading scenes…</div>
+      <div class="scrubline-compose" id="scrubline-compose" hidden>
+        <div class="scrubline-compose-where"><i class="sl-i sm i-pin" aria-hidden="true"></i><span class="scrubline-small" id="scrubline-compose-where"></span></div>
+        <label class="scrubline-vh" for="scrubline-compose-text">Comment</label>
+        <textarea id="scrubline-compose-text" rows="3" placeholder="What should change here?"></textarea>
+        <div class="scrubline-row"><span class="scrubline-caption">Pinned to this frame and spot</span><button class="scrubline-btn scrubline-sm scrubline-quiet" id="scrubline-compose-cancel" type="button">Cancel</button><button class="scrubline-btn scrubline-sm scrubline-primary" id="scrubline-compose-send" type="button">Comment</button></div>
+      </div>
     </div>
   </main>
 
@@ -43,13 +56,13 @@
 
   <section class="scrubline-deck" aria-label="Timeline">
     <div class="scrubline-transport">
-      <button class="scrubline-btn scrubline-primary" id="scrubline-play" type="button">Play</button>
-      <button class="scrubline-btn" id="scrubline-prev" type="button" title="Back one beat (Shift+←)">−1 beat</button>
-      <button class="scrubline-btn" id="scrubline-next" type="button" title="Forward one beat (Shift+→)">+1 beat</button>
-      <span class="scrubline-tc" id="scrubline-tc">00:00.00</span><span class="scrubline-small" id="scrubline-beat"></span>
-      <button class="scrubline-btn" id="scrubline-comment-mode" type="button" title="Click the frame to pin a comment (C)">+ Comment</button>
-      <button class="scrubline-btn" id="scrubline-fit" type="button" title="Show the whole film">Fit</button>
-      <span class="scrubline-small scrubline-hint">Space play · ←/→ frame · Shift ←/→ beat · double-click a scene to zoom · C comment</span>
+      <button class="scrubline-btn scrubline-quiet scrubline-icon" id="scrubline-prev" type="button" aria-label="Back one beat (Shift+Left)" title="Back one beat (Shift+←)"><i class="sl-i i-beat-back" aria-hidden="true"></i></button>
+      <button class="scrubline-btn scrubline-primary scrubline-play" id="scrubline-play" type="button" aria-label="Play (Space)" title="Play (Space)"><i class="sl-i i-play" aria-hidden="true"></i></button>
+      <button class="scrubline-btn scrubline-quiet scrubline-icon" id="scrubline-next" type="button" aria-label="Forward one beat (Shift+Right)" title="Forward one beat (Shift+→)"><i class="sl-i i-beat-fwd" aria-hidden="true"></i></button>
+      <span class="scrubline-tcw"><b class="scrubline-tc" id="scrubline-tc">00:00.00</b><span class="scrubline-dur" id="scrubline-dur"></span></span><span class="scrubline-small" id="scrubline-beat"></span>
+      <span class="scrubline-spacer"></span>
+      <span class="scrubline-small scrubline-hint">Space play · ←/→ frame · Shift ←/→ beat · double-click a scene to zoom</span>
+      <button class="scrubline-btn scrubline-sm scrubline-quiet" id="scrubline-fit" type="button" title="Show the whole film"><i class="sl-i sm i-fit" aria-hidden="true"></i>Fit</button>
     </div>
     <div class="scrubline-tl" id="scrubline-tl">
       <div class="scrubline-tl-labels" id="scrubline-tl-labels"></div>

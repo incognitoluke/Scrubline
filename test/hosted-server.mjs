@@ -15,7 +15,7 @@ import { createRequire } from "node:module";
 const { getTransformedRoutes } = createRequire(import.meta.url)("@vercel/routing-utils");
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" };
 
 export async function hostedServer({ site, github, env = {} }) {
   const vercel = JSON.parse(fs.readFileSync(path.join(ROOT, "vercel.json"), "utf8"));
