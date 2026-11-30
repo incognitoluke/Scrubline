@@ -275,7 +275,7 @@ try {
   assert.equal(c1.author, "reviewer", "the broker stamps the author");
   const scene = path.join(film, "video", "compositions", "01-title.html");
   fs.appendFileSync(scene, "\n<!-- claude: wip -->\n");
-  const list = json(await call("scrubline_comments"));
+  const list = json(await call("scrubline_comments", { claim: true }));   // (without units: claim them all at once)
   assert.ok(list.some((c) => c.id === c1.id)); assert.match(fs.readFileSync(scene, "utf8"), /claude: wip/);
   assert.ok(Number.isInteger(c1.n) && c1.n >= 1, "a new comment gets a display number");
   assert.equal(JSON.parse(remoteFile("video/.scrubline/comments.json")).find((c) => c.id === c1.id).claim?.by, "claude", "reading the open comments claims them (\"Claude is on it\")");
@@ -1146,6 +1146,84 @@ try {
     assert.ok(gh.requests.some((x) => x.method === "POST" && x.path.endsWith("/merges") && x.status === 201), "merged through the merge API");
     await c16.close();
     console.log("16 rounds: open round preselected (notes, who) ✓ · new round named for its purpose, after the one-line warning ✓ · two reviewers, one round ✓ · clean-up: only merged scrubline/* (a late commit kept) ✓ · older rounds tucked away ✓ · finish: pull request, merged on GitHub, closed ✓ · conflict kept ✓ · merge now via the merge API, closed ✓");
+  }
+
+  // ------------------------------------------------------------------ 17. Claude's work in units: the hosted studio changes one fix at a time
+  {
+    const c17 = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await c17.addInitScript((b) => { if (location.origin === b) try { localStorage.setItem("scrubline.auth", JSON.stringify({ kind: "pat", access: "github_pat_units" })); } catch {} }, srv.broker);
+    const pg = await studio(c17, STUDIO + "&idle=600"); const sf = await loaded(pg);
+    await sf.evaluate(() => { window.__sameDocument = true; }); await pg.evaluate(() => { window.__sameDocument = true; });
+    const shot = async (n, t) => { if (!process.env.SCRUBLINE_SHOTS) return; if (t != null) { await sf.evaluate((x) => window.scrubline.seek(x), t); await pg.waitForTimeout(250); }
+      await pg.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, `17-${n}.png`) }); };
+    // the reviewer's four notes, and a studio edit of their own, held (not committed) while Claude works
+    const post = (t, scene, text) => sf.evaluate(([t, scene, text]) => window.SCRUBLINE_API("comments", { method: "POST", body: JSON.stringify({ t, format: "landscape", scene, x: 960, y: 540, target: null, text }) }), [t, scene, text]).then((c) => c.id);
+    const ids = [await post(1.5, "title", "Subtitle: more concrete"), await post(9.0, "outro", "Add /start to the URL"), await post(4.2, "features", "Boards → Roadmaps"), await post(3.3, "features", "PLAN. → PLAN IT.")];
+    await sf.evaluate(async () => { const o = await window.SCRUBLINE_API("overrides"); o.tokens ||= {}; o.tokens["--brand-accent"] = "#ff8800"; return window.SCRUBLINE_API("overrides", { method: "PUT", body: JSON.stringify(o) }); });
+    await until("the edit is held", async () => /unsaved/.test(await pg.textContent("#b-savestate")));
+    json(await call("scrubline_comments"));                              // Claude reads (and syncs) them
+    const head0 = run(bare, "rev-parse", `refs/heads/${BRANCH}`);
+    const F = { title: "compositions/01-title.html", features: "compositions/02-features.html", outro: "compositions/03-outro.html" };
+    json(await call("scrubline_plan", { units: [
+      { id: "u1", title: "Subtitle copy", comment_ids: [ids[0]], scenes: ["title"], files: [F.title] },
+      { id: "u2", title: "Outro URL", comment_ids: [ids[1]], scenes: ["outro"], files: [F.outro] },
+      { id: "u3", title: "Boards card label", comment_ids: [ids[2]], scenes: ["features"], files: [F.features] },
+      { id: "u4", title: "Headline words", comment_ids: [ids[3]], scenes: ["features"], files: [F.features], after: ["u3"] } ] }));
+    await until("the plan in the studio", () => sf.evaluate(() => /0 of 4 fixed/.test(document.getElementById("scrubline-workstrip")?.textContent || "")).catch(() => false));
+    await shot("0-plan", 4.3);
+    const text = (id) => sf.evaluate((x) => document.getElementById(x)?.textContent ?? null, id);
+    const swaps = () => sf.evaluate(() => window.scrubline.sceneReloads || 0);
+    const status = (cid) => sf.evaluate((x) => document.querySelector(`[data-thread="${x}"] .sl-status`)?.textContent || "", cid);
+    const edit = (rel, from, to) => { const f = path.join(film, "video", rel); const t = fs.readFileSync(f, "utf8"); assert.ok(t.includes(from), rel + " has " + from); fs.writeFileSync(f, t.replace(from, to)); };
+    const lat = [];
+    const unit = async (id, rel, from, to, el, want, reply) => {
+      await call("scrubline_unit_start", { id, owner: "sub-" + id });
+      edit(rel, from, to);
+      const r = json(await call("scrubline_unit_done", { id, reply, changes: [rel] }));
+      assert.ok(r.pushed, id + " is pushed when it's done");
+      const t0 = Date.now();
+      await until(`${id} in the studio`, async () => (await text(el)) === want, 20000);
+      lat.push([id, Date.now() - t0]);
+      return r;
+    };
+    // u1 ∥ u2 (different scenes)
+    const s0 = await swaps();
+    await Promise.all([unit("u1", F.title, "Boards that plan themselves.", "Boards that plan your week.", "title-sub", "Boards that plan your week.", "Made the subtitle concrete."),
+                       unit("u2", F.outro, ">northstar.example<", ">northstar.example/start<", "outro-url", "northstar.example/start", "Added /start to the URL.")]);
+    await shot("1-two-parallel", 9.3);
+    assert.equal(await text("feat-t-board"), "Boards", "u3 isn't in yet"); assert.ok((await swaps()) >= s0 + 2);
+    // u3, then u4 (same scene): the studio shows u3 on its own first
+    await call("scrubline_unit_start", { id: "u3" });
+    await until("Claude is on it", async () => /Claude is on it/.test(await status(ids[2])));
+    edit(F.features, ">Boards<", ">Roadmaps<");
+    json(await call("scrubline_unit_done", { id: "u3", reply: "Renamed the card." }));
+    { const t0 = Date.now(); await until("u3 in the studio", async () => (await text("feat-t-board")) === "Roadmaps"); lat.push(["u3", Date.now() - t0]); }
+    assert.equal(await text("feat-w0"), "PLAN.", "u4 isn't in yet: the picture changed for u3 alone");
+    await until("fixed", () => sf.evaluate((x) => (window.scrubline.state.comments || []).find((c) => c.id === x)?.status === "fixed", ids[2]));   // (the Open filter hides it now)
+    await shot("2-third", 4.3);
+    const s3 = await swaps();
+    await unit("u4", F.features, ">PLAN.<", ">PLAN IT.<", "feat-w0", "PLAN IT.", "Headline now says PLAN IT.");
+    assert.ok((await swaps()) > s3, "u4 swapped its scene again");
+    await until("4 of 4", () => sf.evaluate(() => /4 of 4/.test(document.getElementById("scrubline-workstrip")?.textContent || "")));
+    await shot("3-all", 4.3);
+    // four commits on GitHub, each with only its unit's files; the page never reloaded; the reviewer's held edit is intact
+    const commits = run(bare, "log", "--format=%H%x00%s", `${head0}..refs/heads/${BRANCH}`).split("\n").map((l) => l.split("\0")).filter(([, x]) => /\(fixes comment /.test(x));
+    assert.equal(commits.length, 4);
+    const own = [F.title, F.outro, F.features, F.features];
+    for (const [sha, subj] of commits) {
+      const i = ids.findIndex((x) => subj.includes(x)), files = run(bare, "show", "--name-only", "--format=", sha).split("\n").filter(Boolean);
+      assert.ok(files.includes("video/" + own[i]) && files.every((f) => ["video/" + own[i], "video/.scrubline/work.json", "video/.scrubline/comments.json"].includes(f)), `${subj}: ${files.join(", ")}`);
+    }
+    assert.ok(!fs.existsSync(path.join(film, ".git", "index.lock")));
+    assert.ok(await sf.evaluate(() => window.__sameDocument === true) && await pg.evaluate(() => window.__sameDocument === true), "scenes were swapped in place: the studio never reloaded");
+    assert.match(await pg.textContent("#b-savestate"), /unsaved/, "the reviewer's held edit is still pending");
+    const t0 = run(bare, "rev-parse", `refs/heads/${BRANCH}`); await pg.click("#b-savenow");
+    await until("saved", () => run(bare, "rev-parse", `refs/heads/${BRANCH}`) !== t0);
+    assert.equal(JSON.parse(remoteFile("video/overrides.json")).tokens["--brand-accent"], "#ff8800", "the held edit, merged and committed");
+    assert.match(remoteFile("video/compositions/02-features.html"), />PLAN IT\.</, "Claude's units are untouched by it");
+    for (const id of ids) assert.equal(JSON.parse(remoteFile("video/.scrubline/comments.json")).find((c) => c.id === id).status, "fixed");
+    await c17.close();
+    console.log(`17 units: 4 commits (u1 ∥ u2, then u3 → u4), each only its files ✓ · studio swapped each scene in place, ${await (async () => "no page reload")()} ✓ · strip 0 → 4 of 4 ✓ · comment: Claude is on it → Fixed ✓ · held edit kept and saved after ✓ · unit done → shown in the studio: ${lat.map(([u, ms]) => `${u} ${ms} ms`).join(", ")}`);
   }
   assert.deepEqual(errors, [], "no page errors");
   const bad = await client.callTool({ name: "scrubline_open", arguments: { repo: (() => { const d = path.join(tmp, "lonely"); fs.cpSync(path.join(ROOT, "examples", "northstar-launch"), d, { recursive: true }); run(d, "init", "-q"); return d; })(), mode: "github" } });

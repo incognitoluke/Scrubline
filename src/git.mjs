@@ -179,7 +179,10 @@ export async function sync(root, branch) {
   const remote = `refs/remotes/origin/${branch}`;
   const n = +(await git(root, ["rev-list", "--count", `HEAD..${remote}`], { allowFail: true }) || 0);
   if (!n) return { fetched: true, merged: 0 };
-  const ok = await git(root, ["merge", "--no-edit", "--autostash", "-m", `Merge the studio's changes from origin/${branch}`, remote], { allowFail: true });
+  // a plain merge first: the studio's commits touch the data files, so it doesn't disturb other files being edited (parallel
+  // work units); --autostash only when a changed file is also edited here (it stashes and restores the working tree)
+  let ok = await git(root, ["merge", "--no-edit", "-m", `Merge the studio's changes from origin/${branch}`, remote], { allowFail: true });
+  if (ok === null) { await git(root, ["merge", "--abort"], { allowFail: true }); ok = await git(root, ["merge", "--no-edit", "--autostash", "-m", `Merge the studio's changes from origin/${branch}`, remote], { allowFail: true }); }
   if (ok === null) {
     await git(root, ["merge", "--abort"], { allowFail: true });
     throw new Error(`Couldn't merge origin/${branch} into the session branch (conflicting edits). Resolve it with git in ${root}, then try again.`);

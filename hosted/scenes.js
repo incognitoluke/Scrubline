@@ -41,7 +41,11 @@
     m.ok ? p.ok(m.result) : p.bad(Object.assign(new Error(m.error || "Failed"), { status: m.status }));
   });
 
-  const H = { hello: null, loaded: null, seen: null, paths: new Map() };
+  const H = { hello: null, loaded: null, seen: null, current: null, paths: new Map() };
+  // a project file at the commit the studio shows now (H.current): a scene swapped in place after a unit's commit is
+  // read from there, while the page's <base> stays on the commit it loaded (its other files didn't change)
+  const projEnc = () => (H.hello.project ? H.hello.project.split("/").map(encodeURIComponent).join("/") + "/" : "");
+  const fileAt = (p) => `${HERE}p/${H.current}/${projEnc()}${String(p).split("/").map(encodeURIComponent).join("/")}`;
   const UI = new Set(["theme", "details", "versions", "access", "preview"]), uiQueue = [];
   const toStudio = (m) => { const ev = { event: m.event }; for (const k of ["theme", "round", "comment", "edit", "finish", "why", "login"]) if (k in m && (m[k] === null || ["string", "number", "boolean"].includes(typeof m[k]))) ev[k] = m[k];
     window.scrublineHost ? window.scrublineHost(ev) : uiQueue.push(ev); };
@@ -118,6 +122,7 @@
     if (p === "project") return { name: H.hello.project ? H.hello.project.split("/").pop() : H.hello.name, formats: await formats() };
     if (p === "session") return { project: H.hello.project || ".", repo: `${H.hello.owner}/${H.hello.name}`, base: H.hello.defaultBranch, git: true, hosted: true };
     if (p === "assets") return assets();
+    if (p === "work") { const r = await fetch(fileAt(".scrubline/work.json"), { cache: "no-store" }).catch(() => null); return r && r.ok ? r.json().catch(() => null) : null; }
     if (p === "git") return gitState();
     if (p === "overrides" && m === "GET") return rpc("read", { kind: "overrides" });
     if (p === "overrides" && m === "PUT") return rpc("overrides.put", { value: v });
@@ -139,9 +144,18 @@
       if (!cmp || cmp.status === "diverged" || cmp.status === "behind" || !Array.isArray(cmp.files)) return onEvent({ type: "reload" });
       const pre = H.hello.project ? H.hello.project + "/" : "";
       const rel = cmp.files.filter((f) => f.startsWith(pre)).map((f) => f.slice(pre.length));
-      const data = rel.filter((f) => f === "overrides.json" || f === ".scrubline/comments.json");
-      if (rel.length > data.length) return onEvent({ type: "reload" });       // the film changed: load the new commit
-      if (data.length) await onEvent({ type: "change", files: data });
+      // data files and scene files are swapped in place (a work unit's commit: one scene, the plan, the comments);
+      // anything else in the film (the root page, assets, scripts) loads the new commit
+      const data = rel.filter((f) => f === "overrides.json" || f.startsWith(".scrubline/"));
+      const scenes = rel.filter((f) => /^([^/.][^/]*\/)?compositions\/[^/]+\.html$/.test(f));
+      if (rel.length > data.length + scenes.length) return onEvent({ type: "reload" });
+      if (rel.length) {
+        const entries = await getTree(m.sha).catch(() => null);
+        if (!entries) return onEvent({ type: "reload" });
+        navigator.serviceWorker.controller?.postMessage({ type: "tree", commit: m.sha, entries, raw: rawFor(), current: true });
+        H.current = m.sha;
+        await onEvent({ type: "change", files: rel });
+      }
       onEvent({ type: "git", git: await gitState() });
     });
   }
@@ -153,7 +167,7 @@
     if (!("serviceWorker" in navigator)) return fail("This browser can't run the hosted studio here (no service workers in this frame). Try a current Chrome, Edge, Firefox or Safari, outside private browsing.");
     H.hello = await rpc("hello");
     if (NESTED) H.hello = { ...H.hello, head: qs.get("at") };              // the older commit, read-only
-    H.loaded = H.seen = H.hello.head;
+    H.loaded = H.seen = H.current = H.hello.head;
     for (const e of await getTree(H.loaded)) H.paths.set(e.p, e);
     await navigator.serviceWorker.register(HERE + "sw.js", { scope: HERE });
     await navigator.serviceWorker.ready;
@@ -170,7 +184,7 @@
     document.querySelectorAll("link[data-scrubline-ui]").forEach((l) => l.setAttribute("href", new URL(l.getAttribute("href"), HERE).href));
     document.body.classList.add("scrubline-hosted");                       // the broker's bar already names Scrubline and the repo
     window.SCRUBLINE_API = api; window.SCRUBLINE_LIVE = live;
-    window.scrublineHosted = { owner: H.hello.owner, name: H.hello.name, branch: H.hello.branch, project: H.hello.project, sha: () => H.loaded };
+    window.scrublineHosted = { owner: H.hello.owner, name: H.hello.name, branch: H.hello.branch, project: H.hello.project, sha: () => H.current, url: (p) => fileAt(p) };
     window.scrublineHosted.share = () => rpc("share").catch(() => {});
     window.scrublineHosted.finish = () => rpc("round.finish");               // opens the broker's own "Approve and close" dialog
     const s = document.createElement("script"); s.src = HERE + "app.js";

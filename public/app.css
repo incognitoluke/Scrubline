@@ -811,3 +811,23 @@ body.frame-mode .scrubline-pins, body.frame-mode .scrubline-toasts { display: no
   .sl-studio { align-content: start; }      /* shorter than the window (panels hidden): no stretched empty rows */
 }
 @media (prefers-reduced-motion: reduce) { .sl-studio.is-settled, .sl-studio.is-settled .sl-tl, .scrubline-split::after, .scrubline-rail { transition: none !important; } }
+
+/* Claude's work units (app.js renderWork): a strip over the picture, one chip per unit */
+.scrubline-workstrip { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; padding: 8px 12px; margin: 0 12px 6px; border: 1px solid var(--sl-line-hair); border-radius: var(--sl-radius-4); background: var(--sl-status-claude-bg); }
+.scrubline-workstrip[hidden] { display: none; }
+.scrubline-workstrip__h { display: flex; gap: 8px; align-items: center; white-space: nowrap; }
+.scrubline-workstrip__n { color: var(--sl-text-secondary); font: 400 12px/1.3 var(--sl-font-ui); }
+.scrubline-workstrip .sl-progress { grid-column: 1 / -1; height: 3px; }
+.scrubline-workstrip .sl-progress i.is-working { background: var(--sl-status-claude); opacity: .55; }
+.scrubline-workstrip .sl-progress i.is-failed { background: var(--sl-status-conflict); }
+.scrubline-units { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: thin; min-width: 0; }
+.scrubline-unit { display: inline-flex; gap: 6px; align-items: center; flex: none; max-width: 240px; height: 26px; padding: 0 8px; border: 1px solid var(--sl-line-hair); border-radius: var(--sl-radius-pill); background: var(--sl-surface-1); color: var(--sl-text-secondary); font: 400 12px/1 var(--sl-font-ui); cursor: pointer; }
+.scrubline-unit span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scrubline-unit .sl-i { width: 12px; height: 12px; flex: none; }
+.scrubline-unit[data-state="working"] { color: var(--sl-status-claude); border-color: var(--sl-status-claude); }
+.scrubline-unit[data-state="working"] .sl-i { animation: scrubline-spin 1.6s linear infinite; }
+.scrubline-unit[data-state="done"] { color: var(--sl-text-primary); }
+.scrubline-unit[data-state="done"] .sl-i { color: var(--sl-status-resolved); }
+.scrubline-unit[data-state="failed"] { color: var(--sl-status-conflict); border-color: var(--sl-status-conflict); }
+@keyframes scrubline-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .scrubline-unit[data-state="working"] .sl-i { animation: none; } }

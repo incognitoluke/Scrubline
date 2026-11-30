@@ -35,20 +35,43 @@ const MERGE_DRIVER = path.join(HERE, "merge-json.mjs");
 const GH = () => S?.mode === "github";
 const COMMENTS_FILE = () => path.relative(S.repo, path.join(S.project, ".scrubline", "comments.json")).split(path.sep).join("/");
 const OVERRIDES_FILE = () => path.relative(S.repo, path.join(S.project, "overrides.json")).split(path.sep).join("/");
+const WORK_RULE_SHORT = "Commit each unit the moment it's done (scrubline_unit_done), pushed at once in github mode; never hold finished work for a final checkpoint.";
+const WORK_FILE = () => path.relative(S.repo, path.join(S.project, ".scrubline", "work.json")).split(path.sep).join("/");
+
+// ---- git writes: one at a time. Parallel subagents share one working tree and one index, so every sync, commit and
+// push in this server goes through this queue (no index.lock races, no commit picking up another unit's files).
+let gitChain = Promise.resolve();
+const gitLock = (fn) => { const p = gitChain.then(fn, fn); gitChain = p.catch(() => {}); return p; };
+// Pushes are coalesced: requests within PUSH_GATHER ms (and any that arrive while a push is running) share the next
+// push, so a burst of unit commits is one push, but no push waits more than ~2 s (the gather window + one push).
+const PUSH_GATHER = +(process.env.SCRUBLINE_PUSH_GATHER_MS || 400);
+let pushWant = null, pushRunning = null, pushes = 0;
+function requestPush() {
+  if (!GH()) return Promise.resolve(null);
+  if (pushWant) return pushWant.promise;
+  const w = {}; w.promise = new Promise((ok, bad) => { w.ok = ok; w.bad = bad; });
+  pushWant = w;
+  setTimeout(async () => {
+    try { await pushRunning; } catch {}
+    if (pushWant === w) pushWant = null;
+    pushRunning = gitLock(async () => { pushes++; const b = await G.pushSynced(S.repo, S.branch); lastSync = Date.now(); return b; });
+    try { w.ok(await pushRunning); } catch (e) { w.bad(e); } finally { pushRunning = null; }
+  }, PUSH_GATHER);
+  return w.promise;
+}
 let lastSync = 0;
 /** GitHub mode: bring in what the hosted studio committed (comments, replies, edits) before reading. */
 async function syncIn(force = false) {
   if (!GH() || (!force && Date.now() - lastSync < 3000)) return null;
-  const r = await G.sync(S.repo, S.branch); lastSync = Date.now();
-  if (r.merged) S.studio.notify({ type: "change", files: ["overrides.json", ".scrubline/comments.json"] });
+  const r = await gitLock(() => G.sync(S.repo, S.branch)); lastSync = Date.now();
+  if (r.merged) S.studio.notify({ type: "change", files: ["overrides.json", ".scrubline/comments.json", ".scrubline/work.json"] });
   return r;
 }
 /** GitHub mode: commit one Scrubline file and push it, so the hosted studio shows it on its next poll. */
 async function publish(file, message) {
   if (!GH()) return null;
-  const c = await G.commitPaths(S.repo, [file], message);
-  if (c) await G.pushSynced(S.repo, S.branch);
-  lastSync = Date.now();
+  const c = await gitLock(() => G.commitPaths(S.repo, [file], message));
+  if (c) await requestPush();
   return c;
 }
 const hostedLink = (gh, branch, projectInRepo) =>
@@ -85,10 +108,20 @@ function summary(g) {
     upstream: g.upstream, ...(g.upstream ? { ahead: g.ahead, behind: g.behind } : { pushed: false }), links: g.links };
 }
 
-const server = createServer({ name: "scrubline", version: VERSION, instructions:
-  "Scrubline is a live timeline studio for Hyperframes (HTML/GSAP) video projects. Start with scrubline_open, give the user the private studio link it returns, " +
-  "then edit the project's files on the session branch: the studio reloads on every change. Read the user's timecoded comments with scrubline_comments, look with scrubline_frame, " +
-  "fix the source, reply with scrubline_reply, and commit each round with scrubline_checkpoint so the work shows up on the branch." });
+// The method, for every MCP client (skills are a Claude Code feature; these instructions reach any agent).
+const METHOD = [
+  "Scrubline is a live timeline studio for Hyperframes (HTML/GSAP) video projects. Start with scrubline_open and give the user the studio link it returns exactly; the person watches the video change as you work.",
+  "Work in small units, so the video changes one fix at a time, as it happens:",
+  "1. Plan first (scrubline_plan): one unit per review comment (scrubline_comments), or one per scene when building or restyling a whole video.",
+  "2. Each unit owns a small set of files: usually one scene file (compositions/…), plus overrides.json if it needs it.",
+  "3. Units that own different files may run in parallel, on subagents where your client has them, at most 4 at once.",
+  "4. Units that share a file run one after another (in the plan: after).",
+  "5. Each unit: scrubline_unit_start, edit its files, run `npx hyperframes lint` in the project, check with scrubline_frame, then scrubline_unit_done with a reply on its comment. That commits only this unit's files and, in github mode, pushes at once. If it can't be done, scrubline_unit_failed: the others carry on.",
+  "6. Never hold finished work for a final checkpoint: commit each unit the moment it's done. scrubline_checkpoint is for leftovers only.",
+  "Building a new video: first commit a quick skeleton (every scene mounted in index.html with placeholder titles and timings) as its own unit, so the timeline shows the whole structure at once; then fill it scene by scene, one unit and one commit each.",
+  "Only the session's scrubline/* branch and the project's folder are ever written. Keep element ids stable; keep the project deterministic (no Math.random, Date.now or network at render time).",
+].join("\n");
+const server = createServer({ name: "scrubline", version: VERSION, instructions: METHOD });
 
 server.tool("scrubline_open", {
   title: "Start an editing session",
@@ -98,7 +131,8 @@ server.tool("scrubline_open", {
     "Scrubline only writes to its own scrubline/* branch and only commits the project's folder: never the default branch, never other files. " +
     "mode=local: a private studio on this computer (localhost link with the session's secret). " +
     "mode=github (the default in cloud sessions): the branch is pushed and the link opens the hosted studio, which reads the branch from GitHub, so it works in any browser with no checkout; " +
-    "the user's comments arrive as commits on the branch and the other tools sync them in. Calling it again with other arguments replaces the session.",
+    "the user's comments arrive as commits on the branch and the other tools sync them in. Calling it again with other arguments replaces the session. " +
+    "Then work in small units (scrubline_plan, scrubline_unit_start, scrubline_unit_done): " + WORK_RULE_SHORT,
   properties: {
     repo: { type: "string", description: "The project's repository: a local path inside a git checkout (default: the current project directory), or a GitHub repo as owner/name or URL (cloned to ~/.scrubline/repos if needed, with only the project's folder checked out)." },
     project: { type: "string", description: "Folder of the Hyperframes project, relative to the repo root (only needed when the repo has several; the error lists them)." },
@@ -172,7 +206,7 @@ server.tool("scrubline_open", {
     const inRepo = path.relative(root, proj).split(path.sep).join("/") || ".";
     S.url = hostedLink(remote, br.branch, inRepo);                       // the local studio's link is never handed out in this mode
     await syncIn(true);
-    await G.pushSynced(root, br.branch);
+    await gitLock(() => G.pushSynced(root, br.branch));
     const g = await studio.git();
     return text({
       mode: "github",
@@ -217,9 +251,9 @@ server.tool("scrubline_status", {
 
 server.tool("scrubline_checkpoint", {
   title: "Commit a checkpoint",
-  description: "Commit everything changed in the repo on the session branch (your edits plus the user's studio edits and comments), so it shows in the studio's Branch panel. " +
+  description: "For leftovers only: commit everything still changed in the project on the session branch (your edits plus the user's studio edits and comments). Planned work is committed unit by unit with scrubline_unit_done, the moment each unit is done, never held for a checkpoint; this says if units are still open. " +
     "Optionally push the branch to GitHub so it can be reviewed or opened as a pull request (in github mode it pushes by default, because the hosted studio reads the branch from GitHub). Use a short message that says what changed and why. " +
-    "Only the project's folder is committed; changes anywhere else in the repo are left as they are and listed under outside_project.",
+    "Only the project's folder is committed; changes anywhere else in the repo are left as they are and listed under outside_project. " + WORK_RULE_SHORT,
   properties: { message: { type: "string", description: "Commit message" }, push: { type: "boolean", description: "Push the branch to origin afterwards (default: false in local mode, true in github mode)" },
                 thumbnail: { type: "boolean", description: "Refresh the project's thumbnail (.scrubline/thumb.jpg: one frame from the first five seconds, shown on Scrubline's Home) before committing. Default true; needs Playwright, skipped if it's missing." } },
   required: ["message"],
@@ -233,14 +267,184 @@ server.tool("scrubline_checkpoint", {
   if (s.branch) G.checkSessionBranch(s.branch, s.base);                    // belt and braces: never commit anywhere else
   let thumb = null;
   if (thumbnail && s.project && !s.external) { try { thumb = await makeThumbnail(s); } catch (e) { thumb = { skipped: e.message.split("\n")[0] }; } }
-  const commit = await G.commitPaths(s.repo, [s.scope || "."], message);
+  const commit = await gitLock(() => G.commitPaths(s.repo, [s.scope || "."], message));
   const outside = await G.changedOutside(s.repo, s.scope);
   let pushed = null;
-  if (push) pushed = GH() ? await G.pushSynced(s.repo, s.branch) : await G.push(s.repo);
+  if (push) pushed = GH() ? await requestPush() : await gitLock(() => G.push(s.repo));
+  const unfinished = (readWork(s)?.units || []).filter((u) => u.state === "queued" || u.state === "working");
   const g = await s.studio.git();
   s.studio.notify({ type: "git", git: { ...g, project: path.relative(s.repo, s.project) || "." } });
   return text({ commit: commit || "nothing to commit", pushed: pushed ? `origin/${pushed}` : false, git: summary(g), ...(thumb ? { thumbnail: thumb } : {}),
+    ...(unfinished.length ? { units_still_open: unfinished.map((u) => `${u.id} (${u.state})`), units_note: "These planned units aren't done: finish each with scrubline_unit_done (or scrubline_unit_failed). A checkpoint is for leftovers only, not a substitute for committing each unit." } : {}),
     ...(outside.length ? { outside_project: outside, note: `Not committed: ${outside.length} change${outside.length === 1 ? "" : "s"} outside ${s.scope}/. Scrubline only commits the video project.` } : {}) });
+});
+
+// ---- work units: Claude's work lands in the studio one fix at a time (docs/github-mode.md, "Work in units").
+// The plan lives in <project>/.scrubline/work.json, committed with each change of state, so the studio (local and
+// hosted) shows each unit queued, working, done or failed.
+const UNIT_ID = /^[A-Za-z0-9][\w.-]{0,63}$/;
+const workPath = (s) => path.join(s.project, ".scrubline", "work.json");
+function readWork(s) { try { const w = JSON.parse(fs.readFileSync(workPath(s), "utf8")); return w && Array.isArray(w.units) ? w : null; } catch { return null; } }
+function writeWork(s, w) { w.updated = new Date().toISOString(); fs.mkdirSync(path.dirname(workPath(s)), { recursive: true }); fs.writeFileSync(workPath(s), JSON.stringify(w, null, 2) + "\n"); }
+/** A unit's file, as a path inside the project (accepts project- or repo-relative); throws for anything outside it. */
+function projectFile(s, f) {
+  let p = String(f || "").trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  const inRepo = s.repo ? path.relative(s.repo, s.project).split(path.sep).join("/") : "";
+  if (inRepo && inRepo !== "." && p.startsWith(inRepo + "/")) p = p.slice(inRepo.length + 1);
+  const abs = path.resolve(s.project, p);
+  if (!p || path.isAbsolute(p) || !(abs + path.sep).startsWith(path.resolve(s.project) + path.sep) || p.split("/").some((x) => x === ".." || x === ".git"))
+    throw new Error(`"${f}" isn't a file inside the project (${s.project}). Units only own files in the project's folder.`);
+  return path.relative(s.project, abs).split(path.sep).join("/");
+}
+const repoPath = (s, rel) => path.relative(s.repo, path.join(s.project, rel)).split(path.sep).join("/");
+/** Is `a` ordered after `b` (directly or through other units' `after`)? */
+function orderedAfter(units, a, b, seen = new Set()) {
+  const u = units.find((x) => x.id === a); if (!u || seen.has(a)) return false; seen.add(a);
+  return (u.after || []).some((d) => d === b || orderedAfter(units, d, b, seen));
+}
+function sharedFileClash(units) {
+  for (const [i, a] of units.entries()) for (const b of units.slice(i + 1)) {
+    const shared = a.files.filter((f) => b.files.includes(f));
+    if (shared.length && !orderedAfter(units, a.id, b.id) && !orderedAfter(units, b.id, a.id)) return { a: a.id, b: b.id, shared };
+  }
+  return null;
+}
+const unitView = (u) => ({ id: u.id, title: u.title, state: u.state, files: u.files, ...(u.comment_ids?.length ? { comment_ids: u.comment_ids } : {}), ...(u.after?.length ? { after: u.after } : {}), ...(u.commit ? { commit: u.commit } : {}), ...(u.reason ? { reason: u.reason } : {}) });
+/** Commit these project files (plus the plan, plus the comments if they changed) as one commit, then push in github mode. */
+async function commitUnitFiles(s, rels, message) {
+  const paths = [...new Set([...rels.map((r) => repoPath(s, r)), WORK_FILE(), COMMENTS_FILE()])];
+  return G.commitPaths(s.repo, paths, message);
+}
+const needRepo = () => { const s = need(); if (!s.repo || s.external) throw new Error("Work units need a session started with scrubline_open on a git repository."); return s; };
+const WORK_RULE = "Commit each unit the moment it's done (scrubline_unit_done); never hold finished work for a final checkpoint.";
+
+server.tool("scrubline_plan", {
+  title: "Plan the work in units",
+  description: "Before editing, split the work into small units and record the plan: one unit per comment (or per scene when building or restyling a whole video). Each unit owns the few files it will change (usually one scene file, plus overrides.json). " +
+    "Units that own different files may run at the same time (on subagents where you have them, at most 4 at once); units that share a file must run one after another: give the later one `after: [earlier id]`, or the plan is rejected. " +
+    "The plan is saved in <project>/.scrubline/work.json and committed, so the person watching the studio sees every unit queued. Then for each unit: scrubline_unit_start, edit, run `npx hyperframes lint`, check with scrubline_frame, scrubline_unit_done. " + WORK_RULE,
+  properties: {
+    units: { type: "array", description: "The units, in the order to do them.", items: { type: "object", properties: {
+      id: { type: "string", description: "Short id, e.g. c-abc123 or scene-title" }, title: { type: "string", description: "What this unit does, in a few words (shown to the reviewer and used in the commit message)" },
+      comment_ids: { type: "array", items: { type: "string" }, description: "The review comments this unit fixes (from scrubline_comments)" },
+      scenes: { type: "array", items: { type: "string" }, description: "Scene ids it touches (from scrubline_project)" },
+      files: { type: "array", items: { type: "string" }, description: "Files it owns, relative to the project (e.g. compositions/02-features.html, overrides.json)" },
+      after: { type: "array", items: { type: "string" }, description: "Units that must be done first (required when two units share a file)" } }, required: ["id", "title", "files"] } },
+    append: { type: "boolean", description: "Add these units to the current plan instead of replacing it (a plan with units still working can only be appended to)" },
+  },
+  required: ["units"],
+}, async ({ units, append = false }) => {
+  const s = needRepo(); await syncIn(true);
+  if (!Array.isArray(units) || !units.length) throw new Error("units must list at least one unit.");
+  return gitLock(async () => {
+    const cur = readWork(s), keep = append && cur ? cur.units : [];
+    if (!append && cur && cur.units.some((u) => u.state === "working")) throw new Error(`Units are still working (${cur.units.filter((u) => u.state === "working").map((u) => u.id).join(", ")}): finish them, or pass append: true.`);
+    const comments = await call("comments").catch(() => []);
+    const ids = new Set(keep.map((u) => u.id)), next = [];
+    for (const u of units) {
+      if (!UNIT_ID.test(String(u.id || ""))) throw new Error(`Unit id "${u.id}" must be short: letters, digits, - _ . (up to 64).`);
+      if (ids.has(u.id)) throw new Error(`Two units are called ${u.id}.`);
+      ids.add(u.id);
+      const files = [...new Set((u.files || []).map((f) => projectFile(s, f)))];
+      if (!files.length) throw new Error(`Unit ${u.id} owns no files: list the files it will change.`);
+      const missing = (u.comment_ids || []).filter((c) => !comments.some((x) => x.id === c));
+      if (missing.length) throw new Error(`Unit ${u.id}: no comment ${missing.join(", ")} (see scrubline_comments).`);
+      next.push({ id: u.id, title: String(u.title || u.id).slice(0, 120), comment_ids: (u.comment_ids || []).map(String), scenes: (u.scenes || []).map(String), files,
+        after: (u.after || []).map(String), state: "queued", owner: null, started: null, finished: null });
+    }
+    const all = [...keep, ...next];
+    for (const u of next) for (const d of u.after) if (!all.some((x) => x.id === d)) throw new Error(`Unit ${u.id} is after ${d}, which isn't in the plan.`);
+    const clash = sharedFileClash(all.filter((u) => u.state !== "done" && u.state !== "failed"));
+    if (clash) throw new Error(`Units ${clash.a} and ${clash.b} both own ${clash.shared.join(", ")} and could run at the same time. Units that share a file run one after another: give one of them after: ["${clash.a}"].`);
+    const w = { version: 1, branch: s.branch, created: append && cur ? cur.created : new Date().toISOString(), units: all };
+    writeWork(s, w);
+    const c = await G.commitPaths(s.repo, [WORK_FILE()], `Scrubline: plan ${next.length} unit${next.length === 1 ? "" : "s"}`);
+    return { plan: w.units.map(unitView), commit: c ? c.short : null };
+  }).then(async (r) => { const pushed = await requestPush(); return text({ ...r, pushed: !!pushed,
+    next: "Start every unit whose files no running unit owns (scrubline_unit_start; in parallel on subagents if you have them, at most 4), and finish each with scrubline_unit_done as soon as it's done. " + WORK_RULE }); });
+});
+
+server.tool("scrubline_unit_start", {
+  title: "Start a unit",
+  description: "Mark a planned unit as working (the studio shows it, and its comments as \"Claude is on it\"). Refused while a unit it must come after isn't done, or while another working unit owns one of its files. " + WORK_RULE,
+  properties: { id: { type: "string" }, owner: { type: "string", description: "Who works on it, e.g. a subagent's name (default claude)" } },
+  required: ["id"],
+}, async ({ id, owner }) => {
+  const s = needRepo(); await syncIn();
+  const r = await gitLock(async () => {
+    const w = readWork(s); const u = w && w.units.find((x) => x.id === id);
+    if (!u) throw new Error(`No unit ${id} in the plan (scrubline_plan first).`);
+    if (u.state === "done") throw new Error(`Unit ${id} is done already.`);
+    if (u.state === "working") return { unit: unitView(u), note: "already working" };
+    const waiting = (u.after || []).filter((d) => w.units.find((x) => x.id === d)?.state !== "done");
+    if (waiting.length) throw new Error(`Unit ${id} comes after ${waiting.join(", ")}, which ${waiting.length === 1 ? "isn't" : "aren't"} done yet.`);
+    const busy = w.units.filter((x) => x.state === "working" && x.files.some((f) => u.files.includes(f)));
+    if (busy.length) throw new Error(`Unit ${busy[0].id} is working on ${busy[0].files.filter((f) => u.files.includes(f)).join(", ")}; units that share a file run one after another.`);
+    Object.assign(u, { state: "working", owner: String(owner || "claude").slice(0, 60), started: new Date().toISOString(), finished: null, reason: undefined });
+    for (const c of u.comment_ids || []) await call("comments/" + c, { method: "PATCH", body: JSON.stringify({ claim: { by: u.owner === "claude" ? "claude" : "claude:" + u.owner } }) }).catch(() => null);
+    writeWork(s, w);
+    const c = await G.commitPaths(s.repo, [WORK_FILE(), COMMENTS_FILE()], `Scrubline: Claude is working on ${u.title}`);
+    return { unit: unitView(u), commit: c ? c.short : null };
+  });
+  await requestPush();
+  return text({ ...r, next: "Edit only this unit's files, run `npx hyperframes lint`, check with scrubline_frame, then scrubline_unit_done right away." });
+});
+
+server.tool("scrubline_unit_done", {
+  title: "Finish a unit: commit it now",
+  description: "Commit this unit the moment it's done: only its own files (plus the plan and the comments), with a message like \"Scrubline: <what changed> (fixes comment abc)\", pushed at once in github mode, so the studio shows this fix now. " +
+    "With `reply`, it replies on the unit's comments and marks them \"Fixed · check it\". Other units' files are never included, even if they're changed in the working tree.",
+  properties: { id: { type: "string" }, message: { type: "string", description: "What changed, in a few words (the commit message; default: the unit's title)" },
+    reply: { type: "string", description: "Reply on the unit's comments: what you changed" },
+    changes: { type: "array", items: { type: "string" }, description: "What changed, one short line each (shown under the reply)" } },
+  required: ["id"],
+}, async ({ id, message, reply, changes }) => {
+  const s = needRepo(); await syncIn();
+  const r = await gitLock(async () => {
+    const w = readWork(s); const u = w && w.units.find((x) => x.id === id);
+    if (!u) throw new Error(`No unit ${id} in the plan.`);
+    if (u.state === "done") return { unit: unitView(u), note: "already done" };
+    if (u.state === "queued") {
+      const waiting = (u.after || []).filter((d) => w.units.find((x) => x.id === d)?.state !== "done");
+      if (waiting.length) throw new Error(`Unit ${id} comes after ${waiting.join(", ")}: finish ${waiting.length === 1 ? "it" : "them"} first.`);
+    }
+    for (const c of u.comment_ids || []) {
+      if (reply) await call("comments/" + c, { method: "PATCH", body: JSON.stringify({ reply, author: "claude", status: "fixed", ...(Array.isArray(changes) && changes.length ? { change: changes } : {}) }) }).catch(() => null);
+      else await call("comments/" + c, { method: "PATCH", body: JSON.stringify({ claim: null }) }).catch(() => null);
+    }
+    Object.assign(u, { state: "done", finished: new Date().toISOString(), reason: undefined });
+    writeWork(s, w);
+    const what = String(message || u.title).replace(/\s+/g, " ").trim().slice(0, 120);
+    const tag = u.comment_ids?.length ? `fixes comment${u.comment_ids.length === 1 ? "" : "s"} ${u.comment_ids.join(", ")}` : `unit ${u.id}`;
+    const c = await commitUnitFiles(s, u.files, `Scrubline: ${what} (${tag})`);
+    const left = w.units.filter((x) => x.state === "queued" || x.state === "working");
+    return { unit: unitView(u), commit: c ? `${c.short} ${c.subject}` : "nothing changed in this unit's files", left: left.map((x) => `${x.id} (${x.state})`) };
+  });
+  const pushed = await requestPush();
+  if (!GH()) { const g = await s.studio.git(); s.studio.notify({ type: "git", git: { ...g, project: path.relative(s.repo, s.project) || "." } }); }
+  return text({ ...r, pushed: pushed ? `origin/${pushed}` : false });
+});
+
+server.tool("scrubline_unit_failed", {
+  title: "Give up on a unit",
+  description: "Mark a unit failed when it can't be done: a note goes on its comments (they stay open) and the other units carry on. Its edited files aren't committed (listed under uncommitted, so you can undo or retry them).",
+  properties: { id: { type: "string" }, reason: { type: "string", description: "Why, in a sentence the reviewer can read" } },
+  required: ["id", "reason"],
+}, async ({ id, reason }) => {
+  const s = needRepo(); await syncIn();
+  const r = await gitLock(async () => {
+    const w = readWork(s); const u = w && w.units.find((x) => x.id === id);
+    if (!u) throw new Error(`No unit ${id} in the plan.`);
+    const why = String(reason).slice(0, 1000);
+    for (const c of u.comment_ids || []) await call("comments/" + c, { method: "PATCH", body: JSON.stringify({ reply: `I couldn't fix this one: ${why}`, author: "claude", status: "open" }) }).catch(() => null);
+    Object.assign(u, { state: "failed", finished: new Date().toISOString(), reason: why });
+    writeWork(s, w);
+    const c = await G.commitPaths(s.repo, [WORK_FILE(), COMMENTS_FILE()], `Scrubline: couldn't finish ${u.title}`);
+    const dirty = ((await G.git(s.repo, ["status", "--porcelain=v1", "--", ...u.files.map((f) => repoPath(s, f))], { allowFail: true })) || "").split("\n").filter(Boolean).map((l) => l.slice(3));
+    return { unit: unitView(u), commit: c ? c.short : null, ...(dirty.length ? { uncommitted: dirty } : {}) };
+  });
+  await requestPush();
+  return text(r);
 });
 
 server.tool("scrubline_close", {
@@ -265,14 +469,14 @@ server.tool("scrubline_project", {
 
 server.tool("scrubline_comments", {
   title: "Review comments",
-  description: "Comments the user pinned to a timecode and a point in the frame (x, y in video pixels), with the scene and the element under the cursor. Default: open comments only, and they're marked as \"Claude is on it\" in the studio (a claim) so the reviewer can see you started. Read these, fix what they ask in the project's source (generator, styles or overrides), then reply with scrubline_reply, which marks each one \"Fixed · check it\" for the reviewer to resolve. A comment's target \"audio:<file or scene:id>\" is about the sound, with no point.",
+  description: "Comments the user pinned to a timecode and a point in the frame (x, y in video pixels), with the scene and the element under the cursor. Default: open comments only. Each one shows \"Claude is on it\" in the studio when the unit that fixes it starts (scrubline_unit_start). Plan one unit per comment (scrubline_plan), fix each in the project's source (generator, styles or overrides), and finish each with scrubline_unit_done, which commits that fix alone, replies, and marks the comment \"Fixed · check it\" for the reviewer to resolve. " + WORK_RULE_SHORT + " A comment's target \"audio:<file or scene:id>\" is about the sound, with no point.",
   properties: { status: { type: "string", enum: ["open", "fixed", "resolved", "all"], description: "Which comments to return (default open: still to do)" },
-    claim: { type: "boolean", description: "Mark the open comments returned as being worked on by Claude (default true for status open)" } },
+    claim: { type: "boolean", description: "Mark all the open comments returned as being worked on (\"Claude is on it\") right away. Default false: with units, each comment is claimed when its unit starts." } },
 }, async ({ status = "open", claim }) => {
   need(); await syncIn(true);
   const list = (await call("comments")).filter((c) => status === "all" || c.status === status).sort((a, b) => a.t - b.t);
   if (!list.length) return text(status === "open" ? "No open comments." : "No comments.");
-  const toClaim = (claim ?? status === "open") ? list.filter((c) => c.status === "open" && !c.claim) : [];
+  const toClaim = claim ? list.filter((c) => c.status === "open" && !c.claim) : [];
   if (toClaim.length) {
     for (const c of toClaim) await call("comments/" + c.id, { method: "PATCH", body: JSON.stringify({ claim: { by: "claude" } }) });
     await publish(COMMENTS_FILE(), `Scrubline: Claude is reviewing ${toClaim.length} comment${toClaim.length === 1 ? "" : "s"}`).catch(() => null);

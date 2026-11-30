@@ -144,6 +144,54 @@ The scenes origin can still do what any repo code could do with the repo itself:
 repo's code) and, if the viewer is signed in, add comments and overrides on this branch through the API above. It
 can't read the token, act on another repo or branch, or write any other file.
 
+### Work in units (Claude's work lands one fix at a time)
+
+A review used to be one big pass: Claude edited many files and the studio (the hosted one shows only pushed commits)
+jumped from before to after at one checkpoint. Now the work is split into small units, each committed (and pushed)
+the moment it's done.
+
+- **The method reaches every MCP client.** It's the server's `instructions` (in the initialize result), and the key
+  rule ("commit each unit the moment it's done; never hold finished work for a final checkpoint") is repeated in
+  `scrubline_open`, `scrubline_comments` and `scrubline_checkpoint`. The skills say the same for Claude Code.
+  1. Plan first: one unit per comment, or per scene when building or restyling a whole video.
+  2. Each unit owns a small set of files (usually one scene file, plus `overrides.json`).
+  3. Units that own different files may run in parallel (subagents where the client has them, at most 4).
+  4. Units that share a file run one after another.
+  5. Each unit: edit, `npx hyperframes lint`, check the frame, commit the unit, reply on its comment.
+  6. Never hold finished work for a final checkpoint.
+  A new video starts with a skeleton unit (every scene mounted, placeholder titles and timings), so the timeline shows
+  the whole structure at once; then one unit per scene.
+- **The plan** is `<project>/.scrubline/work.json`: `{ version, branch, created, updated, units: [{ id, title,
+  comment_ids, scenes, files, after, state, owner, started, finished, reason? }] }`, with `state` queued, working,
+  done or failed. `scrubline_plan` writes it (and commits it), and refuses two units that own the same file unless one
+  is `after` the other. `scrubline_unit_start` refuses a unit whose `after` isn't done, or whose files a working unit
+  owns, and claims its comments ("Claude is on it"). `scrubline_unit_done` commits only the unit's files plus
+  `work.json` and `comments.json`, as `Scrubline: <what changed> (fixes comment <id>)`, replies and marks the comment
+  fixed. `scrubline_unit_failed` leaves a note on the comment (it stays open) and commits the plan; the unit's edits
+  stay uncommitted and are listed. `scrubline_checkpoint` stays, for leftovers, and names the units still open.
+- **One working tree, many agents.** Every git write in the MCP server (sync, commit, push) goes through one queue,
+  so parallel units never race on `index.lock` or commit each other's files (`G.commitPaths` with exactly the unit's
+  paths). Syncing before a write merges the reviewer's commits with a plain merge (they touch only the data files);
+  `--autostash`, which stashes and restores the working tree, is only the fallback. Pushes are coalesced: requests
+  within 0.4 s (`SCRUBLINE_PUSH_GATHER_MS`) and any that arrive while a push is running share the next push, so a
+  burst of units is one push, and no push waits more than about 2 s.
+- **The studio follows unit by unit**, local and hosted:
+  - a **Claude is working** strip over the picture reads `work.json` live: one chip per unit with its state,
+    "3 of 7 fixed", and failures; done, it says "Claude finished 7 of 7" for 10 minutes (or until dismissed);
+  - a comment shows "Claude is on it" while its unit is working, then "Fixed · check it";
+  - the changed scene is swapped in place (`reloadScenes` in `public/app.js`: the new file's template and scripts
+    replace that scene's mount, its timeline is rebuilt, overrides and retiming are reapplied); the playhead, zoom,
+    selection and the reviewer's held edits stay. The page reloads only when the root page, scripts or assets
+    change. Hosted, `scenes.js` takes a commit that only touches scene files and data files in place: it hands the
+    service worker the new commit's tree and reads the scene at that commit (`window.scrublineHosted.url`), while the
+    page's `<base>` stays on the commit it loaded (nothing else changed);
+  - the Versions tab and Details drawer add each unit's commit as it lands ("Subtitle copy · fixes #6").
+- **The reviewer's held edits** (above) aren't touched: unit commits don't change `overrides.json` unless a unit owns
+  it, and when the reviewer saves, the broker merges with the tip as always.
+- **How fast.** In the test (`npm run test:github`, section 17, the broker polling every second), each unit showed in
+  the hosted studio about 1 s after `scrubline_unit_done` returned (which is after the push). Signed in, the broker
+  polls every 5 s, so expect 1–6 s; the local studio follows the file on disk at once (its watcher), before the commit.
+
 ### Files, caching and media (`hosted/sw.js`)
 
 - The page's `<base>` is `scenes/p/<commit>/<project>/`; the service worker answers those paths, so compositions load
@@ -405,7 +453,12 @@ ignored, so a crafted link can't point the token at another server.
   meanwhile is kept), older rounds tucked away on the repository page, and **Approve and close this round**: a pull
   request merged on GitHub then closed, a conflict kept, and Merge now through the merge API. `npm run smoke` checks
   that `scrubline_open` resumes `scrubline/<project>` among existing `-2`/purpose/old rounds and creates nothing else,
-  and what `scrubline_status` reports. `SCRUBLINE_SHOTS=<dir>` saves the dashboard's views as screenshots.
+  and what `scrubline_status` reports. And work units (section 17): four units (two in parallel on different scenes, two
+  in order on one), four commits each with only its unit's files, the studio swapping each scene in place (no page
+  reload), the strip from "0 of 4" to "4 of 4", a comment from "Claude is on it" to fixed, and a held studio edit
+  surviving and saving after; `npm run smoke` covers the same locally, plus a plan refused for two units on one
+  file, a unit that fails while the others commit, and the method in the server's instructions. `SCRUBLINE_SHOTS=<dir>`
+  saves the dashboard's views (and section 17's sequence) as screenshots.
 
 ## Later
 

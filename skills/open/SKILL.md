@@ -44,19 +44,32 @@ There are two modes (`scrubline_open` picks one; pass `mode` only if the user as
      repo) they press Sign in → Sign in with GitHub; the first time, GitHub asks which repositories the Scrubline app
      may use, and they include this one. Not signed in, a public repo updates when they return to the tab or press Refresh.
 5. Say which branch the session is on and what it branched from, then ask what they'd like to change, or suggest
-   they leave comments on the frame (C, then click) and run `/scrubline:review`.
+   they leave comments on the frame (C, then click) and run `/scrubline:review`. Whatever you change, do it in units
+   (below), so they see it land piece by piece.
 
 ## While the session is open
 
 - Make every change in the project's files on the session branch. Don't switch branches in this working tree:
   the studio follows the working tree, so switching would show the user a different cut.
-- After each round of changes, commit with `scrubline_checkpoint` and a message that says what changed. The
-  commit shows up in the studio's **Branch** tab. In local mode, push (`push: true`) only when the user asks, or when
-  they want to review on GitHub or open a pull request. In github mode the checkpoint pushes, because that's how
-  the user sees the change.
+- **Work in small units, and commit each one the moment it's done.** The user watches the studio while you work, and
+  each unit lands in the picture on its own:
+  1. Plan first with `scrubline_plan`: one unit per review comment, or one per scene when you build or restyle a
+     whole video. Each unit owns a small set of files (usually one scene file, plus `overrides.json`).
+  2. Units that own different files may run in parallel, on subagents if you have them, at most 4 at once. Units that
+     share a file run one after another (`after` in the plan).
+  3. Each unit: `scrubline_unit_start`, edit its files only, run `npx hyperframes lint`, check with `scrubline_frame`,
+     then `scrubline_unit_done` (with a `reply` when it fixes a comment). That commits only the unit's files, and in
+     github mode pushes at once. A unit that can't be done: `scrubline_unit_failed`; the others carry on.
+  4. Never hold finished work for a final checkpoint. `scrubline_checkpoint` is for leftovers only.
+- **Building a new video:** first make a quick skeleton as its own unit (every scene mounted in `index.html`, with
+  placeholder titles and timings) and finish it, so the timeline shows the whole structure at once. Then fill it scene
+  by scene, one unit (and one commit) each, in parallel where the scenes are separate files.
+- Unit commits show up in the studio's **Versions** tab and **Details** drawer as they land. In local mode nothing is
+  pushed unless the user asks (`scrubline_checkpoint` with `push: true`, or when they want to review on GitHub or open
+  a pull request); in github mode every unit is pushed, because that's how the user sees it.
 - Keep element ids stable. Layers, overrides, comments and retiming are keyed by them.
 - Keep the project deterministic: no `Math.random`, `Date.now` or network at render time. Run
-  `npx hyperframes lint` in the project after edits when it's available.
+  `npx hyperframes lint` in the project after each unit when it's available.
 - If the user loses the link, `scrubline_status` returns it, with the project's other open review rounds.
   `scrubline_close` stops the studio; the branch stays.
 - Rounds are finished by a person, not by you: in the hosted studio a writer presses **Approve and close this round**

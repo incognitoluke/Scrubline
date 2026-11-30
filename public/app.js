@@ -225,22 +225,8 @@
     $("scrubline-dur").textContent = "/ " + fmtTC(S.fmt.duration);
     for (const [i, m] of S.fmt.scenes.entries()) {
       loading(`Loading scenes · ${i + 1} of ${n}`, steps(), S.fmt.scenes.map((x, j) => j < i ? `${x.cid} ✓` : j === i ? `${x.cid}…` : null).filter(Boolean).join(" · "));
-      const tdoc = new DOMParser().parseFromString(await (await fetch(S.fmt.base + m.src)).text(), "text/html");
-      const tpl = tdoc.querySelector("template");
-      const el = document.createElement("div"); el.className = "scrubline-mount"; el.id = "m-" + m.cid; el.hidden = true; stage.appendChild(el);
-      const scripts = [];
-      for (const nd of [...tpl.content.childNodes]) nd.nodeName === "SCRIPT" ? scripts.push(nd.textContent) : el.appendChild(document.importNode(nd, true));
-      for (const code of scripts) { const s = document.createElement("script"); s.textContent = code; el.appendChild(s); }
-      el.querySelectorAll("video[data-start]").forEach((v) => { v.muted = true; v.preload = "auto"; S.videos.push({ v, m, at: +v.dataset.start, dur: +(v.dataset.duration || 1e9), from: +(v.dataset.mediaStart || 0) }); });
-      el.querySelectorAll("audio[data-start]").forEach((a) => {
-        a.preload = "auto"; const xm = { v: a, m, at: +a.dataset.start, dur: +(a.dataset.duration || 1e9), from: +(a.dataset.mediaStart || 0), audio: true };
-        S.media.push(xm); const src = a.getAttribute("src") || "", vo = /^vo-/.test(a.id), sfx = /^sfx-/.test(a.id);
-        S.lanes.push({ key: m.cid + ":" + (a.id || src), name: a.dataset.scrublineLabel || (vo ? "Voice-over" : a.id ? title(a.id.replace(/^sfx-/, "")) : src.split("/").pop()), file: src.split("/").pop(), path: src, el: a,
-          start: m.start + xm.at, dur: Math.min(xm.dur, m.dur - xm.at), icon: vo ? "i-mic" : "i-audio", order: vo ? 1 : sfx ? 3 : 2, peaks: null, media: xm });
-      });
-      const lab = tpl.content.querySelector("[data-scrubline-label][data-composition-id]");
-      m.el = el; m.label = lab ? lab.dataset.scrublineLabel : null; S.mounts.push(m);
-      m.done = true;
+      mountScene(m, await (await fetch(S.fmt.base + m.src)).text());
+      S.mounts.push(m); m.done = true;
     }
     S.lanes.sort((a, b) => a.order - b.order);
     const t0 = performance.now();
@@ -259,10 +245,89 @@
     loadAssets(); if (!STATIC) api("git").then((g) => { renderGit(g); afterReload(); }).catch(() => {});
     if (STATIC) setLive("demo"); else live();
     S.filter = store.get("filter." + S.project.name, "open");
-    seek(t); renderTimeline(); renderInspector(); renderComments(); renderBar(); renderSave(); syncCompareBtn();
+    seek(t); renderTimeline(); renderInspector(); renderComments(); renderBar(); renderSave(); syncCompareBtn(); loadWork();
+    setInterval(renderWork, 30000);                                          // "· 2 min ago", and hiding a finished plan after 10 minutes
     for (const l of S.lanes) loadPeaks(l);
     S.booted = true; schedulePreload();                                       // then warm the last few versions for Compare
     const c0 = qs.get("comment"); if (c0) { const c = S.comments.find((x) => x.id === c0); if (c) openThread(c); }
+  }
+  /**
+   * Mount a scene from its file: the <template>'s markup, then its scripts (they register window.__timelines[cid]), its
+   * videos and sounds. At boot it's appended to the stage; for a hot swap (one scene's file changed: a work unit's
+   * commit, or an edit on disk) it takes the old mount's place, so the rest of the film, the playhead and the studio's
+   * state stay as they are.
+   */
+  function mountScene(m, html, old = null) {
+    const tpl = new DOMParser().parseFromString(html, "text/html").querySelector("template");
+    if (!tpl) throw new Error(`${m.src} has no <template>`);
+    const el = document.createElement("div"); el.className = "scrubline-mount"; el.id = "m-" + m.cid; el.hidden = old ? old.hidden : true;
+    if (old) old.replaceWith(el); else stage.appendChild(el);
+    const scripts = [];
+    for (const nd of [...tpl.content.childNodes]) nd.nodeName === "SCRIPT" ? scripts.push(nd.textContent) : el.appendChild(document.importNode(nd, true));
+    for (const code of scripts) { const sc = document.createElement("script"); sc.textContent = code; el.appendChild(sc); }
+    el.querySelectorAll("video[data-start]").forEach((v) => { v.muted = true; v.preload = "auto"; S.videos.push({ v, m, at: +v.dataset.start, dur: +(v.dataset.duration || 1e9), from: +(v.dataset.mediaStart || 0) }); });
+    el.querySelectorAll("audio[data-start]").forEach((a) => {
+      a.preload = "auto"; const xm = { v: a, m, at: +a.dataset.start, dur: +(a.dataset.duration || 1e9), from: +(a.dataset.mediaStart || 0), audio: true };
+      S.media.push(xm); const src = a.getAttribute("src") || "", vo = /^vo-/.test(a.id), sfx = /^sfx-/.test(a.id);
+      S.lanes.push({ key: m.cid + ":" + (a.id || src), name: a.dataset.scrublineLabel || (vo ? "Voice-over" : a.id ? title(a.id.replace(/^sfx-/, "")) : src.split("/").pop()), file: src.split("/").pop(), path: src, el: a,
+        start: m.start + xm.at, dur: Math.min(xm.dur, m.dur - xm.at), icon: vo ? "i-mic" : "i-audio", order: vo ? 1 : sfx ? 3 : 2, peaks: null, media: xm });
+    });
+    const lab = tpl.content.querySelector("[data-scrubline-label][data-composition-id]");
+    m.el = el; m.label = lab ? lab.dataset.scrublineLabel : null;
+  }
+  // ------------------------------------------------------------ Claude's work units (.scrubline/work.json), live
+  async function loadWork() {
+    if (STATIC || AT || FRAME_MODE) return;
+    try { S.work = await api("work"); } catch { S.work = null; }
+    renderWork(); renderComments(); renderPins();
+  }
+  const UNIT_ICON = { queued: "i-clock", working: "i-refresh", done: "i-check", failed: "i-alert" };
+  function renderWork() {
+    const box = $("scrubline-workstrip"); if (!box) return;
+    const units = (S.work && Array.isArray(S.work.units) ? S.work.units : []).filter((u) => u && typeof u.id === "string");
+    const active = units.some((u) => u.state === "queued" || u.state === "working" || u.state === "failed");
+    const lastAt = units.map((u) => u.finished || u.started || "").sort().at(-1);
+    const recent = lastAt && Date.now() - new Date(lastAt) < 10 * 60000;
+    box.hidden = !units.length || (!active && !recent) || S.workHidden === (S.work && S.work.created);
+    if (box.hidden) return;
+    const done = units.filter((u) => u.state === "done").length, failed = units.filter((u) => u.state === "failed").length;
+    const fixes = units.some((u) => (u.comment_ids || []).length);
+    const head = active ? `Claude is working · ${done} of ${units.length} ${fixes ? "fixed" : "done"}` : `Claude finished ${done} of ${units.length}${lastAt ? " · " + ago(lastAt) : ""}`;
+    const cm = (u) => (u.comment_ids || []).map((id) => S.comments.find((c) => c.id === id)).filter(Boolean);
+    box.innerHTML = `<div class="scrubline-workstrip__h"><span class="sl-av sl-av--claude sl-av--sm"></span><b class="t-body-s-strong" id="scrubline-work-head">${esc(head)}</b>${failed ? `<span class="sl-status sl-status--conflict">${icon("i-alert")}${failed} couldn’t be done</span>` : ""}</div>
+      <div class="scrubline-units">${units.map((u) => { const c = cm(u)[0]; return `<button type="button" class="scrubline-unit" data-unit="${esc(u.id)}" data-state="${esc(u.state)}" title="${esc(`${u.title} · ${u.state}${u.reason ? ": " + u.reason : ""}`)}">${icon(UNIT_ICON[u.state] || "i-clock")}<span>${c ? "#" + nOf(c) + " " : ""}${esc(u.title)}</span></button>`; }).join("")}</div>
+      ${active ? "" : `<button class="sl-btn sl-btn--sm sl-btn--quiet sl-btn--icon" type="button" id="scrubline-work-x" aria-label="Hide">${icon("i-x")}</button>`}
+      <div class="sl-progress" aria-hidden="true">${units.map((u) => `<i class="${u.state === "done" ? "" : u.state === "working" ? "is-working" : u.state === "failed" ? "is-failed" : "todo"}" style="flex:1"></i>`).join("")}</div>`;
+    box.querySelectorAll("[data-unit]").forEach((b) => b.addEventListener("click", () => {
+      const u = units.find((x) => x.id === b.dataset.unit), c = u && cm(u)[0];
+      if (c) return openThread(c);
+      const m = u && (u.scenes || []).map((id) => S.mounts.find((x) => x.cid === id)).find(Boolean); if (m) seek(m.start + 0.01);
+    }));
+    const x = $("scrubline-work-x"); if (x) x.addEventListener("click", () => { S.workHidden = S.work && S.work.created; renderWork(); });
+  }
+  /** Swap in the scenes whose files changed; the playhead, zoom, selection and held edits stay. Returns false to fall back to a full reload. */
+  async function reloadScenes(files) {
+    const ms = S.mounts.filter((m) => files.includes(S.fmt.base + m.src));
+    if (!ms.length || ms.length !== new Set(files.filter((f) => f.startsWith(S.fmt.base + "compositions/"))).size) return false;   // a new or removed scene: the root changed too
+    const t = S.cur;
+    for (const m of ms) {
+      const url = window.scrublineHosted && window.scrublineHosted.url ? window.scrublineHosted.url(S.fmt.base + m.src) : S.fmt.base + m.src + "?v=" + Date.now();
+      const html = await (await fetch(url, { cache: "no-store" })).text();
+      const old = window.__timelines[m.cid]; try { old && old.kill && old.kill(); } catch {}
+      delete window.__timelines[m.cid];
+      S.videos = S.videos.filter((x) => x.m !== m); S.media = S.media.filter((x) => x.m !== m); S.lanes = S.lanes.filter((l) => !(l.media && l.media.m === m));
+      mountScene(m, html, m.el);
+      const t0 = performance.now();
+      while (!window.__timelines[m.cid] && performance.now() - t0 < 15000) await new Promise((r) => setTimeout(r, 60));
+      S.lanes.sort((a, b) => a.order - b.order);
+      for (const l of S.lanes) if (l.media && l.media.m === m) loadPeaks(l);
+    }
+    applyOverrides(); S.layers = S.mounts.map(buildLayers); applyTiming();
+    S.cur = -1; seek(t);
+    renderTimeline(); renderInspector(); renderPins();
+    S.sceneReloads = (S.sceneReloads || 0) + ms.length;
+    window.scrubline && (window.scrubline.sceneReloads = S.sceneReloads);
+    return true;
   }
   const normOv = (o) => ({ text: {}, styles: {}, tokens: {}, timing: {}, duration: {}, audio: {}, ...(o && typeof o === "object" ? o : {}) });
 
@@ -796,7 +861,7 @@
       <span class="t-caption c-3">By time in film</span></div></div>`;
     // Claude is working: the comments it claimed (scrubline_comments) and how many it fixed since
     const claimed = S.comments.filter((c) => c.claim && isOpen(c)), since = claimed.map((c) => c.claim.at).sort()[0];
-    if (claimed.length) {
+    if (claimed.length && !(S.work && (S.work.units || []).length)) {
       const done = S.comments.filter((c) => c.status === "fixed" && (c.replies || []).some((r) => isClaude(r.author) && since && r.at >= since));
       const all = done.concat(claimed.sort((a, b) => a.t - b.t));
       h += `<div class="sl-section scrubline-work" role="status"><div class="scrubline-work-h"><span class="sl-av sl-av--claude sl-av--sm"></span><b class="t-title-m">Claude is working on ${plural(all.length, "comment")}</b><span class="t-caption c-2 scrubline-nowrap">${done.length} of ${all.length} done</span></div>
@@ -895,8 +960,9 @@
   // Git has no "round 3": each checkpoint (a commit Claude makes with scrubline_checkpoint, i.e. not one of the studio's
   // own "Scrubline: …" data commits) closes a review round. What came after the last checkpoint is the round in progress.
   const DATA_RE = /^Scrubline( studio)?: /;
+  const UNIT_RE = /^Scrubline: (.+) \((fixes comments? ([^)]+)|unit [^)]+)\)$/;      // one work unit's commit (scrubline_unit_done)
   const isCheckpoint = (c) => !DATA_RE.test(c.subject || "");
-  const byClaude = (c) => isCheckpoint(c) || /^Scrubline: (Claude is reviewing|reply to comment \S+ \()/.test(c.subject || "");
+  const byClaude = (c) => isCheckpoint(c) || UNIT_RE.test(c.subject || "") || /^Scrubline: (Claude is reviewing|Claude is working on |plan \d+ unit|couldn't finish |reply to comment \S+ \()/.test(c.subject || "");
   function humanCommit(c) {
     const s = c.subject || ""; let r;
     if ((r = s.match(/^Scrubline studio: (\d+) edits? \((.*)\)$/))) return { icon: "i-text", text: `${plural(+r[1], "studio edit")}: ${r[2]}` };
@@ -905,6 +971,10 @@
     if ((r = s.match(/^Scrubline: reply to comment (\S+)(?: \((\w+)\))?/))) return { icon: "i-claude", text: `Reply on ${ref(r[1])}${r[2] === "fixed" ? " · fixed" : r[2] === "open" ? " · a question" : r[2] === "resolved" ? " · resolved" : ""}` };
     if ((r = s.match(/^Scrubline: (resolve|reopen|mark fixed) comment (\S+)/))) return { icon: r[1] === "resolve" ? "i-check" : "i-refresh", text: `${{ resolve: "Resolved", reopen: "Reopened", "mark fixed": "Marked fixed" }[r[1]]} ${ref(r[2])}` };
     if (/^Scrubline: Claude is reviewing/.test(s)) return { icon: "i-claude", text: s.replace(/^Scrubline: /, "") };
+    if ((r = s.match(UNIT_RE))) { const ids = r[3] ? r[3].split(/,\s*/).map(ref).join(", ") : ""; return { icon: "i-check", text: `${r[1]}${ids ? " · fixes " + ids : ""}` }; }
+    if ((r = s.match(/^Scrubline: Claude is working on (.+)$/))) return { icon: "i-claude", text: `Claude started: ${r[1]}` };
+    if ((r = s.match(/^Scrubline: plan (\d+) units?$/))) return { icon: "i-claude", text: `Claude planned ${plural(+r[1], "fix", "fixes")}` };
+    if ((r = s.match(/^Scrubline: couldn't finish (.+)$/))) return { icon: "i-alert", text: `Claude couldn’t finish: ${r[1]}` };
     return { icon: "i-check", text: s };
   }
   function rounds(g) {
@@ -915,10 +985,10 @@
     const list = out.map((r, i) => ({ n: i + 1, name: `Round ${i + 1}`, ...r, at: r.cp.date, sha: r.cp.sha }));
     if (cur.length || !list.length) list.push({ n: list.length + 1, name: `Round ${list.length + 1}`, commits: cur, cp: null, at: cur.at(-1)?.date || null, sha: cur.at(-1)?.sha || null, open: true });
     for (const r of list) {
-      const counts = { comments: 0, edits: 0, replies: 0 };
-      for (const c of r.commits) { if (/^Scrubline: comment at/.test(c.subject)) counts.comments++; else if (/^Scrubline studio:/.test(c.subject)) counts.edits += +((c.subject.match(/(\d+) edit/) || [0, 1])[1]); else if (/^Scrubline: reply to/.test(c.subject)) counts.replies++; }
+      const counts = { comments: 0, edits: 0, replies: 0, fixes: 0 };
+      for (const c of r.commits) { if (UNIT_RE.test(c.subject)) counts.fixes++; else if (/^Scrubline: comment at/.test(c.subject)) counts.comments++; else if (/^Scrubline studio:/.test(c.subject)) counts.edits += +((c.subject.match(/(\d+) edit/) || [0, 1])[1]); else if (/^Scrubline: reply to/.test(c.subject)) counts.replies++; }
       const people = [...new Set(r.commits.filter((c) => !byClaude(c)).map((c) => c.author).filter(Boolean))];
-      const parts = [counts.edits ? plural(counts.edits, "edit") : "", counts.comments ? plural(counts.comments, "comment") : "", counts.replies ? plural(counts.replies, "reply", "replies") : ""].filter(Boolean);
+      const parts = [counts.fixes ? plural(counts.fixes, "fix", "fixes") + " by Claude" : "", counts.edits ? plural(counts.edits, "edit") : "", counts.comments ? plural(counts.comments, "comment") : "", counts.replies ? plural(counts.replies, "reply", "replies") : ""].filter(Boolean);
       r.who = r.cp ? "claude" : people[0] || null;
       r.what = r.cp ? `${r.cp.subject}${parts.length ? " · " + parts.join(", ") : ""}` : r.commits.length ? `${people.length ? people.join(", ") + ": " : ""}${parts.join(", ") || plural(r.commits.length, "change")} so far` : (g.changes || []).length ? "Changes not committed yet" : "Nothing yet";
     }
@@ -1303,7 +1373,15 @@
     if (ev.type === "git") return renderGit(ev.git);
     if (ev.type !== "change") return;
     const f = ev.files;
-    if (f.some((p) => p === S.fmt.base + "index.html" || p.startsWith(S.fmt.base + "compositions/") || /^assets\/vendor\//.test(p))) { beforeReload("files"); location.reload(); return; }
+    if (f.some((p) => p === S.fmt.base + "index.html" || /^assets\/vendor\//.test(p))) { beforeReload("files"); location.reload(); return; }
+    const sceneFiles = f.filter((p) => /^([^/.][^/]*\/)?compositions\/[^/]+\.html$/.test(p));
+    if (sceneFiles.length) {                                                   // one scene changed (a work unit): swap it in place
+      const mine = sceneFiles.filter((p) => p.startsWith(S.fmt.base + "compositions/"));
+      let ok = !mine.length;
+      if (mine.length) { try { ok = await reloadScenes(mine); } catch (e) { console.warn("scene swap:", e); ok = false; } }
+      if (!ok) { beforeReload("files"); location.reload(); return; }
+    }
+    if (f.some((p) => p.endsWith(".scrubline/work.json"))) loadWork();
     if (f.includes("overrides.json")) { S.overrides = normOv(await api("overrides")); applyOverrides(); applyTiming(); renderInspector(); renderTimeline(); const sc = sceneAt(S.cur); repaint(sc ? sc.cid : ""); }
     if (f.some((p) => p.endsWith(".scrubline/comments.json"))) {
       const before = new Map(S.comments.map((c) => [c.id, c]));
