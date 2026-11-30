@@ -185,7 +185,10 @@ escapes the count when it's authorized. So:
   picks, and a token can only reach what both the user and the installation can. The broker sends the user to
   `github.com/login/oauth/authorize` with a `state` and a PKCE challenge; GitHub returns to
   `<broker>/auth/callback.html`, which checks the state and posts the code (and the PKCE verifier) to
-  `/api/github/token`.
+  `/api/github/token`. While it works it shows the steps ("Back from GitHub · Getting things ready…"): GitHub confirmed
+  it's you (`/user`), which repositories Scrubline can open (`/user/installations` and one
+  `…/repositories?per_page=1` per installation, for the count), then back to where sign-in started. Those calls go
+  from the broker origin, with the new token, to `api.github.com` only (a test's `api=` is honoured on localhost only).
 - **`api/github/token.js`** is the only server-side code: a dependency-free Vercel function that adds the App's client
   secret to the exchange with GitHub and passes the answer back. It accepts only `POST`s whose `Origin` is a broker and
   whose `redirect_uri` is that broker's own; it stores nothing and logs nothing. It also refreshes tokens
@@ -199,11 +202,13 @@ escapes the count when it's authorized. So:
   (or `update`). With *Request user authorization (OAuth) during installation* turned on it adds a `code`, but never a
   `state`, so that code can't be told apart from a forged link (CSRF) and is **not exchanged**. `callback.js`
   recognises the install return before the state check and goes back to the saved page if it's on the broker's own
-  origin (otherwise to the site root), adding `?installed=1`: the broker drops the flag from the address, shows
-  "Scrubline app installed" and checks access again, which clears the install banner. If nobody is signed in, it also
-  adds `&signin=1`, and the broker starts a normal sign-in (with `state` and PKCE).
+  origin (otherwise to the site root), adding `?installed=1&installation=<id>`: the broker drops them from the address,
+  shows "Scrubline app installed" and checks access again, which clears the install banner; on Home, a banner says how
+  many repositories Scrubline can now see in that account. If nobody is signed in, it also adds `&signin=1`, and the
+  broker starts a normal sign-in (with `state` and PKCE), keeping `installed` for the page it comes back to.
 - Every other callback still needs the `state` saved in this tab when sign-in started. A stale tab or a link from
-  elsewhere (a `code` with no `state` and no install parameters) is refused, with a **Back to Scrubline** link.
+  elsewhere (a `code` with no `state` and no install parameters) is refused: "That sign-in link has expired", with
+  **Sign in again** and **Go to Home**.
 
 ### The dashboard (`hosted/dashboard.js`)
 
@@ -213,16 +218,22 @@ the scenes origin and the postMessage API are unchanged).
 
 | View | Shows | GitHub API calls (measured against the fake, see Testing) |
 |---|---|---|
-| signed out | one line on Scrubline, **Sign in with GitHub**, the pasted-token fallback, recent sessions | 0 |
-| `#` (signed in) | recent sessions; the repositories you can open, grouped by account, with search (over 6), **Add repositories** (`github.com/apps/<slug>/installations/new`) and "Open another repository (owner/name)" | 3: `/user`, `/user/installations`, one `/user/installations/{id}/repositories` page per installation per 100 repos. A pasted token: `/user` + `/user/repos` (up to 3 pages), since `/user/installations` only works with App tokens |
-| `#repo=o/n` | that repo's Hyperframes projects, grouped by folder, with size and length and the branches each is on (see "Projects on other branches") | 3 for the default branch: the repo, its head, the tree. Each candidate's `index.html` comes from raw (public) or the contents API (private, 1 each). Only loaded when the repo is picked. Other branches: below |
-| `#repo=o/n&project=p[&branch=b]` | **Start a review branch** `scrubline/<project-slug>` (the default; "New, from b"), existing `scrubline/*` and `claude/*` branches with their last push time, `b` itself ("where the project is"), and the default branch only if the project is on it. Picking `b` or the default branch warns that comments would be committed straight to it | the branch list and the activity feed (shared with the repo view, cached), + 1 for `b`'s head |
-| Open | creates the review branch from the head of the branch the project was found on, `b` (or the default branch) (`POST /repos/{o}/{r}/git/refs`; `422` "already exists" means reuse it), then goes to `?repo=&branch=&project=`, the studio as before | 0–1 |
+| signed out, no route | the landing (`hosted/landing.js`) when it's there, otherwise `#signin` | 0 |
+| `#signin` (`#signin-token`) | sign in: **Continue with GitHub**; "Other ways to sign in" (a pasted token) tucked away (open) | 0 |
+| `#install` | add repositories, in plain words (what GitHub will ask, what Scrubline can and can't do), then **Continue on GitHub** (`github.com/apps/<slug>/installations/new`, same tab; Home is saved as the way back) | 0 |
+| `#` (signed in) | a greeting, search, "Continue where you left off" (recent sessions), and **Your videos**: the 4 most recently pushed repositories are looked inside and their videos listed (title from `meta.json` or the folder, length, formats, the main version, open notes on it); the others are listed to open. Loading, error (Try again, and again automatically after 2 minutes), nothing-to-review and no-results states | 3 for the list: `/user`, `/user/installations`, one `/user/installations/{id}/repositories` page per installation per 100 repos (a pasted token: `/user/repos`, up to 3 pages), then 3 per repository looked inside (the repo, its head, the tree; cached, so going back costs nothing) |
+| `#repo=o/n` | that repo's videos, grouped by folder, with length, formats, scenes and files, and the places (branches) each is in, in plain words (see "Projects on other branches") | 3 for the main version: the repo, its head, the tree. Each candidate's `index.html` (and `meta.json`, format folders' `index.html`, `.scrubline/comments.json`) comes from raw (public) or the contents API (private, 1 each). Other branches: below |
+| `#repo=o/n&project=p[&branch=b]` | "Where should your notes go?": **Start a new review round** `scrubline/<project-slug>` (or `-2`, `-3`… when that exists; recommended), **Continue review round** for the existing one, other review rounds and Claude's working copies with their last push time, `b` itself, and the **Main version** only if the video is on it. Writing straight to the main version (or to `b`, unless it's a review round) asks first, in a dialog. A link to a branch or project that isn't there says so ("We can't find this video"), with details for builders | the branch list and the activity feed (shared with the repo view, cached), + 1 for `b`'s head, + 1 for its tree if it wasn't read already |
+| Open | creates the review round from the head of the branch the project was found on, `b` (or the default branch) (`POST /repos/{o}/{r}/git/refs`; `422` "already exists" means reuse it), then goes to `?repo=&branch=&project=`, the studio as before | 0–1 |
+
+Words: a `scrubline/*` branch is a *review round*, `claude/*` is *Claude's working copy*, the default branch is the
+*main version*; the branch name stays beside them as mono text for builders. Thumbnails are neutral art: the broker
+runs no project code, and its CSP shows no images from the repository.
 
 **Projects on other branches.** A Claude Code session usually builds a video on its own `claude/*` or `scrubline/*`
 branch before anything is merged, so the default branch often has no project yet.
 
-- **When**: automatically when the default branch has none; otherwise an **Also look on other branches** button, so the
+- **When**: automatically when the default branch has none; otherwise a **Look in other places** button, so the
   common case stays at 3 calls.
 - **Order**: session branches (`scrubline/*`, `claude/*`) first, then the rest, each newest first. GitHub's branch list
   carries no dates, so one call to the repository activity feed (`/repos/{o}/{r}/activity`, recent pushes per branch)
@@ -230,20 +241,22 @@ branch before anything is merged, so the default branch often has no project yet
 - **Cost**: one call per branch scanned, the tree at its head (`git/trees/<commit>?recursive=1`, the same detection as
   the default branch, cached per commit). A branch at a commit already scanned costs nothing, and a commit whose tree was
   already read doesn't read its `index.html` again. **Budget**: 10 scans per pass signed in, 3 signed out (60 requests
-  an hour), then **Check N more branches**. Scanning stops early, with a note, when `X-RateLimit-Remaining` is low.
-- **Progress** ("Checking 4 of 10 branches…") shows while the page stays usable; results appear as they're found; the
-  scan stops when the user navigates away (`seq`) and picks up where it left off.
-- **Results** are grouped by folder: a project on several branches is listed once, labelled "on main", "only on
-  claude/abc-xyz" or "on 3 branches", with its branches as chips (default first, then newest, each with "last commit
-  … ago"). Each chip opens the project view with that branch as the source (`&branch=` in the hash).
-- **Look on a branch…** takes any branch name (checked like the broker checks one), for branches beyond the budget.
-- With nothing found, the empty message says how many branches were checked and offers **Check N more branches**.
+  an hour), then **Look in N more places**. Scanning stops early, with a note, when `X-RateLimit-Remaining` is low.
+- **Progress** ("Looking in 4 of 10 places…", with **Stop**) shows while the page stays usable; results appear as
+  they're found; the scan stops when the user navigates away (`seq`) or presses Stop, and picks up where it left off.
+- **Results** are grouped by folder: a project on several branches is listed once ("Only in the main version", "Only in
+  Claude's working copy", "In 3 places. The latest is …"), with its places as chips (main version first, then newest,
+  each with the branch name and when it last changed). Each chip opens the project view with that branch as the source
+  (`&branch=` in the hash).
+- **For builders: look in a specific branch** takes any branch name (checked like the broker checks one), for branches
+  beyond the budget.
+- With nothing found, "No video here yet" says how many places were checked and offers **Look in N more places**.
 - Signed out, a public repo's view (`#repo=o/n`) works too, with the smaller budget; starting a review branch needs a
   sign-in.
 
 Measured against the fake GitHub (public repo; signed in adds 1 for `/user`):
 
-| Branches | Project | First load, signed out / in | Each "Check more" (or "Also look") |
+| Branches | Project | First load, signed out / in | Each "Look in N more places" (or "Look in other places") |
 |---|---|---|---|
 | 1 | on main | 3 / 4 | +1 (the branch list; no activity call for a single branch) |
 | 5 | only on a `claude/*` branch | 8 (3 scans) / 10 (all 4 scanned) | +1 |
@@ -259,16 +272,17 @@ Measured against the fake GitHub (public repo; signed in adds 1 for `/user`):
 - Lists (installations, repos, a repo's info, projects and branches) are cached in `sessionStorage` for 5 minutes,
   per signed-in login; **Refresh** in the bar drops the cache. Rate-limit headers are read as in the studio, and the bar
   warns when few requests are left.
-- **Recent sessions**: the last 5 sessions opened in this browser (`localStorage` on the broker origin, read in a
-  `try`), first on both the landing and the list. The studio records a session when it opens.
-- The studio's bar has **← Projects** back to the dashboard. The bar shows the avatar and @login when signed in, and
-  the account menu says who you're signed in as, with Sign out (before, pressing "Sign in with GitHub" while signed in
-  looked like it did nothing).
+- **Continue where you left off**: the last 5 sessions opened in this browser (`localStorage` on the broker origin,
+  read in a `try`), first on Home. The studio records a session when it opens.
+- The studio's bar has **← Projects** back to the dashboard. The bar shows the avatar and @login when signed in (on
+  Home, the avatar and a chevron, with the name in its label), and the account menu says who you're signed in as, with
+  Sign out.
 - Sign-in from the dashboard comes back to the dashboard (the OAuth callback returns to where sign-in started).
 - Everything from GitHub (logins, repo and branch names, times) is escaped, and links are built with
   `encodeURIComponent`; avatars are only shown from `avatars.githubusercontent.com` (already in the CSP's `img-src`).
-  The CSP is unchanged.
-- Phones: one column, 48–52 px tap targets, no hover-only controls.
+  The CSP is unchanged: styles are classes in `hosted/dashboard.css`, icons are inline SVG, and the sign-in art is
+  `hosted/art/` on the broker origin.
+- Phones: one column, 44 px tap targets, no hover-only controls.
 
 **GitHub App permissions:** nothing beyond *Contents: Read and write* and *Metadata: Read-only*. Listing installations
 and their repositories with a user token needs no extra permission (and Metadata covers the repositories), and creating
@@ -320,10 +334,11 @@ ignored, so a crafted link can't point the token at another server.
   checks, an anonymous load (API call count, no polling, Refresh, a media seek through raw), GitHub App sign-in with a
   refresh, token isolation and the broker's refusals, the comment/reply/checkpoint loop with Claude, refetching only
   changed files, cache pruning, a private repo through the broker, the rate-limit pause, and the pasted token; and the
-  dashboard at phone size: the signed-out landing (no API calls), sign-in back to the dashboard, the repo list from
-  installations with search, caching and Refresh, a repo with no project, finding the project with its size and length,
-  escaped branch names, the warning on main, "Start a review branch" creating `scrubline/video` and opening the studio
-  on it, ← Projects, recent sessions, and a pasted token (`/user/repos`, owner/name, reusing the review branch); and
+  dashboard (mostly at phone size): the sign-in page (no API calls), sign-in back to Home through the callback steps,
+  Home (the list, the newest repositories looked inside, search, no results, GitHub unreachable, nothing to review),
+  caching and Refresh, a repo with no video, a video with its length and formats, review rounds in plain words (escaped),
+  the main version asking first, a new round created and opened, ← Projects, continue, a link that doesn't open, and a
+  pasted token (`/user/repos`, owner/name, continuing the review round); and
   batched studio edits: four edits giving one commit after the idle timer (with the summary message), Save now, a
   comment committing pending edits first, the save on leaving (keepalive), a draft surviving a reload when that save
   fails (and never on the scenes origin), a remote change merged live with no conflict, a two-key conflict settled
