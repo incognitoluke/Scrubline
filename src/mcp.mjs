@@ -497,7 +497,8 @@ server.tool("scrubline_project", {
   need(); await syncIn();
   const p = await call("project");
   return text({ name: p.name, path: S.project ?? null, studio: S.url, formats: p.formats.map((f) => ({ id: f.id, size: `${f.width}x${f.height}`, duration: f.duration,
-    scenes: f.scenes.map((s) => ({ id: s.cid, start: s.start, end: +(s.start + s.dur).toFixed(3), file: f.base + s.src })) })) });
+    scenes: [...(f.rootLayers ? [{ id: "main", start: 0, end: f.duration, file: f.base + "index.html", note: "layers authored in the root composition, on screen under every scene for the whole film" }] : []),
+      ...f.scenes.map((s) => ({ id: s.cid, start: s.start, end: +(s.start + s.dur).toFixed(3), file: f.base + s.src }))] })) });
 });
 
 server.tool("scrubline_comments", {

@@ -120,11 +120,15 @@
         b.setAttribute("aria-label", l); b.title = l; b.setAttribute("aria-expanded", !P.off[p]);
       }
     }
+    // the panels slide (a grid transition): when they settle, lay Compare's before frame over its box again, and undo any
+    // scroll the browser gave the studio meanwhile (old engines without overflow: clip)
+    root.addEventListener("transitionend", (e) => { if (e.target === root || e.target === tl) { root.scrollLeft = root.scrollTop = 0; if (S.fmt) fit(); } });
+    root.addEventListener("scroll", () => { if (root.scrollLeft || root.scrollTop) { root.scrollLeft = root.scrollTop = 0; if (S.fmt) fit(); } });
     function toggle(p, on = P.off[p]) {
       const had = document.activeElement, from = had && had.closest && had.closest("[data-panel]");
       P.off[p] = !on; apply(); save();
       if (from && from.dataset.panel === p && !from.matches(".scrubline-split") && !from.offsetParent) {   // its button went with it: focus the other one
-        const to = [...document.querySelectorAll(`button[data-panel="${p}"]`)].find((b) => b.offsetParent); if (to) to.focus();
+        const to = [...document.querySelectorAll(`button[data-panel="${p}"]`)].find((b) => b.offsetParent); if (to) to.focus({ preventScroll: true });
       }
     }
     function set(p, size) {                                            // below the minimum (less a margin) it snaps shut
@@ -203,16 +207,18 @@
     loading(`Loading scenes · 0 of ${n}`, steps(), "");
     const doc = new DOMParser().parseFromString(await (await fetch(S.fmt.base + "index.html")).text(), "text/html");
     // load the project's own head resources (stylesheets, then scripts one by one, in document order)
-    for (const l of doc.querySelectorAll('head link[rel="stylesheet"]')) {
-      const el = document.createElement("link"); el.rel = "stylesheet"; el.href = res(l.getAttribute("href")); document.head.appendChild(el);
+    const ui = document.querySelector("link[data-scrubline-ui]"), addCss = (css) => { const st = document.createElement("style"); st.textContent = css; ui ? ui.before(st) : document.head.prepend(st); };
+    for (const l of doc.querySelectorAll('head link[rel="stylesheet"]')) {   // scoped to the stage, so the film's rules never restyle the studio
+      const href = new URL(res(l.getAttribute("href")), document.baseURI).href;
+      try { const r = await fetch(href); if (!r.ok) throw new Error(r.status); addCss(scopeCss(await r.text(), href)); }
+      catch { const el = document.createElement("link"); el.rel = "stylesheet"; el.href = href; document.head.appendChild(el); }
     }
     for (const sc of doc.querySelectorAll("head script[src]")) {
       await new Promise((ok) => { const el = document.createElement("script"); el.src = res(sc.getAttribute("src")); el.onload = ok; el.onerror = ok; document.head.appendChild(el); });
     }
     for (const sc of doc.querySelectorAll("head script:not([src])")) { const el = document.createElement("script"); el.textContent = sc.textContent; document.head.appendChild(el); }
     window.__timelines = window.__timelines || {};
-    const css = [...doc.querySelectorAll("style")].map((s) => s.textContent).join("\n").replace(/html,\s*body\s*\{[^}]*\}/g, "");
-    const st = document.createElement("style"); st.textContent = css; const ui = document.querySelector('link[data-scrubline-ui]'); ui ? ui.before(st) : document.head.prepend(st);
+    addCss(scopeCss([...doc.querySelectorAll("style")].map((s) => s.textContent).join("\n").replace(/html,\s*body\s*\{[^}]*\}/g, ""), new URL(res("index.html"), document.baseURI).href));
     fit();                                                                   // again, with the film's styles in
     const au = doc.querySelector("audio");
     if (au) {
@@ -223,6 +229,11 @@
     try { const bm = (au && au.getAttribute("src") || "").split("/").pop().replace(/\.\w+$/, ".json"); S.beatMap = (await (await fetch("beats/" + bm)).json()); S.beats0 = S.beatMap.beatTimes || []; } catch { S.beats0 = []; }
     applyBeats();
     $("scrubline-dur").textContent = "/ " + fmtTC(S.fmt.duration);
+    const root = doc.querySelector('[data-composition-id="main"]');
+    if (root && rootHasLayers(root)) {                                       // visuals authored straight in the root composition: a whole-film scene
+      const m = { cid: "main", src: "index.html", start: 0, dur: S.fmt.duration, root: true };
+      await mountRoot(m, doc, root, au); S.mounts.push(m);
+    }
     for (const [i, m] of S.fmt.scenes.entries()) {
       loading(`Loading scenes · ${i + 1} of ${n}`, steps(), S.fmt.scenes.map((x, j) => j < i ? `${x.cid} ✓` : j === i ? `${x.cid}…` : null).filter(Boolean).join(" · "));
       mountScene(m, await (await fetch(S.fmt.base + m.src)).text());
@@ -267,17 +278,77 @@
     if (old) old.replaceWith(el); else stage.appendChild(el);
     const scripts = [];
     for (const nd of [...tpl.content.childNodes]) nd.nodeName === "SCRIPT" ? scripts.push(nd.textContent) : el.appendChild(document.importNode(nd, true));
+    el.querySelectorAll("style").forEach((st) => { st.textContent = scopeCss(st.textContent, new URL(res(m.src), document.baseURI).href); });
     for (const code of scripts) { const sc = document.createElement("script"); sc.textContent = code; el.appendChild(sc); }
     el.style.visibility = ""; el.hidden = old ? old.hidden : true;
+    registerMedia(m, el);
+    const lab = tpl.content.querySelector("[data-scrubline-label][data-composition-id]");
+    m.el = el; m.label = lab ? lab.dataset.scrublineLabel : null;
+  }
+  /**
+   * The film's CSS, scoped to the stage: every selector gets "#stage " in front (":root", "html", "body" become #stage), so
+   * a film's "img { … }" or "* { … }" styles its own picture and never the studio's panels. url()s are made absolute, as
+   * the rules move from their stylesheet into a <style>. @font-face, @keyframes and the like stay as they are.
+   */
+  function scopeCss(css, base) {
+    css = css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, (all, q, u) => /^(data:|blob:|#|[a-z][\w+.-]*:)/i.test(u.trim()) ? all : `url("${new URL(u.trim(), base).href}")`);
+    const imports = (css.match(/@import\s[^;]+;/g) || []).join("\n");          // replaceSync drops them; they stay at the top
+    let sheet; try { sheet = new CSSStyleSheet(); sheet.replaceSync(css.replace(/@import\s[^;]+;/g, "")); } catch { return css; }
+    const one = (sel) => {
+      sel = sel.trim(); if (!sel) return sel;
+      const m = sel.match(/^(:root|html|body)\b(.*)$/i);
+      if (m) return "#stage" + m[2].replace(/^\s*>?\s*body\b/i, "");
+      if (/^#stage\b/.test(sel)) return sel;
+      return "#stage " + sel;
+    };
+    const split = (txt) => { const out = []; let d = 0, cur = ""; for (const ch of txt) { if ("([".includes(ch)) d++; else if (")]".includes(ch)) d--; if (ch === "," && !d) { out.push(cur); cur = ""; } else cur += ch; } out.push(cur); return out; };
+    const walk = (rules) => [...rules].map((r) => {
+      if (r instanceof CSSStyleRule) return `${split(r.selectorText).map(one).join(", ")} { ${r.style.cssText} }`;
+      if (r.cssRules && (r instanceof CSSMediaRule || r instanceof CSSSupportsRule || (window.CSSContainerRule && r instanceof CSSContainerRule) || (window.CSSLayerBlockRule && r instanceof CSSLayerBlockRule)))
+        return r.cssText.slice(0, r.cssText.indexOf("{")) + "{\n" + walk(r.cssRules) + "\n}";
+      return r.cssText;
+    }).join("\n");
+    return (imports ? imports + "\n" : "") + walk(sheet.cssRules);
+  }
+  /** Does the root composition draw anything itself (not only the music, scene mounts and scripts)? */
+  const SCENE_HOST = "[data-composition-src]";
+  function rootHasLayers(root) {
+    const skip = (n) => /^(SCRIPT|STYLE|TEMPLATE|AUDIO|LINK|META|NOSCRIPT)$/.test(n.nodeName) || (n.matches && n.matches(SCENE_HOST));
+    return [...root.childNodes].some((n) => n.nodeType === 1 ? !skip(n) : n.nodeType === 3 && n.textContent.trim());
+  }
+  /**
+   * The root composition's own layers (photos, captions, … authored straight in index.html, animated by its main timeline):
+   * a copy of the root element without the music and the scene mounts (those are mounted from their own files), under
+   * every scene and on screen for the whole film. Its scripts and the body's (window.__timelines["main"]) run after it.
+   */
+  async function mountRoot(m, doc, root, music) {
+    const el = document.createElement("div"); el.className = "scrubline-mount scrubline-mount--root"; el.id = "m-" + m.cid;
+    stage.appendChild(el);
+    const copy = document.importNode(root, false); el.appendChild(copy);
+    const scripts = [];
+    for (const nd of [...root.childNodes]) {
+      if (nd.nodeName === "SCRIPT") scripts.push(nd);
+      else if (nd === music || (nd.matches && nd.matches(SCENE_HOST))) continue;
+      else copy.appendChild(document.importNode(nd, true));
+    }
+    for (const nd of doc.body.querySelectorAll("script")) if (!root.contains(nd)) scripts.push(nd);
+    for (const nd of scripts) {
+      const sc = document.createElement("script");
+      if (nd.getAttribute("src")) await new Promise((ok) => { sc.src = res(nd.getAttribute("src")); sc.onload = ok; sc.onerror = ok; el.appendChild(sc); });
+      else { sc.textContent = nd.textContent; el.appendChild(sc); }
+    }
+    registerMedia(m, el, music);
+    m.el = el; m.label = root.dataset.scrublineLabel || "Whole film";
+  }
+  function registerMedia(m, el, skip = null) {
     el.querySelectorAll("video[data-start]").forEach((v) => { v.muted = true; v.preload = "auto"; S.videos.push({ v, m, at: +v.dataset.start, dur: +(v.dataset.duration || 1e9), from: +(v.dataset.mediaStart || 0) }); });
     el.querySelectorAll("audio[data-start]").forEach((a) => {
+      if (skip && a.getAttribute("src") === skip.getAttribute("src")) { a.remove(); return; }   // the music: the studio plays it itself
       a.preload = "auto"; const xm = { v: a, m, at: +a.dataset.start, dur: +(a.dataset.duration || 1e9), from: +(a.dataset.mediaStart || 0), audio: true };
       S.media.push(xm); const src = a.getAttribute("src") || "", vo = /^vo-/.test(a.id), sfx = /^sfx-/.test(a.id);
       S.lanes.push({ key: m.cid + ":" + (a.id || src), name: a.dataset.scrublineLabel || (vo ? "Voice-over" : a.id ? title(a.id.replace(/^sfx-/, "")) : src.split("/").pop()), file: src.split("/").pop(), path: src, el: a,
         start: m.start + xm.at, dur: Math.min(xm.dur, m.dur - xm.at), icon: vo ? "i-mic" : "i-audio", order: vo ? 1 : sfx ? 3 : 2, peaks: null, media: xm });
     });
-    const lab = tpl.content.querySelector("[data-scrubline-label][data-composition-id]");
-    m.el = el; m.label = lab ? lab.dataset.scrublineLabel : null;
   }
   // ------------------------------------------------------------ Claude's work units (.scrubline/work.json), live
   async function loadWork() {
@@ -311,7 +382,8 @@
   }
   /** Swap in the scenes whose files changed; the playhead, zoom, selection and held edits stay. Returns false to fall back to a full reload. */
   async function reloadScenes(files) {
-    const ms = S.mounts.filter((m) => files.includes(S.fmt.base + m.src));
+    if (files.includes(S.fmt.base + "index.html")) return false;
+    const ms = S.mounts.filter((m) => !m.root && files.includes(S.fmt.base + m.src));
     if (!ms.length || ms.length !== new Set(files.filter((f) => f.startsWith(S.fmt.base + "compositions/"))).size) return false;   // a new or removed scene: the root changed too
     const t = S.cur;
     for (const m of ms) {
@@ -333,6 +405,7 @@
     window.scrubline && (window.scrubline.sceneReloads = S.sceneReloads);
     return true;
   }
+  const stable = (v) => JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
   const normOv = (o) => ({ text: {}, styles: {}, tokens: {}, timing: {}, duration: {}, audio: {}, ...(o && typeof o === "object" ? o : {}) });
 
   function fit() {
@@ -501,12 +574,15 @@
 
   // ------------------------------------------------------------ playback
   function beatAt(t) { let lo = 0, hi = S.beats.length - 1, a = 0; while (lo <= hi) { const md = (lo + hi) >> 1; if (S.beats[md] <= t + 1e-4) { a = md; lo = md + 1; } else hi = md - 1; } return a; }
-  function sceneAt(t) { return S.mounts.find((m, i) => t >= m.start && (t < m.start + m.dur || i === S.mounts.length - 1)); }
+  function sceneAt(t) {
+    const sc = S.mounts.filter((m) => !m.root);
+    return sc.find((m, i) => t >= m.start && (t < m.start + m.dur || i === sc.length - 1)) || S.mounts.find((m) => m.root);
+  }
   function seek(t) {
     S.cur = clamp(t, 0, S.fmt.duration);
     const now = sceneAt(S.cur);
     for (const m of S.mounts) {
-      const on = m === now; m.el.hidden = !on;
+      const on = m === now || !!m.root; m.el.hidden = !on;
       if (on) { const tl = window.__timelines[m.cid]; if (tl) tl.seek(Math.min(S.cur - m.start, m.dur - 1e-3), false); }
     }
     for (const xm of S.videos.concat(S.media)) {
@@ -593,7 +669,7 @@
       rh += `<button type="button" class="sl-tlmark${c.status === "resolved" ? " sl-tlmark--resolved" : ""}${S.selComment === c.id ? " is-sel" : ""}" data-cid="${esc(c.id)}" style="left:${x(c.t)}px" title="#${nOf(c)} · ${esc(c.text)}" aria-label="Comment ${nOf(c)} at ${fmtT(c.t)}">${nOf(c)}</button>`;
     ruler.innerHTML = rh;
     let lh = `<div class="sl-tl__lbl is-head">Scenes and layers</div><div class="sl-tl__lbl is-scene">${icon("i-layers")}Scenes</div>`, th = `<div class="sl-tlrow is-scene">`;
-    for (const m of S.mounts) th += `<span class="sl-scene${m === sceneAt(S.cur) ? " is-current" : ""}" data-cid="${esc(m.cid)}" style="${pos(m.start, m.start + m.dur)}" title="Double-click to zoom to ${esc(sceneName(m.cid))}">${esc(sceneName(m.cid))}</span>`;
+    for (const m of S.mounts.filter((m) => !m.root || S.mounts.length === 1)) th += `<span class="sl-scene${m === sceneAt(S.cur) ? " is-current" : ""}" data-cid="${esc(m.cid)}" style="${pos(m.start, m.start + m.dur)}" title="Double-click to zoom to ${esc(sceneName(m.cid))}">${esc(sceneName(m.cid))}</span>`;
     th += "</div>";
     // audio lanes, under the scenes so they stay in view
     for (const l of S.lanes) {
@@ -614,8 +690,7 @@
       const am = fmtComments().filter((c) => audioTarget(c) === l.key && c.t >= S.v0 && c.t <= S.v1).map((c) => `<button type="button" class="sl-tlmark${c.status === "resolved" ? " sl-tlmark--resolved" : ""}" data-cid="${esc(c.id)}" style="left:${x(c.t)}px;top:14px" aria-label="Comment ${nOf(c)} on ${esc(l.name)}">${nOf(c)}</button>`).join("");
       th += `<div class="sl-tlrow sl-tlrow--audio${sel ? " is-sel" : ""}" data-lane="${esc(l.key)}">${wave}${fades}${gain}${am}</div>`;
     }
-    const L = S.layers.find((g) => g.m.cid === S.focus);
-    if (L) {
+    for (const L of S.layers.filter((g) => g.m.cid === S.focus || (g.m.root && g.m.cid !== S.focus && g.layers.length))) {
       lh += `<div class="sl-tl__lbl is-scene is-scenel">${icon("i-layers")}${esc(sceneName(L.m.cid))} · ${plural(L.layers.length, "layer")}${S.pinnedFocus ? " · zoomed" : ""}</div>`; th += `<div class="sl-tlrow scrubline-sp"></div>`;
       for (const ly of L.layers) {
         const T = S.overrides.text || {};
@@ -662,12 +737,12 @@
 
   // ------------------------------------------------------------ edit panel
   function rgbToHex(c) { const m = c.match(/\d+(\.\d+)?/g); if (!m) return "#ffffff"; return "#" + m.slice(0, 3).map((v) => (+v | 0).toString(16).padStart(2, "0")).join(""); }
-  // brand colours = every custom property the project declares on :root whose value is a hex colour
+  // brand colours = every custom property the project declares on :root (#stage once scoped: scopeCss) whose value is a hex colour
   function brandTokens() {
     const out = new Set();
     for (const sh of document.styleSheets) { let rules; if (sh.ownerNode?.hasAttribute?.("data-scrubline-ui")) continue;   // skip the studio's own UI colours
       try { rules = sh.cssRules; } catch { continue; }
-      for (const r of rules || []) if (r.selectorText && /(^|,)\s*:root\s*(,|$)/.test(r.selectorText))
+      for (const r of rules || []) if (r.selectorText && /(^|,)\s*(:root|#stage)\s*(,|$)/.test(r.selectorText))
         for (const p of r.style) if (p.startsWith("--") && /^#[0-9a-f]{3,8}$/i.test(r.style.getPropertyValue(p).trim())) out.add(p); }
     return [...out].slice(0, 12);
   }
@@ -693,6 +768,12 @@
     for (const [k, v] of Object.entries(o.duration || {})) out.push({ b: "duration", k, html: `${S.touched.has(k) ? `<span class="sl-dot sl-dot--hollow" aria-hidden="true"></span>` : ""}Length of ${esc(nameOf(keyId(k)))} → ${(+v).toFixed(2)} s` });
     for (const [k, v] of Object.entries(o.audio || {})) { const l = S.lanes.find((y) => y.key === k); out.push({ b: "audio", k, html: `Sound of ${esc(l ? l.name : k)}: ${esc(audioSummary(v))}` }); }
     return out;
+  }
+  /** A selector that finds the same field again after the inspector is rebuilt. */
+  function focusKey(el) {
+    if (el.id) return "#" + CSS.escape(el.id);
+    for (const a of ["data-text-id", "data-token"]) if (el.hasAttribute(a)) return `[${a}="${CSS.escape(el.getAttribute(a))}"]`;
+    return null;
   }
   function renderInspector() {
     if (FRAME_MODE || !S.fmt) return;
@@ -741,8 +822,12 @@
     }).join("") + `</div></div>`;
     const ed = editsList();
     h += `<div class="sl-section"><span class="sl-eyebrow">Your edits in this round</span>${ed.length ? `<ul class="scrubline-edits">${ed.map((e) => `<li class="t-body-s">${e.html}<button class="sl-link t-caption" type="button" data-drop-ovr="${e.b}" data-drop-key="${esc(e.k)}">Reset</button></li>`).join("")}</ul>` : `<p class="t-body-s c-3">Nothing changed yet.</p>`}</div>`;
+    const fa = document.activeElement, fkey = fa && box.contains(fa) ? focusKey(fa) : null;
+    const caret = fkey && typeof fa.selectionStart === "number" ? [fa.selectionStart, fa.selectionEnd] : null;
     box.innerHTML = h;
+    if (fkey) { const nf = box.querySelector(fkey); if (nf) { nf.focus({ preventScroll: true }); if (caret) try { nf.setSelectionRange(...caret); } catch {} } }   // a re-render never takes the field from under the cursor
     box.querySelectorAll("[data-text-id]").forEach((f) => f.addEventListener("input", () => { (S.overrides.text ||= {})[f.dataset.textId] = f.value; saveOverrides(); renderTimelineSoon(); }));
+    box.querySelectorAll("[data-text-id], [data-token]").forEach((f) => f.addEventListener("change", () => setTimeout(renderInspector)));   // "was …", Reset and the edits list catch up when the field is left
     const fc = $("scrubline-f-color"); if (fc) fc.addEventListener("input", () => { ((S.overrides.styles ||= {})[ly.el.id] ||= {}).color = fc.value; saveOverrides(); });
     box.querySelectorAll("[data-nudge]").forEach((b) => b.addEventListener("click", () => { const dt = +(S.overrides.timing || {})[ly.key] || 0; setTiming(ly, dt + +b.dataset.nudge * beatLen() / 4, (S.overrides.duration || {})[ly.key] ?? null); saveOverrides(); renderInspector(); }));
     box.querySelectorAll("[data-reset-time]").forEach((b) => b.addEventListener("click", () => { const k2 = b.dataset.resetTime; delete S.overrides.timing[k2]; delete (S.overrides.duration || {})[k2]; applyTiming(); saveOverrides(); repaint(k2.split(":")[0]); renderInspector(); }));
@@ -1320,7 +1405,7 @@
         ${rep ? `<div class="sl-msg sl-msg--claude"><span class="sl-av sl-av--claude"></span><div class="sl-msg__meta"><b>Claude</b></div><p class="sl-msg__body">${esc(rep.text)}</p></div>` : ""}</div>`; })() : "";
     el.innerHTML = `<div class="scrubline-full-top"><b class="t-body-s-strong">${esc($("scrubline-project").textContent)}</b><span class="t-caption">${cr && S.git ? "Review round " + cr.n + " · " : ""}Preview</span><button class="sl-btn sl-btn--sm" type="button" id="scrubline-full-exit">${icon("i-x")}Exit preview <span class="sl-kbd scrubline-kbd-bare">Esc</span></button></div>
       <div class="scrubline-full-bot">${bubble}<div class="scrubline-full-panel">
-        <div class="scrubline-mini" id="scrubline-mini" aria-label="Timeline"><div class="scrubline-mini-sc">${S.mounts.map((m) => `<span data-cid="${esc(m.cid)}" style="flex:${m.dur}"${m === sceneAt(S.cur) ? ' class="is-current"' : ""}></span>`).join("")}</div>
+        <div class="scrubline-mini" id="scrubline-mini" aria-label="Timeline"><div class="scrubline-mini-sc">${S.mounts.filter((m) => !m.root || S.mounts.length === 1).map((m) => `<span data-cid="${esc(m.cid)}" style="flex:${m.dur}"${m === sceneAt(S.cur) ? ' class="is-current"' : ""}></span>`).join("")}</div>
           <div class="scrubline-mini-done" style="width:${pct(S.cur)}"></div>${cm.filter((c) => !audioTarget(c)).map((c) => `<button class="sl-tlmark${c.status === "resolved" ? " sl-tlmark--resolved" : ""}" type="button" data-fcid="${esc(c.id)}" style="left:${pct(c.t)}" aria-label="Note ${nOf(c)} at ${esc(where(c))}">${nOf(c)}</button>`).join("")}<span class="sl-playhead" style="left:${pct(S.cur)}"></span></div>
         <div class="scrubline-full-row"><button class="sl-btn sl-btn--quiet sl-btn--icon sl-btn--sm" type="button" id="scrubline-full-fb" aria-label="Back one frame">${icon("i-frame-back")}</button><button class="sl-btn sl-btn--primary sl-play" type="button" id="scrubline-full-play" aria-label="${S.playing ? "Pause" : "Play"} (Space)">${icon(S.playing ? "i-pause" : "i-play", "")}</button><button class="sl-btn sl-btn--quiet sl-btn--icon sl-btn--sm" type="button" id="scrubline-full-ff" aria-label="Forward one frame">${icon("i-frame-fwd")}</button>
           <span class="t-mono" id="scrubline-full-tc">${fmtTC(S.cur)}</span><span class="t-mono c-3">/ ${fmtTC(d)}</span>
@@ -1412,7 +1497,9 @@
       if (!ok) { beforeReload("files"); location.reload(); return; }
     }
     if (f.some((p) => p.endsWith(".scrubline/work.json"))) loadWork();
-    if (f.includes("overrides.json")) { S.overrides = normOv(await api("overrides")); applyOverrides(); applyTiming(); renderInspector(); renderTimeline(); const sc = sceneAt(S.cur); repaint(sc ? sc.cid : ""); }
+    const fresh = f.includes("overrides.json") ? normOv(await api("overrides")) : null;
+    // overrides.json changed: skip our own save coming back (or one still on its way), so the field being typed in stays as it is
+    if (fresh && S.saveState !== "saving" && stable(fresh) !== stable(S.overrides)) { S.overrides = fresh; applyOverrides(); applyTiming(); renderInspector(); renderTimeline(); const sc = sceneAt(S.cur); repaint(sc ? sc.cid : ""); }
     if (f.some((p) => p.endsWith(".scrubline/comments.json"))) {
       const before = new Map(S.comments.map((c) => [c.id, c]));
       S.comments = await api("comments"); renderComments(); renderTimeline(); renderPins();
