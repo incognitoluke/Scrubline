@@ -38,7 +38,7 @@ Or just ask: *"Open this project in Scrubline."* Claude then does the following:
 
 In a cloud session (Claude Code on the web, or any remote machine), step 2 also pushes the `scrubline/<project>` branch, and step 3 gives you the hosted studio's link instead: see [GitHub mode](#github-mode-cloud-sessions).
 
-From there, ask for changes, or leave comments on the frame (press C, then click) and run `/scrubline:review`. Claude fixes each comment in the source, checks the frame, replies on the comment, and commits the round to the branch (`scrubline_checkpoint`). The studio follows all of it live: edits reload the picture, and commits show up in **Versions** (review rounds) and the **Details** drawer. When you're happy, ask Claude to push the branch and open a pull request, or, in the hosted studio, press **Approve and close this round** (see [Review rounds](#review-rounds)).
+From there, ask for changes, or leave comments on the frame (press C, then click) and run `/scrubline:review`. Claude plans the work as small units, one per comment (or one per scene for a new video), works on units that touch different files in parallel, and commits each one the moment it's done, with a reply on its comment. So you watch the video change one fix at a time: a **Claude is working** strip over the picture shows each unit queued, working, done or failed ("3 of 7 fixed"), each comment says "Claude is on it" while its unit runs, and the changed scene is swapped in where you are, without reloading the page. Any MCP client gets the same method from the server's instructions, skills or not ([Work in units](docs/github-mode.md#work-in-units)). The studio follows all of it live: edits reload the picture, and commits show up in **Versions** (review rounds) and the **Details** drawer. When you're happy, ask Claude to push the branch and open a pull request, or, in the hosted studio, press **Approve and close this round** (see [Review rounds](#review-rounds)).
 
 The plugin has no npm dependencies. Node 20+ and `git` are all it needs. To grab frames (`scrubline_frame`), Claude also needs Playwright with Chromium: run `npm i playwright && npx playwright install chromium` in this folder or in your project.
 
@@ -184,11 +184,15 @@ Concurrent edits merge by id; when both sides changed a status, resolved beats f
 | Tool | Purpose |
 |---|---|
 | `scrubline_open` | start or resume a session: repo (path, `owner/name` or URL), project, branch, mode (`local` or `github`); returns the studio link |
-| `scrubline_status` | the link again, the branch, its commits and uncommitted files |
-| `scrubline_checkpoint` | commit the project's folder on the session branch, and push it (optional in local mode, default in github mode); changes elsewhere are left alone and listed |
+| `scrubline_status` | the link again, the branch, its commits and uncommitted files, the project's other open review rounds |
+| `scrubline_plan` | record the work as small units (one per comment, or per scene), each owning a few files, in `.scrubline/work.json`; units that share a file must be ordered (`after`) |
+| `scrubline_unit_start` | mark a unit working (its comment shows "Claude is on it"); refused while a unit it waits for isn't done, or another working unit owns one of its files |
+| `scrubline_unit_done` | commit only that unit's files (plus the plan and the comments), push in github mode, reply and mark its comment **Fixed · check it** |
+| `scrubline_unit_failed` | give up on a unit with a reason: a note on its comment, the others carry on |
+| `scrubline_checkpoint` | for leftovers: commit the project's folder on the session branch, and push it (optional in local mode, default in github mode); says which units are still open; changes elsewhere are left alone and listed |
 | `scrubline_close` | stop the studio (the branch stays) |
 | `scrubline_project` | formats, sizes, scenes with start, end and source file |
-| `scrubline_comments` | open (or all) comments: timecode, scene, element, point, text, replies; reading the open ones marks them "Claude is on it" |
+| `scrubline_comments` | open (or all) comments: timecode, scene, element, point, text, replies (`claim: true` marks them all "Claude is on it" at once; with units, each is claimed when its unit starts) |
 | `scrubline_frame` | one frame as a PNG, exactly as the studio shows it |
 | `scrubline_reply` | reply on a comment, saying what changed; it becomes **Fixed · check it** for the reviewer to resolve (`status: "open"` to ask a question instead, `resolve: true` to close it) |
 | `scrubline_overrides` / `scrubline_set_override` | read or set text, colour, token and timing edits |

@@ -76,6 +76,7 @@ export async function createStudio({ project, repo = null, base = null, host = "
   const TOKEN = token === false ? null : token || crypto.randomBytes(18).toString("base64url");
   const OVERRIDES = path.join(PROJECT, "overrides.json");            // applied live by the studio and at build time by the generators
   const COMMENTS = path.join(PROJECT, ".scrubline", "comments.json");
+  const WORK = path.join(PROJECT, ".scrubline", "work.json");
   const session = { repo, base, started: new Date().toISOString() };
 
   // ---- project discovery: every folder (root or one level down) whose index.html is a root composition is a "format"
@@ -214,6 +215,7 @@ export async function createStudio({ project, repo = null, base = null, host = "
         for (const k of ["duration", "audio"]) if (v[k] && typeof v[k] === "object" && Object.keys(v[k]).length) o[k] = v[k];   // newer buckets: only when used
         writeJSON(OVERRIDES, o); return send(res, 200, { ok: true }); }
       if (p === "/api/comments" && req.method === "GET") return send(res, 200, readJSON(COMMENTS, []));
+      if (p === "/api/work" && req.method === "GET") return send(res, 200, readJSON(WORK, null));   // Claude's work units (written by the MCP server)
       if (p === "/api/comments" && req.method === "POST") {
         const v = await body(req); const list = readJSON(COMMENTS, []);
         const audioT = typeof v.target === "string" && v.target.startsWith("audio:");      // a comment on a sound has no point in the frame

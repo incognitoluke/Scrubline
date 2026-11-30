@@ -46,6 +46,13 @@ const json = (r) => JSON.parse(r.content.find((c) => c.type === "text").text);
 try {
   const tools = (await client.listTools()).tools.map((t) => t.name);
   console.log("tools:", tools.join(", "));
+  // the method reaches any MCP client (no skills needed): the initialize result's instructions, and the key rule in the tools
+  const ins = client.getInstructions() || "";
+  for (const want of [/Plan first \(scrubline_plan\)/, /in parallel.*at most 4/, /share a file run one after another/, /npx hyperframes lint/, /Never hold finished work for a final checkpoint/, /skeleton/])
+    assert.match(ins, want, "instructions: " + want);
+  const desc = Object.fromEntries((await client.listTools()).tools.map((t) => [t.name, t.description]));
+  for (const t of ["scrubline_open", "scrubline_comments", "scrubline_checkpoint"]) assert.match(desc[t], /never hold finished work for a final checkpoint/i, t);
+  console.log("method: in the server's instructions ✓ · repeated in scrubline_open, scrubline_comments, scrubline_checkpoint ✓");
 
   const noSession = await client.callTool({ name: "scrubline_comments", arguments: {} });
   assert.ok(noSession.isError && /scrubline_open/.test(noSession.content[0].text), "tools need a session first");
@@ -183,6 +190,86 @@ try {
   assert.equal(g.commits[0].subject, "Smoke: retime the first card");
 
   console.log("scope: refuses main/claude/feature branches ✓ · commits only video/ (app/ left alone, listed) ✓ · main untouched ✓");
+
+  // ---- work in units: a plan of 5 (4 comments fixed, 1 that can't be), two in parallel on different scenes, two in
+  // order on one scene; each unit is its own commit with only its files, and the studio follows unit by unit
+  {
+    const H = { "Content-Type": "application/json", Cookie: ck };
+    const post = async (t, scene, text) => (await (await fetch(origin + "/api/comments", { method: "POST", headers: H, body: JSON.stringify({ t, format: "landscape", scene, x: 960, y: 540, text, author: "sam" }) })).json()).id;
+    const c = [await post(1.5, "title", "Subtitle: more concrete"), await post(9.0, "outro", "Add /start to the URL"), await post(4.2, "features", "Boards → Roadmaps"),
+      await post(3.3, "features", "PLAN. → PLAN IT."), await post(5.0, "features", "Make the music jazzier")];
+    const F = { title: "compositions/01-title.html", features: "compositions/02-features.html", outro: "compositions/03-outro.html" };
+    const units = [
+      { id: "u1", title: "Subtitle copy", comment_ids: [c[0]], scenes: ["title"], files: [F.title] },
+      { id: "u2", title: "Outro URL", comment_ids: [c[1]], scenes: ["outro"], files: [F.outro] },
+      { id: "u3", title: "Boards card label", comment_ids: [c[2]], scenes: ["features"], files: [F.features] },
+      { id: "u4", title: "Headline words", comment_ids: [c[3]], scenes: ["features"], files: [F.features] },
+      { id: "u5", title: "Jazzier music", comment_ids: [c[4]], files: ["overrides.json"] },
+    ];
+    const bad = await client.callTool({ name: "scrubline_plan", arguments: { units } });
+    assert.ok(bad.isError && /u3 and u4 both own compositions\/02-features\.html/.test(bad.content[0].text), "two units on one file without an order are refused: " + bad.content[0].text);
+    units[3].after = ["u3"];
+    const head0 = sh("rev-parse", "HEAD");
+    const plan = json(await call("scrubline_plan", { units }));
+    assert.deepEqual(plan.plan.map((u) => u.state), ["queued", "queued", "queued", "queued", "queued"]);
+    // the studio, watching: the strip, and each scene swapped in place (no page reload)
+    let pg = null, br = null; try { br = await createRequire(path.join(here, "..", "noop.js"))("playwright").chromium.launch(); } catch {}
+    if (br) { pg = await br.newPage(); await pg.goto(open.studio_link); await pg.waitForFunction(() => window.scrubline?.state?.layers?.length > 0, null, { timeout: 60000 }); await pg.evaluate(() => { window.__sameDocument = true; });
+      await pg.waitForFunction(() => /0 of 5 fixed/.test(document.getElementById("scrubline-workstrip")?.textContent || ""), null, { timeout: 10000 }); }
+    const edit = (rel, from, to) => { const f = path.join(repo, "video", rel); const s0 = fs.readFileSync(f, "utf8"); assert.ok(s0.includes(from), rel + " has " + from); fs.writeFileSync(f, s0.replace(from, to)); };
+    const work = async (id, rel, from, to, reply) => {
+      await call("scrubline_unit_start", { id, owner: "sub-" + id });
+      edit(rel, from, to);
+      return json(await call("scrubline_unit_done", { id, message: reply.split(".")[0], reply, changes: [rel] }));
+    };
+    const commentState = async (id) => { const x = (await (await fetch(origin + "/api/comments", { headers: H })).json()).find((y) => y.id === id); return x.status === "open" && x.claim ? "working" : x.status; };
+    assert.equal(await commentState(c[0]), "open");
+    // u4 can't start before u3; u1, u2 run in parallel (and u5 fails meanwhile)
+    const early = await client.callTool({ name: "scrubline_unit_start", arguments: { id: "u4" } });
+    assert.ok(early.isError && /after u3/.test(early.content[0].text));
+    const [d1, d2] = await Promise.all([
+      work("u1", F.title, "Boards that plan themselves.", "Boards that plan your week.", "Made the subtitle concrete."),
+      work("u2", F.outro, ">northstar.example<", ">northstar.example/start<", "Added /start to the URL."),
+      (async () => { await call("scrubline_unit_start", { id: "u5" }); return json(await call("scrubline_unit_failed", { id: "u5", reason: "The music is a licensed track; I can't change its style." })); })(),
+    ]);
+    assert.match(d1.commit, /Scrubline: Made the subtitle concrete \(fixes comment /); assert.match(d2.commit, /Scrubline: Added \/start to the URL \(fixes comment /);
+    await call("scrubline_unit_start", { id: "u3" });
+    assert.equal(await commentState(c[2]), "working", "a working unit's comment shows Claude is on it");
+    const busy = await client.callTool({ name: "scrubline_unit_start", arguments: { id: "u4" } });
+    assert.ok(busy.isError && /after u3/.test(busy.content[0].text), "the second unit on that file waits");
+    edit(F.features, ">Boards<", ">Roadmaps<");
+    json(await call("scrubline_unit_done", { id: "u3", message: "Boards card is now Roadmaps", reply: "Renamed the card." }));
+    await work("u4", F.features, ">PLAN.<", ">PLAN IT.<", "Headline now says PLAN IT.");
+    // four separate unit commits, each with only its unit's files (plus the plan and the comments)
+    const unitCommits = sh("log", "--format=%H%x00%s", `${head0}..HEAD`).split("\n").map((l) => l.split("\0")).filter(([, s]) => /\(fixes comment /.test(s));
+    assert.equal(unitCommits.length, 4, "one commit per finished unit");
+    const own = { "u1": F.title, "u2": F.outro, "u3": F.features, "u4": F.features };
+    for (const [sha, subj] of unitCommits) {
+      const files = sh("show", "--name-only", "--format=", sha).split("\n").filter(Boolean);
+      const unit = Object.keys(own).find((u) => c[+u.slice(1) - 1] && subj.includes(c[+u.slice(1) - 1]));
+      assert.ok(files.every((f) => ["video/" + own[unit], "video/.scrubline/work.json", "video/.scrubline/comments.json"].includes(f)) && files.includes("video/" + own[unit]), `${subj}: only its own files (${files.join(", ")})`);
+    }
+    assert.ok(!fs.existsSync(path.join(repo, ".git", "index.lock")), "no index.lock left behind");
+    const w = JSON.parse(fs.readFileSync(path.join(repo, "video/.scrubline/work.json"), "utf8"));
+    assert.deepEqual(w.units.map((u) => u.state), ["done", "done", "done", "done", "failed"]);
+    for (const id of c.slice(0, 4)) assert.equal(await commentState(id), "fixed");
+    const c5 = (await (await fetch(origin + "/api/comments", { headers: H })).json()).find((y) => y.id === c[4]);
+    assert.equal(c5.status, "open"); assert.match(c5.replies.at(-1).text, /couldn't fix this one/);
+    assert.equal(sh("status", "--porcelain", "--", "video"), "", "nothing of the units is left uncommitted");
+    if (pg) {
+      await pg.waitForFunction(() => /4 of 5/.test(document.getElementById("scrubline-workstrip")?.textContent || ""), null, { timeout: 10000 });
+      const r = await pg.evaluate(() => ({ same: window.__sameDocument === true, swaps: window.scrubline.sceneReloads || 0, sub: document.getElementById("title-sub")?.textContent, url: document.getElementById("outro-url")?.textContent }));
+      assert.ok(r.same, "the studio never reloaded the page"); assert.ok(r.swaps >= 3, "scenes swapped in place: " + r.swaps);
+      assert.equal(r.sub, "Boards that plan your week."); assert.equal(r.url, "northstar.example/start");
+      await br.close();
+    }
+    // a checkpoint says when units are still open
+    await call("scrubline_plan", { units: [{ id: "u6", title: "Later", files: [F.title] }], append: true });
+    const cpu = json(await call("scrubline_checkpoint", { message: "Smoke: leftovers", thumbnail: false }));
+    assert.deepEqual(cpu.units_still_open, ["u6 (queued)"]);
+    await call("scrubline_unit_failed", { id: "u6", reason: "Not needed" });
+    console.log("units: overlapping files refused without an order ✓ · u1 ∥ u2 (+ u5 failing) then u3 → u4 ✓ · 4 commits, each only its unit's files ✓ · no index.lock ✓ · comments open → working → fixed ✓ · failed unit leaves the rest ✓ · studio: strip, scenes swapped in place" + (pg ? " ✓" : " (skipped: no Playwright)") + " · checkpoint names open units ✓");
+  }
 
   // a clone Scrubline makes (owner/name): partial, and only the video's folder is checked out
   const c = json(await call("scrubline_open", { repo: "example/film", open_browser: false }));

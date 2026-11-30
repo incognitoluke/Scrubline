@@ -580,7 +580,7 @@
   // Each checkpoint (a commit that isn't one of Scrubline's own "Scrubline: …" data commits) closes a round; what
   // came after the last checkpoint is the round in progress. No extra API call: this reuses the frame's `commits` read.
   const isCheckpoint = (c) => !/^Scrubline( studio)?: /.test(c.subject || "");
-  const isClaude = (c) => isCheckpoint(c) || /^Scrubline: (Claude is reviewing|reply to comment \S+ \()/.test(c.subject || "");
+  const isClaude = (c) => isCheckpoint(c) || /^Scrubline: (Claude is reviewing|Claude is working on |plan \d+ unit|couldn't finish |reply to comment \S+ \()/.test(c.subject || "") || /^Scrubline: .+ \((fixes comments? [^)]+|unit [^)]+)\)$/.test(c.subject || "");
   function rounds() {
     const list = (G.commits || []).slice().reverse(), out = []; let cur = [];
     for (const c of list) { cur.push(c); if (isCheckpoint(c)) { out.push({ n: out.length + 1, cp: c, at: c.date, n_commits: cur.length }); cur = []; } }
