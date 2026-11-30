@@ -38,7 +38,7 @@ Or just ask: *"Open this project in Scrubline."* Claude then does the following:
 
 In a cloud session (Claude Code on the web, or any remote machine), step 2 also pushes the `scrubline/<project>` branch, and step 3 gives you the hosted studio's link instead: see [GitHub mode](#github-mode-cloud-sessions).
 
-From there, ask for changes, or leave comments on the frame (press C, then click) and run `/scrubline:review`. Claude fixes each comment in the source, checks the frame, replies on the comment, and commits the round to the branch (`scrubline_checkpoint`). The studio follows all of it live: edits reload the picture, and commits show up in the **Branch** tab. When you're happy, ask Claude to push the branch and open a pull request.
+From there, ask for changes, or leave comments on the frame (press C, then click) and run `/scrubline:review`. Claude fixes each comment in the source, checks the frame, replies on the comment, and commits the round to the branch (`scrubline_checkpoint`). The studio follows all of it live: edits reload the picture, and commits show up in **Versions** (review rounds) and the **Details** drawer. When you're happy, ask Claude to push the branch and open a pull request.
 
 The plugin has no npm dependencies. Node 20+ and `git` are all it needs. To grab frames (`scrubline_frame`), Claude also needs Playwright with Chromium: run `npm i playwright && npx playwright install chromium` in this folder or in your project.
 
@@ -47,7 +47,7 @@ The plugin has no npm dependencies. Node 20+ and `git` are all it needs. To grab
 Your repository may hold code that has nothing to do with the video. Scrubline keeps to the video:
 
 - **One branch.** It only writes to its own `scrubline/*` branch (`scrubline/<project>` unless you name another `scrubline/…` branch). It refuses `main`, the default branch and any other branch, and it never pushes anything else. The default branch is only read, as the base to compare with.
-- **One folder.** `scrubline_checkpoint` commits only the project's folder. Changes anywhere else in the repo are left uncommitted and listed back to Claude as `outside_project`. The studio's Branch tab only lists the project's uncommitted files.
+- **One folder.** `scrubline_checkpoint` commits only the project's folder. Changes anywhere else in the repo are left uncommitted and listed back to Claude as `outside_project`. The studio's Details drawer only lists the project's uncommitted files.
 - **Clones it makes itself** (`repo: "owner/name"`) are partial (`--filter=blob:none`) and sparse: Scrubline finds the project from git's trees and checks out only its folder, so the rest of the repo never lands on disk, and keeps no local copy of the default branch.
 - If you open a checkout you already have, the files are yours: Scrubline doesn't hide them, it just doesn't commit or push them.
 
@@ -254,7 +254,7 @@ examples/northstar-launch/   sample project
 
 ## Roadmap
 
-1. Pull requests: open one from the Branch tab, and map comments to pull-request review threads.
+1. Pull requests: open one from the Details drawer, and map comments to pull-request review threads.
 2. Trim and stretch layers, and retime individual tweens.
 3. More property edits (position, scale, size), and swapping assets from the assets panel.
 4. A render queue with progress, and side-by-side comparison of two renders.

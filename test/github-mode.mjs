@@ -316,7 +316,8 @@ try {
   {
     gh.setRemaining(6);
     const c7 = await browser.newContext(); const p7 = await studio(c7, STUDIO); await loaded(p7, { gitTab: false });
-    await until("rate note", async () => /rate limit/.test(await p7.textContent("#b-live")));
+    await until("rate note", async () => /Updates paused until/.test(await p7.textContent("#b-live")));
+    assert.match(await p7.textContent("#b-banner"), /GitHub only lets us check for new versions 60 times an hour/);
     console.log("7 rate limit:", JSON.stringify(await p7.textContent("#b-live")));
     await c7.close(); gh.setRemaining(60);
   }
@@ -460,7 +461,7 @@ try {
     assert.ok(gh.requests.some((r) => r.method === "POST" && r.path.endsWith("/git/refs") && r.status === 201));
     assert.equal(new URL(p9.url()).searchParams.get("project"), "video");
     await loaded(p9);
-    assert.ok(await p9.isVisible("#b-back")); assert.equal(await p9.textContent("#b-back"), "← Projects");
+    assert.ok(await p9.isVisible("#b-back")); assert.equal(await p9.textContent("#b-back"), "Home");
     // back to Home: the session is first in "Continue where you left off", one tap reopens it
     await p9.click("#b-back"); await p9.waitForSelector("#d-recent-h");
     assert.equal(await p9.textContent("#d-recent-h"), "Continue where you left off");
@@ -614,19 +615,19 @@ try {
       const r = await fetch(url, { method: "PUT", headers: h, body: JSON.stringify({ message: "Claude: tweak overrides", branch: B, sha: g.sha, content: Buffer.from(JSON.stringify(v, null, 2) + "\n").toString("base64") }) });
       assert.ok(r.ok, "remote commit");
     }
-    assert.equal(await status(), "Saved");
+    assert.equal(await status(), "All changes saved");
 
     // several edits → nothing committed while editing → one commit after the idle timer (2 s here; 3 min live)
     let t0 = tipOf();
     for (const ch of [["text", "title-w1", "NORTHSTAR!"], ["styles", "title-w1", { color: "#ff0000" }], ["timing", "features:feat-card-board", 0.25], ["tokens", "--brand-accent", "#ffb547"]]) { await edit([ch]); await sleep(300); }
-    assert.match(await status(), /^4 unsaved changes · saving in 0:0\d · Claude can't see these yet$/);
+    assert.match(await status(), /^4 unsaved changes · saving in 0:0\d$/);
     assert.equal(since(t0), 0, "nothing committed while editing");
     await until("one commit after the idle timer", () => since(t0) === 1, 10000);
     await sleep(1500); assert.equal(since(t0), 1, "one commit for the batch");
     assert.equal(subject(), "Scrubline studio: 4 edits (text title-w1; color title-w1; token --brand-accent; timing features:feat-card-board)");
     assert.match(run(bare, "log", "-1", "--format=%b", `refs/heads/${B}`), /- text title-w1: "NORTHSTAR\." → "NORTHSTAR!"|- text title-w1: \(none\) → "NORTHSTAR!"/);
     assert.equal(fileAtTip().text["title-w1"], "NORTHSTAR!");
-    await until("Saved", async () => (await status()) === "Saved");
+    await until("Saved", async () => (await status()) === "All changes saved");
     console.log("11 batching: 4 edits → 1 commit after the idle timer ✓ ·", JSON.stringify(subject()));
 
     // from here on, a long idle timer: only Save now, a comment or the cap commit
@@ -650,7 +651,7 @@ try {
     await edit([["tokens", "--brand-ink", "#eeeeee"]]);
     await pg.reload(); sf = await loaded(pg);
     await until("saved on the way out", () => since(t0) === 1);
-    await until("nothing left unsaved", async () => (await status()) === "Saved");
+    await until("nothing left unsaved", async () => (await status()) === "All changes saved");
     // if that save fails (offline, the branch moved…), the draft survives the reload, on the broker origin only
     await edit([["tokens", "--brand-ink", "#fafafa"]]);
     assert.ok(await pg.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith("scrubline.draft."))), "the draft is in the broker's storage");
@@ -678,15 +679,15 @@ try {
     await remote((v) => { v.text["title-sub"] = "Theirs"; v.text["title-eb"] = "Their hello"; });
     await until("conflicts shown", () => pg.isVisible("#b-conflicts"), 15000);
     assert.equal(await pg.locator(".b-cf").count(), 2);
-    assert.match(await pg.textContent("#b-conflicts"), /text title-sub.*keep mine "Mine again".*keep theirs "Theirs"/s);
-    assert.match(await status(), /to decide below/);
+    assert.match(await pg.textContent("#b-conflicts"), /Someone else changed the same things.*Text of title-sub.*Keep mine.*"Mine again".*Keep theirs.*"Theirs"/s);
+    assert.match(await status(), /2 to decide/);
     t0 = tipOf();
     await pg.check('.b-cf:has-text("title-sub") input[value="theirs"]');       // title-eb: the default, keep mine
     await pg.click("#b-cf-save");
     await until("settled and committed", () => since(t0) === 1);
     assert.equal(fileAtTip().text["title-sub"], "Theirs"); assert.equal(fileAtTip().text["title-eb"], "My hello");
     assert.ok(!(await pg.isVisible("#b-conflicts")));
-    await until("Saved", async () => (await status()) === "Saved");
+    await until("Saved", async () => (await status()) === "All changes saved");
     console.log("  same-key conflict: shown, settled (theirs / mine), committed ✓");
 
     // edits on elements that no longer exist: flagged in the inspector, removable
@@ -818,6 +819,49 @@ try {
     await lost.click("a"); sf = await loaded(p13);
     console.log("  deep link ?format=vertical ✓ · project folder URL → a page with Back to the studio ✓ (and back) ✓");
     await c13.close();
+  }
+
+  // ------------------------------------------------------------------ 14. system states in a studio session (9.2, 9.3) and the conflict dialog's look
+  {
+    const shot = async (pg, n) => { if (process.env.SCRUBLINE_SHOTS) await pg.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, n + ".png") }); };
+    const c14 = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await c14.addInitScript((b) => { if (location.origin === b) try { localStorage.setItem("scrubline.auth", JSON.stringify({ kind: "pat", access: "github_pat_states" })); } catch {} }, srv.broker);
+    const pg = await studio(c14, STUDIO + "&idle=600"); const sf = await loaded(pg);
+    const edit = (changes) => sf.evaluate(async (ch) => { const o = await window.SCRUBLINE_API("overrides"); for (const [b, k, v] of ch) { o[b] ||= {}; o[b][k] = v; }
+      return window.SCRUBLINE_API("overrides", { method: "PUT", body: JSON.stringify(o) }); }, changes);
+    // 9.3: a save that can't land: the bar says so, the banner offers Retry, nothing is lost
+    gh.failWrites(true);
+    await edit([["tokens", "--brand-ink", "#123456"]]);
+    await pg.click("#b-savenow");
+    await until("save failed", () => pg.isVisible("#b-banner"), 15000);
+    assert.match(await pg.textContent("#b-banner"), /1 change couldn’t be saved/);
+    assert.match(await pg.textContent("#b-savestate"), /Couldn’t save 1 change/);
+    await shot(pg, "9-savefailed");
+    gh.failWrites(false);
+    await pg.click("#b-bn-retry");
+    await until("saved on retry", async () => (await pg.textContent("#b-savestate")) === "All changes saved" && !(await pg.isVisible("#b-banner")), 15000);
+    // 9.2: the sign-in can read the repo but the App can't write: watch only, with the way to give access
+    gh.refuseWrites(true);
+    const r = await sf.evaluate(() => window.SCRUBLINE_API("comments", { method: "POST", body: JSON.stringify({ t: 1, format: "landscape", scene: "title", x: 5, y: 5, target: null, text: "Can't land." }) }).then(() => "saved", (e) => e.message));
+    assert.match(r, /refused/);
+    await until("not installed", () => pg.isVisible("#b-install"), 15000);
+    assert.match(await pg.textContent("#b-install"), /You can watch, but not comment yet/);
+    assert.equal(await pg.textContent("#b-savestate"), "Watching only");
+    await until("the studio's Comment is locked", () => sf.evaluate(() => document.getElementById("scrubline-comment-mode").disabled));
+    assert.ok(await sf.evaluate(() => document.getElementById("scrubline-tab-insp").hidden), "no Edit tab when the sign-in can't write");
+    await shot(pg, "9-notinstalled");
+    gh.refuseWrites(false);
+    // theme, Details and Share live in the broker's bar and reach the studio frame
+    const light = (f) => f.evaluate(() => document.documentElement.classList.contains("sl-light"));
+    const was = await light(pg); assert.equal(await light(sf), was, "the frame starts in the broker's theme");
+    await pg.click("#b-theme");
+    await until("the other theme on both origins", async () => (await light(pg)) === !was && (await light(sf)) === !was);
+    await pg.click("#b-details"); await until("details drawer", () => sf.evaluate(() => !document.getElementById("scrubline-details").hidden));
+    assert.match(await sf.textContent("#scrubline-gitp"), /scrubline\/review-film/);
+    await shot(pg, "4-6-details-light");
+    await pg.click("#b-theme");
+    await c14.close();
+    console.log("14 system states: couldn't save + Retry ✓ · App can't write → watch only, Comment locked ✓ · theme and Details from the bar ✓");
   }
 
   assert.deepEqual(errors, [], "no page errors");

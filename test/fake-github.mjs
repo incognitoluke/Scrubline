@@ -190,6 +190,7 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
         if (req.method === "PUT") {
           if (!authed) return send(401, { message: "Requires authentication" });
           if (state.failWrites) return send(503, { message: "Service unavailable (test)" });
+          if (state.refuseWrites) return send(403, { message: "Resource not accessible by integration" });   // the App isn't on the repo: read yes, write no
           const v = JSON.parse(await readBody(req)); pin();
           const branch = v.branch || defaultBranch, parent = resolve("refs/heads/" + branch);
           if (!parent) return send(404, { message: "Branch not found" });
@@ -241,6 +242,7 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
     setPrivate: (v) => { state.private = !!v; },
     setInstalled: (v) => { state.installed = !!v; },
     failWrites: (v) => { state.failWrites = !!v; },                         // contents PUTs answer 503 (a save that can't land)
+    refuseWrites: (v) => { state.refuseWrites = !!v; },                     // contents PUTs answer 403 (the sign-in can read but the App can't write)
     failReads: (re, status = 503) => { state.failReads = re ? { re, status } : null; },   // API GETs whose path matches answer status (GitHub unreachable); 200: an empty list
     setNoInstallations: (v) => { state.noInstalls = !!v; },                 // /user/installations lists none (the App is installed nowhere yet)
     setRemaining: (n, { auth = false } = {}) => { state.remaining[auth ? "auth" : "anon"] = n; },

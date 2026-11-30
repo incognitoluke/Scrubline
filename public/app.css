@@ -695,3 +695,4 @@ body.frame-mode .scrubline-pins, body.frame-mode .scrubline-toasts { display: no
 .scrubline-start { justify-self: start; }
 .sl-tl__tracks > .sl-playhead { z-index: 7; }
 .sl-tl__tracks > .sl-tip { z-index: 8; }
+.scrubline-nowrap { white-space: nowrap; }

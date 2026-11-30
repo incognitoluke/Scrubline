@@ -16,16 +16,23 @@
   const HERE = location.origin + location.pathname.replace(/[^/]*$/, "");   // .../scenes/
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const fail = (msg) => { const l = $("scrubline-loading"); l.hidden = false; l.innerHTML = msg; };
+  const fail = (msg) => { const l = $("scrubline-loading"); l.hidden = false; const n = $("scrubline-loading-note"), t = $("scrubline-loading-title");
+    if (n && t) { t.textContent = "Couldn't open the studio"; n.innerHTML = msg; n.parentElement.classList.add("is-error"); } else l.innerHTML = msg; };
+  // Before / after: the older version runs in a nested frame of this same page (?frame&at=<commit>), which asks the
+  // broker through this page instead of messaging it itself.
+  let NESTED = null;
+  try { if (window.parent !== window && window.parent.location.origin === location.origin && window.parent.__scrublineRPC && qs.has("frame") && /^[0-9a-f]{40}$/.test(qs.get("at") || "")) NESTED = window.parent; } catch {}
 
   // ---------------------------------------------------------------- the broker, over postMessage
   let seq = 0; const pending = new Map(), listeners = new Set();
   function rpc(op, args = {}) {
+    if (NESTED) return NESTED.__scrublineRPC(op, args);
     return new Promise((ok, bad) => {
       const id = ++seq; pending.set(id, { ok, bad });
       window.parent.postMessage({ id, op, args }, BROKER);
     });
   }
+  window.__scrublineRPC = (op, args) => (["tree", "blob", "hello"].includes(op) ? rpc(op, args) : Promise.reject(new Error("Not for the before frame: " + op)));
   window.addEventListener("message", (e) => {
     if (e.origin !== BROKER || e.source !== window.parent) return;
     const m = e.data; if (!m || typeof m !== "object") return;
@@ -35,6 +42,10 @@
   });
 
   const H = { hello: null, loaded: null, seen: null, paths: new Map() };
+  const UI = new Set(["theme", "details", "versions", "access", "preview"]), uiQueue = [];
+  const toStudio = (m) => { const ev = { event: m.event }; for (const k of ["theme", "round", "comment", "edit", "why", "login"]) if (k in m && (m[k] === null || ["string", "number", "boolean"].includes(typeof m[k]))) ev[k] = m[k];
+    window.scrublineHost ? window.scrublineHost(ev) : uiQueue.push(ev); };
+  listeners.add((m) => { if (UI.has(m.event)) toStudio(m); });
   const inProject = (f) => (H.hello.project ? H.hello.project + "/" + f : f);
   const trees = new Map();
   async function getTree(commit) {
@@ -130,10 +141,11 @@
 
   // ---------------------------------------------------------------- start
   async function start() {
-    if (!BROKER) return fail("This page only runs inside the Scrubline studio.");
+    if (!BROKER && !NESTED) return fail("This page only runs inside the Scrubline studio.");
     if (window.parent === window) { location.replace(BROKER + "/"); return; }
     if (!("serviceWorker" in navigator)) return fail("This browser can't run the hosted studio here (no service workers in this frame). Try a current Chrome, Edge, Firefox or Safari, outside private browsing.");
     H.hello = await rpc("hello");
+    if (NESTED) H.hello = { ...H.hello, head: qs.get("at") };              // the older commit, read-only
     H.loaded = H.seen = H.hello.head;
     for (const e of await getTree(H.loaded)) H.paths.set(e.p, e);
     await navigator.serviceWorker.register(HERE + "sw.js", { scope: HERE });
@@ -144,7 +156,7 @@
     }
     sessionStorage.removeItem("scrubline.swreload");
     // the commit we show is the current one: the worker drops cached files that aren't in it
-    navigator.serviceWorker.controller.postMessage({ type: "tree", commit: H.loaded, entries: await getTree(H.loaded), raw: rawFor(), current: true });
+    navigator.serviceWorker.controller.postMessage({ type: "tree", commit: H.loaded, entries: await getTree(H.loaded), raw: rawFor(), current: !NESTED });
     const base = document.createElement("base");
     base.href = `${HERE}p/${H.loaded}/${H.hello.project ? H.hello.project.split("/").map(encodeURIComponent).join("/") + "/" : ""}`;
     document.head.prepend(base);
@@ -152,7 +164,10 @@
     document.body.classList.add("scrubline-hosted");                       // the broker's bar already names Scrubline and the repo
     window.SCRUBLINE_API = api; window.SCRUBLINE_LIVE = live;
     window.scrublineHosted = { owner: H.hello.owner, name: H.hello.name, branch: H.hello.branch, project: H.hello.project, sha: () => H.loaded };
-    const s = document.createElement("script"); s.src = HERE + "app.js"; document.body.appendChild(s);
+    window.scrublineHosted.share = () => rpc("share").catch(() => {});
+    const s = document.createElement("script"); s.src = HERE + "app.js";
+    s.onload = () => { if (NESTED) return; toStudio({ event: "theme", theme: H.hello.theme }); if (H.hello.access) toStudio({ event: "access", ...H.hello.access }); for (const ev of uiQueue.splice(0)) window.scrublineHost(ev); };
+    document.body.appendChild(s);
   }
   start().catch((e) => { console.error(e); fail("Could not open the project: " + esc(e.message)); });
 })();

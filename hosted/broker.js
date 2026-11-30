@@ -160,7 +160,7 @@
     const p = DATA[kind]();
     for (let i = 0; i < 4; i++) {
       const { sha, value } = await readData(kind);
-      const out = change(value);
+      const out = change(kind === "comments" ? M().numbered(value) : value);
       const json = JSON.stringify(out.value, null, 2) + "\n";
       if (json.length > 2_000_000) throw err("That file would be too large.", 413);
       const r = await gh(`${R()}/contents/${enc(p)}`, { method: "PUT", body: { message, branch: BRANCH, content: b64(json), ...(sha ? { sha } : {}) } });
@@ -245,38 +245,54 @@
         if (r.status !== 409 && r.status !== 422) throw err(`GitHub ${r.status}: ${(await r.text()).slice(0, 200)}`, r.status);
       }
       throw err("The branch kept changing; try again.", 409);
-    } catch (e) { saveError = String(e.message || e); return "error"; }
-    finally { saving = false; renderSave(); schedule(); }
+    } catch (e) { saveError = String(e.message || e); G.offline = e instanceof TypeError || navigator.onLine === false; return "error"; }
+    finally { saving = false; renderSave(); renderLive(); schedule(); }
   }
+  const SAY = { text: (k) => `Text of ${k}`, styles: (k) => `Colour of ${k}`, tokens: (k) => `Brand colour ${k}`, timing: (k) => `Timing of ${k}`, duration: (k) => `Length of ${k}`, audio: (k) => `Sound of ${k}` };
+  const colourOf = (v) => (typeof v === "string" && /^#[0-9a-f]{3,8}$/i.test(v) ? v : v && typeof v === "object" && typeof v.color === "string" && /^#[0-9a-f]{3,8}$/i.test(v.color) ? v.color : null);
+  /** 6.7: both sides changed the same things; nothing is saved until the person picks, for each one, what to keep. */
   function showConflicts(list) {
-    const box = $("b-conflicts"); box.hidden = false;
-    box.innerHTML = `<p><b>Someone changed the same ${list.length === 1 ? "edit" : "edits"} on GitHub while yours were waiting.</b> Choose what to keep, then save.</p>`
-      + list.map((c, i) => `<div class="b-cf"><span class="b-cf-k">${esc(label(c))}</span>
-          <label><input type="radio" name="b-cf-${i}" value="mine" checked> keep mine <code>${esc(show(getK(draft.mine, c)))}</code></label>
-          <label><input type="radio" name="b-cf-${i}" value="theirs"> keep theirs <code>${esc(show(getK(draft.base, c)))}</code></label></div>`).join("")
-      + `<button class="b-btn b-primary" type="button" id="b-cf-save">Save with these choices</button>`;
+    const box = $("b-conflicts"); box.hidden = false; G.decideLater = false;
+    const others = Math.max(0, pendingCount() - list.length), mins = draft ? Math.max(1, Math.round((Date.now() - draft.lastAt) / 60000)) : 1;
+    box.innerHTML = `<div class="b-dialog" role="dialog" aria-modal="true" aria-labelledby="b-cf-h">
+      <div class="b-dialog__head"><span class="b-status b-status--conflict">${svg("fork")}${list.length} to decide</span><h2 id="b-cf-h">Someone else changed the same things</h2>
+        <p>While your edits were waiting to save, ${list.length === 1 ? "one of the same things was" : list.length + " of the same things were"} changed on GitHub (by Claude or another reviewer). Pick what to keep for each. Nothing is saved until you choose.</p></div>
+      <div class="b-dialog__body">${list.map((c, i) => { const mine = getK(draft.mine, c), theirs = getK(draft.base, c), cm = colourOf(mine), ct = colourOf(theirs);
+        return `<fieldset class="b-cf"><legend>${esc((SAY[c.bucket] || ((k) => k))(""))}<code>${esc(c.key)}</code></legend><div class="${cm || ct ? "b-cf-2" : "b-cf-1"}">
+          <label class="b-choice is-on"><input type="radio" name="b-cf-${i}" value="mine" checked><b>Keep mine <span>· you, ${mins} min ago</span></b><span class="b-choice__val">${cm ? `<i class="b-swatch" data-c="${esc(cm)}"></i>` : ""}${esc(show(mine))}</span></label>
+          <label class="b-choice"><input type="radio" name="b-cf-${i}" value="theirs"><b>Keep theirs <span>· on GitHub now</span></b><span class="b-choice__val">${ct ? `<i class="b-swatch" data-c="${esc(ct)}"></i>` : ""}${esc(show(theirs))}</span></label></div></fieldset>`; }).join("")}</div>
+      <div class="b-dialog__foot"><span>${others ? `Your ${others} other edit${others === 1 ? "" : "s"} save${others === 1 ? "s" : ""} as ${others === 1 ? "it is" : "they are"}.` : ""}</span><button class="b-btn" type="button" id="b-cf-later">Decide later</button><button class="b-btn b-primary" type="button" id="b-cf-save">Save with these choices</button></div></div>`;
+    box.querySelectorAll(".b-swatch[data-c]").forEach((i) => { i.style.background = i.dataset.c; });          // CSSOM, not a style attribute (CSP)
+    box.querySelectorAll(".b-choice input").forEach((r) => r.addEventListener("change", () => box.querySelectorAll(`input[name="${r.name}"]`).forEach((x) => x.closest(".b-choice").classList.toggle("is-on", x.checked))));
     $("b-cf-save").addEventListener("click", () => {
       list.forEach((c, i) => { draft.resolve[ck(c)] = box.querySelector(`input[name="b-cf-${i}"]:checked`).value; });
       storeDraft(); hideConflicts(); flush("resolved");
     });
+    $("b-cf-later").addEventListener("click", () => { G.decideLater = true; box.hidden = true; renderSave(); });
+    box.querySelector("input").focus();
     renderSave();
   }
   function hideConflicts() { const b = $("b-conflicts"); if (b) { b.hidden = true; b.replaceChildren(); } }
+  const offline = () => saveError && (G.offline || navigator.onLine === false);
   function renderSave() {
     const el = $("b-savestate"), btn = $("b-savenow"); if (!el) return;
-    const on = G.mode === "studio" && !!G.frame && (!!G.login || !!draft);
-    el.hidden = !on; btn.hidden = true; if (!on) return;
-    const n = pendingCount(), conflicts = openConflicts().length;
-    el.title = "Claude can't see unsaved changes yet: they're only in this browser until they're committed to the branch.";
-    if (saving) { el.className = "b-save busy"; el.textContent = "Saving…"; return; }
-    if (conflicts) { el.className = "b-save warn"; el.textContent = `${n} unsaved · ${conflicts} to decide below`; return; }
-    if (saveError) { el.className = "b-save err"; el.textContent = "Couldn't save"; el.title = saveError; btn.hidden = false; btn.textContent = "Retry"; return; }
-    if (!n) { el.className = "b-save ok"; el.textContent = "Saved"; el.title = "All studio edits are committed to the branch."; return; }
-    const left = Math.max(0, Math.ceil((dueAt() - Date.now()) / 1000));
-    el.className = "b-save pending";
-    el.replaceChildren(document.createTextNode(`${n} unsaved change${n === 1 ? "" : "s"} · saving in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`));
-    const note = document.createElement("span"); note.className = "b-save-note"; note.textContent = " · Claude can't see these yet"; el.appendChild(note);
-    btn.hidden = false; btn.textContent = "Save now";
+    btn.hidden = true;
+    if (G.mode !== "studio" || !G.frame) { el.hidden = true; return; }
+    el.hidden = false;
+    const put = (cls, ic, text, title) => { el.className = "b-save " + cls; el.innerHTML = `${svg(ic)}<span>${esc(text)}</span>`; el.title = title || ""; };
+    if (!G.login && !draft) { put("", "lock", "Sign in to comment and edit", "You can watch and scrub. Signing in lets you comment and make edits."); renderBanner(); return; }
+    if (G.readOnly) { put("", "eye", "Watching only", G.readOnly); renderBanner(); return; }
+    const n = pendingCount(), conflicts = openConflicts().length, wait = "Claude can't see unsaved changes yet: they're only in this browser until they're committed to the branch.";
+    if (saving) put("pending", "clock", "Saving…", wait);
+    else if (conflicts) { put("err", "fork", `${n} unsaved · ${conflicts} to decide`, wait); if (G.decideLater) { btn.hidden = false; btn.textContent = "Decide"; } }
+    else if (saveError) { put("err", "offline", `Couldn’t save ${n} change${n === 1 ? "" : "s"}`, saveError); btn.hidden = false; btn.textContent = "Retry"; }
+    else if (!n) put("", "check", "All changes saved", "All studio edits are committed to the branch.");
+    else {
+      const left = Math.max(0, Math.ceil((dueAt() - Date.now()) / 1000));
+      put("pending", "clock", `${n} unsaved change${n === 1 ? "" : "s"} · saving in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`, wait);
+      btn.hidden = false; btn.textContent = "Save now";
+    }
+    renderBanner();
   }
 
   // ---------------------------------------------------------------- validation of what the scenes frame may send
@@ -318,7 +334,7 @@
   // ---------------------------------------------------------------- the API the scenes frame may call (nothing else)
   const OPS = Object.assign(Object.create(null), {
     hello: async () => ({ owner: OWNER, name: NAME, branch: BRANCH, project: PROJECT, defaultBranch: G.defaultBranch, head: G.head,
-      public: !G.private, raw: G.private ? null : RAW, login: G.login, signedIn: !!G.login, github: `https://github.com/${OWNER}/${NAME}` }),
+      public: !G.private, raw: G.private ? null : RAW, login: G.login, signedIn: !!G.login, github: `https://github.com/${OWNER}/${NAME}`, theme: theme.get(), access: accessNow() }),
     tree: async ({ commit }) => tree(hex(commit, "commit")),
     blob: async ({ sha }) => {
       const r = await gh(`${R()}/git/blobs/${hex(sha, "blob")}`, { accept: "application/vnd.github.raw" });
@@ -334,8 +350,10 @@
       const base = BRANCH === G.defaultBranch ? null : G.defaultBranch;
       const list = base ? (await ghJSON(`${R()}/compare/${enc(base)}...${enc(BRANCH)}`)).commits.slice().reverse().slice(0, 50)
                         : await ghJSON(`${R()}/commits?sha=${encodeURIComponent(BRANCH)}&per_page=20`);
-      return { base, commits: list.map((c) => ({ sha: c.sha, subject: String(c.commit.message).split("\n")[0], author: c.commit.author?.name || c.author?.login || "",
+      const out = { base, commits: list.map((c) => ({ sha: c.sha, subject: String(c.commit.message).split("\n")[0], author: c.commit.author?.name || c.author?.login || "",
         date: c.commit.committer?.date || c.commit.author?.date, url: `https://github.com/${OWNER}/${NAME}/commit/${c.sha}` })) };
+      G.commits = out.commits; renderRound(); renderLive();                  // the round picker and "updated by Claude", from this same read
+      return out;
     },
     read: async ({ kind }) => {
       if (!Object.hasOwn(DATA, kind)) throw err("Bad kind.", 400);
@@ -372,6 +390,7 @@
         return { value: list, result: c };
       }, `Scrubline: ${reply ? "reply to" : v.status === "resolved" ? "resolve" : v.status === "fixed" ? "mark fixed" : "reopen"} comment ${id}`);
     },
+    share: async () => { await share(); return { ok: true }; },              // the studio's "Copy link": the broker copies its own link (no arguments)
     "overrides.put": async ({ value }) => {                                 // held, not committed (see "Studio edits" above)
       const o = overridesValue(value);
       if (!(await token())) { openMenu(); throw err("Sign in (top right) to save edits.", 401); }
@@ -424,12 +443,57 @@
   }
 
   // ---------------------------------------------------------------- the bar: repo, live state, account
+  // Icons as inline SVG (the broker's CSP has no data: images); paths from the design system's icon set.
+  const ICONS = { down: '<path d="M6 9l6 6 6-6"/>', check: '<path d="M5 12.5l4.5 4.5L19 7" stroke-width="2"/>', clock: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
+    fork: '<path d="M12 21v-7M12 14L6 8M12 14l6-6M6 4v4h4M18 4v4h-4"/>', offline: '<path d="M7 18h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6.2 9.1 4.5 4.5 0 0 0 7 18zM4 4l16 16"/>',
+    lock: '<rect x="5" y="11" width="14" height="9"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+    alert: '<path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17.2v.3"/>', sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+    moon: '<path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z"/>', code: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/>',
+    link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>' };
+  const svg = (n) => `<svg class="b-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ""}</svg>`;
+
+  // ---------------------------------------------------------------- theme: the studio's dark / light, on both origins
+  const theme = {
+    get() { try { const t = localStorage.getItem("scrubline.theme"); if (t === "light" || t === "dark") return t; } catch {} return window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; },
+    apply() { const t = theme.get(), on = G.mode === "studio"; document.documentElement.classList.toggle("sl-light", on && t === "light");
+      const b = $("b-theme"); if (b) { const l = t === "light" ? "Switch to dark theme" : "Switch to light theme"; b.innerHTML = svg(t === "light" ? "moon" : "sun"); b.setAttribute("aria-label", l); b.title = l; } },
+    toggle() { const t = theme.get() === "light" ? "dark" : "light"; try { localStorage.setItem("scrubline.theme", t); } catch {} theme.apply(); tell({ event: "theme", theme: t }); },
+  };
+
+  // ---------------------------------------------------------------- review rounds, from the branch's commits (as the studio's Versions do)
+  // Each checkpoint (a commit that isn't one of Scrubline's own "Scrubline: …" data commits) closes a round; what
+  // came after the last checkpoint is the round in progress. No extra API call: this reuses the frame's `commits` read.
+  const isCheckpoint = (c) => !/^Scrubline( studio)?: /.test(c.subject || "");
+  const isClaude = (c) => isCheckpoint(c) || /^Scrubline: (Claude is reviewing|reply to comment \S+ \()/.test(c.subject || "");
+  function rounds() {
+    const list = (G.commits || []).slice().reverse(), out = []; let cur = [];
+    for (const c of list) { cur.push(c); if (isCheckpoint(c)) { out.push({ n: out.length + 1, cp: c, at: c.date, n_commits: cur.length }); cur = []; } }
+    if (cur.length || !out.length) out.push({ n: out.length + 1, cp: null, at: cur.length ? cur[cur.length - 1].date : null, n_commits: cur.length });
+    return out;
+  }
+  const ago = (iso) => { const s = (Date.now() - new Date(iso)) / 1000; if (!isFinite(s)) return ""; return s < 60 ? Math.max(0, Math.round(s)) + " s ago" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " d ago"; };
+  function renderRound() {
+    const b = $("b-round"), m = $("b-round-menu"); if (!b) return;
+    if (G.mode !== "studio" || !G.commits) { b.hidden = true; return; }
+    const rs = rounds(), cur = rs[rs.length - 1];
+    b.hidden = false; b.innerHTML = `Review round ${cur.n}${svg("down")}`;
+    m.innerHTML = rs.slice().reverse().map((r) => `<button type="button" role="menuitem" data-round="${r.n}"${r === cur ? ' aria-current="true"' : ""}><b>Round ${r.n}${r === cur ? " · now" : ""}</b><span>${esc(r.at ? ago(r.at) : "")}</span><span>${esc(r.cp ? r.cp.subject : r.n_commits ? `${r.n_commits} change${r.n_commits === 1 ? "" : "s"} so far` : "Nothing yet")}</span></button>`).join("")
+      + `<button type="button" role="menuitem" data-round="0"><b>Main version</b><span></span><span>Where round 1 started${G.defaultBranch ? " · " + esc(G.defaultBranch) : ""}</span></button>`;
+  }
+
+  // ---------------------------------------------------------------- the bar: crumbs, live state, save state, theme, Details, Share, account
   function renderBar() {
-    const a = auth.get();
-    $("b-back").hidden = G.mode !== "studio" || !OWNER;
+    const a = auth.get(), studio = G.mode === "studio" && !!OWNER;
+    document.body.classList.toggle("b-studio", studio);
+    $("b-crumbs").hidden = !studio; $("b-back").hidden = !studio;
     $("b-back").setAttribute("href", dashboardLink());
     $("b-home").setAttribute("href", dashboardLink());
-    $("b-repo").innerHTML = G.mode === "studio" && linkOk && OWNER ? `<a href="https://github.com/${esc(OWNER)}/${esc(NAME)}/tree/${esc(enc(BRANCH || ""))}" target="_blank" rel="noopener noreferrer">${esc(OWNER)}/${esc(NAME)}</a> <span>⎇ ${esc(BRANCH || "…")}</span>${PROJECT ? ` <span>· ${esc(PROJECT)}/</span>` : ""}` : "";
+    $("b-project").textContent = studio ? (PROJECT ? PROJECT.split("/").pop() : NAME) : "";
+    $("b-project").setAttribute("href", dashboardLink() + `#repo=${encodeURIComponent(OWNER + "/" + NAME)}`);
+    $("b-project").title = studio ? `Other projects in ${OWNER}/${NAME}` : "";
+    $("b-repo").innerHTML = "";
+    $("b-details").innerHTML = `${svg("code")}Details`; $("b-share").innerHTML = `${svg("link")}Share`;
+    theme.apply(); renderRound();
     const acct = $("b-account");
     acct.replaceChildren();
     if (G.login) {
@@ -437,27 +501,83 @@
       if (G.mode === "dashboard") {                                         // Home: the avatar and a chevron (the name is in the label)
         if (!G.avatar) { const s = document.createElement("span"); s.className = "b-initials"; s.textContent = G.login.slice(0, 2).toUpperCase(); acct.appendChild(s); }
         acct.insertAdjacentHTML("beforeend", '<svg class="b-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>');
-      } else acct.appendChild(document.createTextNode("@" + G.login));
+      } else {                                                              // the studio: the avatar (the login is for screen readers)
+        if (!G.avatar) { const s = document.createElement("span"); s.className = "b-initials"; s.textContent = G.login.slice(0, 2).toUpperCase(); acct.appendChild(s); }
+        const t = document.createElement("span"); t.className = "b-vh"; t.textContent = "@" + G.login; acct.appendChild(t);
+      }
     } else acct.textContent = a ? "Signed in" : "Sign in";
+    acct.classList.toggle("b-account--me", !!G.login && G.mode !== "dashboard");
     acct.title = G.login ? `Signed in to GitHub as @${G.login}` : "Sign in to GitHub";
     if (G.login) acct.setAttribute("aria-label", `Account: ${G.name ? G.name + ", " : ""}@${G.login}`); else acct.removeAttribute("aria-label");
+    renderAccess();
   }
+  const rateLow = () => rate.remaining !== null && rate.limit && rate.remaining <= (G.login ? 50 : 5) && Date.now() < rate.reset;
   function renderLive() {
     const el = $("b-live"); if (!el) return;
-    const low = rate.remaining !== null && rate.limit && rate.remaining <= (G.login ? 50 : 5) && Date.now() < rate.reset;
-    if (low) { el.className = "b-live off"; el.textContent = `GitHub rate limit: ${rate.remaining} left until ${clock(rate.reset)}. ${G.mode === "studio" ? "Updates paused." : "Lists may be out of date."}${G.login ? "" : " Sign in for a higher limit."}`; return; }
-    if (G.mode !== "studio") { el.className = "b-live anon"; el.textContent = ""; return; }
-    if (G.login) { el.className = live ? "b-live" : "b-live off"; el.textContent = live ? "Live" : "Offline"; return; }
-    el.className = "b-live anon"; el.textContent = "Not signed in: updates when you return to this tab or press Refresh. Sign in for live updates.";
+    const rf = $("b-refresh");
+    if (G.mode !== "studio") {
+      rf.textContent = "Refresh";
+      if (rateLow()) { el.className = "b-live off"; el.textContent = `GitHub rate limit: ${rate.remaining} left until ${clock(rate.reset)}. Lists may be out of date.${G.login ? "" : " Sign in for a higher limit."}`; return; }
+      el.className = "b-live anon"; el.textContent = ""; return;
+    }
+    rf.textContent = "Check now"; rf.hidden = !!G.login && !rateLow();
+    const set = (cls, text, title) => { el.className = "b-live " + cls; el.textContent = text; el.title = title || ""; };
+    if (rateLow()) set("off", `Updates paused until ${clock(rate.reset)}`, `GitHub's limit: ${rate.remaining} requests left until ${clock(rate.reset)}.`);
+    else if (offline() || (!live && G.login)) set("off", "Offline", "GitHub can't be reached right now.");
+    else if (!G.login) set("off", "Sign in for live updates", "Not signed in: the studio checks for new versions when you come back to this tab, or press Check now.");
+    else { const c = (G.commits || [])[0]; const recent = c && c.sha === G.head && isClaude(c) && Date.now() - new Date(c.date) < 120000;
+      set("", recent ? `Live · updated by Claude ${ago(c.date)}` : "Live", "Follows the branch on GitHub"); }
+    renderBanner();
+  }
+  /** One banner under the bar for the session's state: 9.1 updates paused, 9.3 offline / couldn't save. (9.2 is #b-install.) */
+  function renderBanner() {
+    const el = $("b-banner"); if (!el) return;
+    let b = null;
+    if (G.mode === "studio" && G.frame) {
+      const n = pendingCount();
+      if (saveError && !openConflicts().length && n) b = offline()
+        ? { cls: "conflict", ic: "offline", title: `You’re offline. ${n} change${n === 1 ? "" : "s"} couldn’t be saved.`, text: "They’re kept in this browser, so closing the tab loses nothing. We’ll try again when you’re back online.", b1: ["b-bn-retry", "Retry now"] }
+        : { cls: "conflict", ic: "alert", title: `${n} change${n === 1 ? "" : "s"} couldn’t be saved.`, text: `${String(saveError).replace(/:\s*[{[].*$/s, ".")} They’re kept in this browser, so closing the tab loses nothing.`, b1: ["b-bn-retry", "Retry now"] };
+      else if (rateLow()) b = { cls: "", ic: "clock", title: `Updates paused until ${clock(rate.reset)}.`,
+        text: G.login ? "GitHub's request limit for your sign-in is used up until then. You can still watch and scrub." : "You’re not signed in, so GitHub only lets us check for new versions 60 times an hour. You can still watch and scrub.",
+        b2: ["b-bn-check", "Check now"], b1: G.login ? null : ["b-bn-signin", "Sign in with GitHub"] };
+    }
+    el.hidden = !b; if (!b) { el.replaceChildren(); return; }
+    el.className = "b-banner" + (b.cls ? " b-banner--" + b.cls : "");
+    el.innerHTML = `${svg(b.ic)}<span><b>${esc(b.title)}</b> <span class="b-dim">${esc(b.text)}</span></span><span class="b-banner__actions">${b.b2 ? `<button class="b-btn" type="button" id="${b.b2[0]}">${esc(b.b2[1])}</button>` : ""}${b.b1 ? `<button class="b-btn b-primary" type="button" id="${b.b1[0]}">${esc(b.b1[1])}</button>` : ""}</span>`;
+    const on = (id, f) => { const x = $(id); if (x) x.addEventListener("click", f); };
+    on("b-bn-retry", () => { saveError = null; G.offline = false; flush("retry"); });
+    on("b-bn-check", () => poll(true));
+    on("b-bn-signin", () => (C.clientId ? signInWithGitHub() : openMenu()));
+  }
+  /** What this sign-in may do in the studio, told to the frame (narrow: two booleans, the login and a sentence). */
+  function renderAccess() {
+    if (G.mode !== "studio" || !G.frame) return;
+    const acc = { event: "access", ...accessNow() };
+    const k = JSON.stringify(acc); if (k === G.accessSent) return; G.accessSent = k; tell(acc);
+  }
+  const accessNow = () => ({ comment: !!G.login && !G.readOnly, edit: !!G.login && !G.readOnly, why: !G.login ? "Sign in to comment and edit" : G.readOnly || "", login: G.login || null });
+  function toast(text) { const t = $("b-toast"); t.textContent = text; t.hidden = false; clearTimeout(G.toastT); G.toastT = setTimeout(() => { t.hidden = true; }, 4000); }
+  async function share() {
+    const link = location.origin + studioLink(`${OWNER}/${NAME}`, BRANCH, PROJECT).replace(/&(scenes|api|raw|oauth|poll|anon)=[^&]*/g, LOCAL ? "$&" : "");
+    try { await navigator.clipboard.writeText(link); toast("Link copied. Anyone who can read this repository on GitHub can open it; commenting needs write access."); }
+    catch { toast("Copy this link: " + link); }
   }
   // After installing the App, GitHub sends people to /auth/callback.html with no state; callback.js brings them back
   // to the page saved here (this origin only) with ?installed=1.
   const IK = "scrubline.installReturn";
   function needsInstall(show) {
     const n = $("b-install"); if (!n) return;
+    if (show && G.frame) { G.readOnly = `Scrubline can't save to ${OWNER}/${NAME} with your sign-in yet.`; renderSave(); renderAccess(); }
     n.hidden = !(show && C.appSlug);
     if (show && C.appSlug) { try { localStorage.setItem(IK, location.href); } catch {} $("b-installed").hidden = true; }
-    if (C.appSlug) n.innerHTML = `Scrubline can't reach ${esc(OWNER)}/${esc(NAME)} with your sign-in. <a href="https://github.com/apps/${esc(C.appSlug)}/installations/new" target="_blank" rel="noopener noreferrer">Install the Scrubline app on it</a>, then reload.`;
+    if (!C.appSlug) return;
+    const href = `https://github.com/apps/${esc(C.appSlug)}/installations/new`;
+    n.innerHTML = G.frame
+      ? `${svg("lock")}<span><b>You can watch, but not comment yet.</b> <span class="b-dim">Scrubline needs permission to save comments in ${esc(OWNER)}/${esc(NAME)}. It takes about 30 seconds on GitHub, and you’ll come straight back here.</span><span class="b-why" id="b-why" hidden> Scrubline signs in as you, but GitHub only lets the Scrubline app write to repositories it's installed on. It writes two files on this branch: the comments and the studio edits.</span></span>
+        <span class="b-banner__actions"><button class="b-btn" type="button" id="b-why-btn" aria-expanded="false">Why is this needed?</button><a class="b-btn b-primary" href="${href}" target="_blank" rel="noopener noreferrer">Give access on GitHub</a></span>`
+      : `${svg("lock")}<span>Scrubline can't reach ${esc(OWNER)}/${esc(NAME)} with your sign-in. <a href="${href}" target="_blank" rel="noopener noreferrer">Install the Scrubline app on it</a>, then reload.</span>`;
+    const w = $("b-why-btn"); if (w) w.addEventListener("click", () => { const y = $("b-why"); y.hidden = !y.hidden; w.setAttribute("aria-expanded", String(!y.hidden)); });
   }
   function openMenu() {
     const m = $("b-menu"), a = auth.get(); m.hidden = false;
@@ -495,12 +615,22 @@
       if (draft && (await flush("signout")) !== "saved" && draft && !confirm("Your studio edits couldn't be saved yet. Sign out anyway? They stay in this browser as a draft.")) return;
       auth.clear(); location.reload();
     });
-    $("b-savenow").addEventListener("click", () => { saveError = null; flush("now"); });
+    $("b-savenow").addEventListener("click", () => { if (openConflicts().length && G.decideLater) return showConflicts(openConflicts()); saveError = null; G.offline = false; flush("now"); });
+    $("b-theme").addEventListener("click", theme.toggle);
+    $("b-details").addEventListener("click", () => tell({ event: "details" }));
+    $("b-share").addEventListener("click", share);
+    $("b-round").addEventListener("click", (e) => { e.stopPropagation(); const m = $("b-round-menu"); m.hidden = !m.hidden; $("b-round").setAttribute("aria-expanded", String(!m.hidden)); });
+    $("b-round-menu").addEventListener("click", (e) => { const b = e.target.closest("[data-round]"); if (!b) return; $("b-round-menu").hidden = true; tell({ event: "versions", round: +b.dataset.round }); });
+    document.addEventListener("click", (e) => { if (!e.target.closest(".b-menuwrap")) $("b-round-menu").hidden = true; });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") { $("b-round-menu").hidden = true; if (!$("b-conflicts").hidden) { G.decideLater = true; $("b-conflicts").hidden = true; renderSave(); } } });
+    window.addEventListener("online", () => { if (saveError && draft) { saveError = null; G.offline = false; flush("online"); } renderLive(); });
+    window.addEventListener("offline", renderLive);
+    setInterval(() => { if (G.mode === "studio" && G.login) renderLive(); }, 1000);
     $("b-back").addEventListener("click", async (e) => {                   // switching to another project: save first
       if (!draft) return;
       e.preventDefault(); await flush("leave"); location.assign($("b-back").href);
     });
-    setInterval(() => { if (draft || saving) renderSave(); }, 1000);
+    setInterval(() => { if ((draft || saving) && !openConflicts().length) renderSave(); }, 1000);
     // leaving: try to save. Hidden tab: a normal save. Closing: one keepalive PUT against the last known tip (if that
     // fails, e.g. the branch moved, the draft is still here next time).
     document.addEventListener("visibilitychange", () => { if (document.hidden && draft && !openConflicts().length) flush("hidden"); });
@@ -589,7 +719,8 @@
     draft = loadDraft(); if (draft) { renderSave(); schedule(); }          // edits left from an earlier visit: shown as unsaved
     $("b-main").replaceChildren(f); G.frame = f;
     recent.add(`${OWNER}/${NAME}`, BRANCH, PROJECT);
-    renderSave();
+    renderSave(); renderAccess();
+    if (info.permissions && info.permissions.push === false && G.login) { G.readOnly = `Your GitHub account can read ${OWNER}/${NAME} but not write to it.`; renderSave(); renderAccess(); }
     startLive();
     window.__scrublineBroker = { calls: () => G.calls, head: () => G.head, rate: () => ({ ...rate }) };   // read-only, for tests and debugging
   }

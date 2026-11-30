@@ -11,7 +11,7 @@ import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as G from "./git.mjs";
-import { nextN, STATUSES } from "./merge-core.js";
+import { nextN, numbered, STATUSES } from "./merge-core.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const UI = path.join(HERE, "..", "public");
@@ -220,7 +220,7 @@ export async function createStudio({ project, repo = null, base = null, host = "
         const c = { id: crypto.randomUUID().slice(0, 8), n: nextN(list), t: +v.t, format: v.format, scene: v.scene, x: audioT && v.x == null ? null : v.x, y: audioT && v.y == null ? null : v.y, target: v.target || null,
                     text: String(v.text || "").slice(0, 4000), author: v.author || "you", status: "open", created: new Date().toISOString(), replies: [] };
         fs.mkdirSync(path.dirname(COMMENTS), { recursive: true });
-        list.push(c); writeJSON(COMMENTS, list); return send(res, 200, c);
+        numbered(list); list.push(c); writeJSON(COMMENTS, list); return send(res, 200, c);
       }
       const cm = p.match(/^\/api\/comments\/([\w-]+)$/);
       if (cm && req.method === "PATCH") {
@@ -237,7 +237,7 @@ export async function createStudio({ project, repo = null, base = null, host = "
           if (Array.isArray(v.change) && v.change.length) r.change = v.change.slice(0, 20).map((x) => String(x).slice(0, 300));
           (c.replies ||= []).push(r);
         }
-        writeJSON(COMMENTS, list); return send(res, 200, c);
+        numbered(list); writeJSON(COMMENTS, list); return send(res, 200, c);
       }
       if (p === "/api/events") {
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });

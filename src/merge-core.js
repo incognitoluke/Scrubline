@@ -78,16 +78,20 @@ function statusWinner(a, b) {
   if (b.status === "open" && tb > ta) return b;
   return (RANK[a.status] ?? -1) >= (RANK[b.status] ?? -1) ? a : b;
 }
-/** `n` is a comment's display number (pin 5 = marker 5 = thread 5): two comments added at once can't share one; the later gets the next free number. */
+/** `n` is a comment's display number (pin 5 = marker 5 = thread 5). Two comments added at once can't share one (the
+ *  later gets the next free number), and a comment without one (older files, or one written by hand) gets the next
+ *  numbers by age. Every writer of comments.json runs this, and the studio numbers the same way when it reads one. */
 export function numbered(list) {
+  if (!Array.isArray(list)) return list;
   const seen = new Set(); let max = 0;
   for (const c of list) if (Number.isInteger(c?.n)) max = Math.max(max, c.n);
   const order = list.map((c, i) => [c, i]).sort((x, y) => String(x[0]?.created || "").localeCompare(String(y[0]?.created || "")) || x[1] - y[1]);
-  for (const [c] of order) { if (!c || !Number.isInteger(c.n)) continue; if (seen.has(c.n)) c.n = ++max; seen.add(c.n); }
+  for (const [c] of order) { if (!c || typeof c !== "object" || !Number.isInteger(c.n)) continue; if (seen.has(c.n)) c.n = ++max; seen.add(c.n); }
+  for (const [c] of order) if (c && typeof c === "object" && !Number.isInteger(c.n)) c.n = ++max;
   return list;
 }
-/** The next display number for a new comment. */
-export const nextN = (list) => { const l = Array.isArray(list) ? list : [];          // comments from before `n` count 1…k by age, so new ones come after them
+/** The next display number for a new comment (after numbered() has run on the list). */
+export const nextN = (list) => { const l = Array.isArray(list) ? list : [];
   return l.reduce((m, c) => Math.max(m, Number.isInteger(c?.n) ? c.n : 0), 0) + l.filter((c) => c && !Number.isInteger(c.n)).length + 1; };
 
 if (typeof window !== "undefined") window.ScrublineMerge = Object.freeze({ mergeOverrides, diffOverrides, mergeComments, numbered, nextN, BUCKETS, STATUSES });

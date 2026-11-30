@@ -18,17 +18,31 @@
 <body>
   <header class="b-bar">
     <a class="b-brand" id="b-home" href="/" aria-label="Scrubline home"><svg class="b-logo" width="20" height="20" viewBox="0 0 22 22" aria-hidden="true"><path d="M2 15v4M6 13v6M10 15v4M18 15v4" stroke="currentColor" stroke-width="1.5"/><path d="M14 4v16" stroke="#D8AE2C" stroke-width="2"/><path d="M11 2h6l-3 4z" fill="#D8AE2C"/></svg><span>Scrubline</span></a>
-    <a class="b-back" id="b-back" href="/" hidden>← Projects</a>
+    <!-- In a studio session this is the studio's one bar (the frame below has none): Home / project / review round on the
+         left; live state, save state, theme, Details, Share and the account on the right. -->
+    <nav class="b-crumbs" id="b-crumbs" aria-label="Where you are" hidden>
+      <a class="b-back" id="b-back" href="/" hidden>Home</a><span class="b-sep" aria-hidden="true">/</span>
+      <a class="b-crumb" id="b-project" href="/"></a><span class="b-sep" aria-hidden="true">/</span>
+      <span class="b-menuwrap"><button class="b-btn" id="b-round" type="button" aria-haspopup="true" aria-expanded="false" hidden></button><span class="b-popmenu" id="b-round-menu" role="menu" hidden></span></span>
+    </nav>
     <span class="b-repo" id="b-repo"></span>
+    <span class="b-spacer"></span>
     <span class="b-live" id="b-live"></span>
+    <button class="b-btn" id="b-refresh" type="button" title="Check GitHub for new commits now">Refresh</button>
+    <span class="b-vr" aria-hidden="true"></span>
     <span class="b-save" id="b-savestate" role="status" hidden></span>
     <button class="b-btn" id="b-savenow" type="button" hidden>Save now</button>
-    <button class="b-btn" id="b-refresh" type="button" title="Check GitHub for new commits now">Refresh</button>
+    <span class="b-vr b-studio-only" aria-hidden="true"></span>
+    <button class="b-btn b-quiet b-icon b-studio-only" id="b-theme" type="button" aria-label="Switch to light theme" title="Switch to light theme"></button>
+    <button class="b-btn b-studio-only" id="b-details" type="button"></button>
+    <button class="b-btn b-primary b-studio-only" id="b-share" type="button"></button>
     <button class="b-btn b-account" id="b-account" type="button">Sign in</button>
   </header>
-  <div class="b-install" id="b-install" hidden></div>
+  <div class="b-banner" id="b-banner" role="status" hidden></div>
+  <div class="b-install b-banner b-banner--open" id="b-install" hidden></div>
   <div class="b-installed" id="b-installed" role="status" hidden></div>
-  <div class="b-conflicts" id="b-conflicts" hidden></div>
+  <div class="b-toast" id="b-toast" role="status" hidden></div>
+  <div class="b-scrim" id="b-conflicts" hidden></div>
   <div class="b-menu" id="b-menu" hidden>
     <p class="b-who" id="b-who" hidden></p>
     <div class="b-signin" id="b-signin">

@@ -43,10 +43,10 @@ GitHub token, a malicious repo could read the token from storage. So the hosted 
 
 | | Broker (`scrubline.video`) | Scenes (`scenes.scrubline.video`) |
 |---|---|---|
-| What runs there | `hosted/broker.js`: a bar (repo, branch, live state, Refresh, account) and the iframe. Nothing from the repo. | The studio (`public/app.js`), `hosted/scenes.js`, `hosted/sw.js`, and the project's scenes |
+| What runs there | `hosted/broker.js`: the studio's one bar (Home / project / review round; live state, save state, theme, Details, Share, account), the session's banners and the conflict dialog, and the iframe. Nothing from the repo. | The studio (`public/app.js`), `hosted/scenes.js`, `hosted/sw.js`, and the project's scenes |
 | Holds | the GitHub token (`localStorage`), the OAuth state | file bytes (Cache Storage, by blob sha); no token |
 | Talks to | `api.github.com`, `raw.githubusercontent.com`, `/api/github/token` | the broker (postMessage); `raw.githubusercontent.com` for public repos |
-| CSP | `default-src 'none'; script-src 'self'; … connect-src 'self' https://api.github.com https://raw.githubusercontent.com; frame-src <scenes>; frame-ancestors 'none'` | lets project code run (`'unsafe-inline' 'unsafe-eval' https:`), `frame-ancestors <broker>`, `base-uri 'self'`, `object-src 'none'` |
+| CSP | `default-src 'none'; script-src 'self'; … connect-src 'self' https://api.github.com https://raw.githubusercontent.com; frame-src <scenes>; frame-ancestors 'none'` | lets project code run (`'unsafe-inline' 'unsafe-eval' https:`), `frame-ancestors <broker>`, `frame-src 'self'` (the before / after frame), `base-uri 'self'`, `object-src 'none'` |
 
 The scenes page runs in `<iframe sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox">`:
 a separate origin (so `allow-same-origin` gives it its *own* storage and service worker, not the broker's), and no
@@ -75,20 +75,28 @@ come from the broker's own link, never from a message. Anything not in this tabl
 
 | op | Does |
 |---|---|
-| `hello` | repo, branch, project, default branch, head commit, public/private, raw base (public only), login |
+| `hello` | repo, branch, project, default branch, head commit, public/private, raw base (public only), login, the theme, and what this sign-in may do (`access`) |
 | `tree { commit }` | the commit's files: path, blob sha, size (`commit` must be 40 hex) |
 | `blob { sha }` | a blob's bytes (transferred), from the blob API with the token |
 | `compare { base, head }` | the files changed between two commits, and the relation |
-| `commits` | the branch's commits since the default branch (Branch tab) |
+| `commits` | the branch's commits since the default branch (the Details drawer and Versions; the broker's review-round picker reuses this same read) |
 | `read { kind }` | `comments` or `overrides` at the branch tip |
 | `comment.add { t, format, scene, x, y, target, text }` | append a comment (id, display number `n` and author set by the broker; `x`, `y` may be null when `target` is `audio:…`, a comment on the sound) |
 | `comment.update { id, status?, reply? }` | resolve / reopen / reply; `status` is `open`, `fixed` or `resolved`, and a status change clears Claude's `claim` |
-| `overrides.put { value }` | the studio's whole `overrides.json` (shape and sizes validated): **held** as a draft, not committed; see "Studio edits" |
+| `overrides.put { value }` | the studio's whole `overrides.json` (shape and sizes validated, including `duration` and `audio`): **held** as a draft, not committed; see "Studio edits" |
+| `share` | no arguments: the broker copies its own studio link (the studio's "Copy link") |
 
 Writes go only to `<project>/.scrubline/comments.json` and `<project>/overrides.json` on the pinned branch, through the
 contents API (`PUT` with the blob sha; on `409`/`422` it re-reads, re-applies and retries). Comments commit at once (at
-most 20 a minute); studio edits are batched (below). The broker pushes two events into the frame:
-`{ event: "head", sha }` when the branch moves, and `{ event: "live", on }`.
+most 20 a minute); studio edits are batched (below). The broker pushes events into the frame: `{ event: "head", sha }`
+when the branch moves, `{ event: "live", on }`, and the bar's: `theme` (`light` / `dark`), `details` and
+`versions { round }` (open the drawer or the Versions tab), and `access { comment, edit, why, login }` (what this sign-in
+may do: signed out or when the App can't write, the studio's Comment is locked with the reason and there's no Edit tab).
+`hosted/scenes.js` passes only those names and primitive fields on to the studio.
+
+**Before / after.** The studio shows an older commit beside the current one by loading itself in frame mode in a
+nested frame on the scenes origin (`/scenes/?frame&at=<commit>`). That frame asks the broker through its parent page
+(only `hello`, `tree` and `blob`), and the service worker serves the commit's files like any other.
 
 ### Studio edits: held, then committed in batches
 
@@ -103,13 +111,14 @@ A text, colour, token or timing tweak used to be a commit of its own, so a revie
   it and shows it as unsaved.
 - **When it commits** (one commit per batch): after **3 minutes** with no edits; at most **10 minutes** after the first
   pending edit, even while the user keeps editing; on **Save now**; before a **comment** or a reply is posted (so Claude
-  sees the comment and the edits together); before **sign-out**; and before **← Projects** (switching project or branch).
+  sees the comment and the edits together); before **sign-out**; and before **Home** in the bar (switching project or branch).
   Hiding the tab tries a normal save; closing it sends one `keepalive` PUT against the last known tip (if that fails,
   for example because the branch moved, the draft is still there next time). The two durations are `SAVE` in
   `hosted/broker.js`; on localhost, `idle=` and `maxwait=` (seconds) override them for tests.
-- **Status** in the bar: "Saved", "3 unsaved changes · saving in 2:41 · Claude can't see these yet", "Saving…",
-  "Couldn't save" with **Retry**, or "… to decide below" for a conflict. Claude reads the branch, so it can't see
-  anything unsaved.
+- **Status** in the bar: "All changes saved", "3 unsaved changes · saving in 2:41" with **Save now**, "Saving…",
+  "Couldn't save 3 changes" with **Retry** (and a banner: offline, or what GitHub said), "3 unsaved · 2 to decide" for a
+  conflict; signed out, "Sign in to comment and edit"; when the App can't write, "Watching only". Claude reads the
+  branch, so it can't see anything unsaved (the status's tooltip says so).
 - **Commit message**: a summary and the full list, e.g. `Scrubline studio: 4 edits (text title-w1; color title-w1;
   token --brand-accent; timing features:feat-card-board)`, then one line per edit with its old and new value.
 
@@ -119,13 +128,14 @@ A text, colour, token or timing tweak used to be a commit of its own, so a revie
   and `mine`. A key only the user changed takes the user's value; a key only the other side changed is kept; a key both
   changed to different values is a conflict. The merge is `mergeOverrides` in `src/merge-core.js`, the same function the
   git merge driver (`src/merge-json.mjs`) uses for Claude's clone; the browser loads it as `/merge-core.js`.
-- A conflict is never settled silently: a panel under the bar lists each one (for example `text title-sub`) with
-  **keep mine** (the default) and **keep theirs**, and **Save with these choices** commits. Until then the timers wait.
+- A conflict is never settled silently: a dialog ("Someone else changed the same things") lists each one (for example
+  "Text of `title-sub`") with **Keep mine** (the default) and **Keep theirs**, colours shown as swatches, and **Save with
+  these choices** commits. **Decide later** closes it (the bar's **Decide** opens it again). Until then the timers wait.
 - While edits are pending, a new `overrides.json` on GitHub (seen by the poller) is merged into the live view at once,
   with the user's pending values on top, so the studio never shows a stale state; clashes found then are kept for the
   panel.
 - The final `PUT` keeps the `409`/`422` retry: it re-reads, merges again and retries.
-- Edits whose element is gone from the project (Claude renamed or removed it) are listed in the inspector as **No longer
+- Edits whose element is gone from the project (Claude renamed or removed it) are listed in the Edit tab ("N of your edits no longer apply") as **No longer
   applies**, each with **remove**, instead of failing silently.
 
 The scenes origin can still do what any repo code could do with the repo itself: read the repo's files (it's the
@@ -170,7 +180,7 @@ falls back to the whole file.
 Without a token GitHub allows 60 API requests an hour, and a conditional request (`If-None-Match` → `304`) only
 escapes the count when it's authorized. So:
 
-- **A load costs 4 API calls** when not signed in: the repo, the branch head, the tree, and the Branch tab's commits.
+- **A load costs 4 API calls** when not signed in: the repo, the branch head, the tree, and the commits (Details, Versions and the round picker).
   Files and the two data files come from raw at the commit. (0.3 used about 22.)
 - **Not signed in, nothing polls.** The broker checks the branch when the tab regains focus (at most every 2 minutes)
   and when the viewer presses **Refresh**, and the bar says "Not signed in: updates when you return to this tab or press
@@ -274,7 +284,7 @@ Measured against the fake GitHub (public repo; signed in adds 1 for `/user`):
   warns when few requests are left.
 - **Continue where you left off**: the last 5 sessions opened in this browser (`localStorage` on the broker origin,
   read in a `try`), first on Home. The studio records a session when it opens.
-- The studio's bar has **← Projects** back to the dashboard. The bar shows the avatar and @login when signed in (on
+- The studio's bar has **Home** (and the project's name) back to the dashboard. The bar shows the avatar and @login when signed in (on
   Home, the avatar and a chevron, with the name in its label), and the account menu says who you're signed in as, with
   Sign out.
 - Sign-in from the dashboard comes back to the dashboard (the OAuth callback returns to where sign-in started).

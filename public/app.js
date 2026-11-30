@@ -383,9 +383,10 @@
   const ST = { open: ["sl-status--open", "i-pin", "Open"], wait: ["sl-status--open", "i-clock", "Waiting for Claude"], working: ["sl-status--claude", "i-claude", "Claude is on it"],
     fixed: ["sl-status--claude", "i-claude", "Fixed · check it"], asked: ["sl-status--claude", "i-claude", "Claude asked"], resolved: ["sl-status--resolved", "i-check", "Resolved"] };
   const isOpen = (c) => c.status !== "fixed" && c.status !== "resolved";
-  function nOf(c) {        // the display number: comments.json's n; comments from before n existed are 1…k by age (new ones are numbered after them)
+  function nOf(c) {        // the display number: comments.json's n; one without (an older file) comes after the rest by age, as merge-core's numbered() does on the next write
     if (Number.isInteger(c.n)) return c.n;
-    return S.comments.filter((y) => !Number.isInteger(y.n)).sort((a, b) => String(a.created).localeCompare(String(b.created))).indexOf(c) + 1;
+    const max = S.comments.reduce((a, y) => Math.max(a, Number.isInteger(y.n) ? y.n : 0), 0);
+    return max + S.comments.filter((y) => !Number.isInteger(y.n)).sort((a, b) => String(a.created).localeCompare(String(b.created))).indexOf(c) + 1;
   }
   const nextNum = () => S.comments.reduce((a, y) => Math.max(a, Number.isInteger(y.n) ? y.n : 0), 0) + S.comments.filter((y) => !Number.isInteger(y.n)).length + 1;
   const fmtComments = () => S.comments.filter((c) => c.format === S.fmt.id);
@@ -681,7 +682,7 @@
     if (claimed.length) {
       const done = S.comments.filter((c) => c.status === "fixed" && (c.replies || []).some((r) => isClaude(r.author) && since && r.at >= since));
       const all = done.concat(claimed.sort((a, b) => a.t - b.t));
-      h += `<div class="sl-section scrubline-work" role="status"><div class="scrubline-work-h"><span class="sl-av sl-av--claude sl-av--sm"></span><b class="t-title-m">Claude is working on ${plural(all.length, "comment")}</b><span class="t-caption c-2">${done.length} of ${all.length} done</span></div>
+      h += `<div class="sl-section scrubline-work" role="status"><div class="scrubline-work-h"><span class="sl-av sl-av--claude sl-av--sm"></span><b class="t-title-m">Claude is working on ${plural(all.length, "comment")}</b><span class="t-caption c-2 scrubline-nowrap">${done.length} of ${all.length} done</span></div>
         <div class="sl-progress">${all.map((c, i) => `<i class="${i < done.length ? "" : "todo"}" style="flex:1"></i>`).join("")}</div>
         <div class="sl-steps">${all.map((c, i) => { const d = i < done.length, rep = d && (c.replies || []).filter((r) => isClaude(r.author)).at(-1); return `<div class="sl-step${d ? " is-done" : ""}">${icon(d ? "i-check" : "i-clock", "")}<span>${esc(d && rep ? rep.text.split(/(?<=[.!?])\s/)[0] : c.text)}</span><span class="t-mono c-3">#${nOf(c)}</span></div>`; }).join("")}</div>
         <p class="t-caption c-2">Started ${esc(ago(since))}. Fixes appear in the picture as Claude saves them. You can keep watching and commenting.</p></div>`;
