@@ -146,6 +146,18 @@ Or register it without the env vars and let Claude start sessions with `scrublin
 
 `timing` keys are `scene:elementId`; values are seconds. Each one shifts every tween whose target is that element or sits inside it. For renders, the bake step adds a small script that applies the shift when the scene registers its timeline. The studio sets `window.__scrublineLive` so that script stands aside, and nothing moves twice.
 
+### Comments
+
+`.scrubline/comments.json` holds the review: each comment has an `id`, a display number `n` (pin 5, marker 5 and thread 5 agree for everyone), a time `t`, a `format`, a point `x`, `y` in video pixels (null for a comment on the sound, whose `target` is `audio:…`), the element under the cursor (`target`), the `text`, replies, and a status:
+
+| Status | Shown as | Set by |
+|---|---|---|
+| `open` | Open (or **Claude is on it** while `claim` is set, **Claude asked** when Claude's reply is a question) | a person posting or reopening it; `scrubline_comments` sets `claim` when Claude starts a review |
+| `fixed` | **Fixed · check it** | `scrubline_reply` (the default), with what changed |
+| `resolved` | Resolved | the reviewer, usually after Before / after |
+
+Concurrent edits merge by id; when both sides changed a status, resolved beats fixed beats open, and a newer reopen wins (`src/merge-core.js`).
+
 ### MCP tools
 
 | Tool | Purpose |
@@ -155,9 +167,9 @@ Or register it without the env vars and let Claude start sessions with `scrublin
 | `scrubline_checkpoint` | commit the project's folder on the session branch, and push it (optional in local mode, default in github mode); changes elsewhere are left alone and listed |
 | `scrubline_close` | stop the studio (the branch stays) |
 | `scrubline_project` | formats, sizes, scenes with start, end and source file |
-| `scrubline_comments` | open (or all) comments: timecode, scene, element, point, text, replies |
+| `scrubline_comments` | open (or all) comments: timecode, scene, element, point, text, replies; reading the open ones marks them "Claude is on it" |
 | `scrubline_frame` | one frame as a PNG, exactly as the studio shows it |
-| `scrubline_reply` | reply on a comment and (by default) resolve it |
+| `scrubline_reply` | reply on a comment, saying what changed; it becomes **Fixed · check it** for the reviewer to resolve (`status: "open"` to ask a question instead, `resolve: true` to close it) |
 | `scrubline_overrides` / `scrubline_set_override` | read or set text, colour, token and timing edits |
 
 ### REST API

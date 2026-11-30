@@ -55,12 +55,38 @@ export function mergeComments(base, ours, theirs) {
     }
     const m = { ...ca };
     for (const k of new Set([...Object.keys(ca), ...Object.keys(ct)])) if (k !== "replies") m[k] = pick(cb?.[k], ca[k], ct[k]);
+    if (!same(ca.status, cb?.status) && !same(ct.status, cb?.status) && !same(ca.status, ct.status)) {
+      // both sides changed the status: a newer reopen wins; otherwise resolved beats fixed beats open
+      const win = statusWinner(ca, ct);
+      m.status = win.status; if (win.statusAt !== undefined) m.statusAt = win.statusAt;
+      if (m.status !== "open" || win.claim === undefined) delete m.claim; else m.claim = win.claim;
+    }
     const seen = new Set(), replies = [];
     for (const r of [...(ca.replies || []), ...(ct.replies || [])]) { const k = JSON.stringify([r.author, r.text, r.at]); if (!seen.has(k)) { seen.add(k); replies.push(r); } }
     if (ca.replies || ct.replies) m.replies = replies.sort((x, y) => String(x.at).localeCompare(String(y.at)));
     out.push(m);
   }
-  return out;
+  return numbered(out);
 }
 
-if (typeof window !== "undefined") window.ScrublineMerge = Object.freeze({ mergeOverrides, diffOverrides, mergeComments, BUCKETS });
+/** Comment statuses: open (a person posted it, or reopened it) → fixed (Claude replied with a fix: "Fixed · check it") → resolved (a person confirmed). */
+export const STATUSES = ["open", "fixed", "resolved"];
+const RANK = { open: 0, fixed: 1, resolved: 2 };
+function statusWinner(a, b) {
+  const ta = Date.parse(a.statusAt || "") || 0, tb = Date.parse(b.statusAt || "") || 0;
+  if (a.status === "open" && ta > tb) return a;
+  if (b.status === "open" && tb > ta) return b;
+  return (RANK[a.status] ?? -1) >= (RANK[b.status] ?? -1) ? a : b;
+}
+/** `n` is a comment's display number (pin 5 = marker 5 = thread 5): two comments added at once can't share one; the later gets the next free number. */
+export function numbered(list) {
+  const seen = new Set(); let max = 0;
+  for (const c of list) if (Number.isInteger(c?.n)) max = Math.max(max, c.n);
+  const order = list.map((c, i) => [c, i]).sort((x, y) => String(x[0]?.created || "").localeCompare(String(y[0]?.created || "")) || x[1] - y[1]);
+  for (const [c] of order) { if (!c || !Number.isInteger(c.n)) continue; if (seen.has(c.n)) c.n = ++max; seen.add(c.n); }
+  return list;
+}
+/** The next display number for a new comment. */
+export const nextN = (list) => (Array.isArray(list) ? list : []).reduce((m, c) => Math.max(m, Number.isInteger(c?.n) ? c.n : 0), 0) + 1;
+
+if (typeof window !== "undefined") window.ScrublineMerge = Object.freeze({ mergeOverrides, diffOverrides, mergeComments, numbered, nextN, BUCKETS, STATUSES });

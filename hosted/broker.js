@@ -337,23 +337,26 @@
     },
     "comment.add": async (v) => {
       await flush("comment");                                               // Claude sees the comment and the edits together
+      const target = v.target == null ? null : str(v.target, 200, "target");
+      const sound = !!target && target.startsWith("audio:");               // a comment on a sound has no point in the frame
       const c = { id: rid(), t: num(v.t, "time", 0, 1e5), format: str(v.format, 60, "format"), scene: v.scene == null ? null : str(v.scene, 120, "scene"),
-                  x: num(v.x, "x"), y: num(v.y, "y"), target: v.target == null ? null : str(v.target, 200, "target"), text: str(v.text, 4000, "comment"),
+                  x: sound && v.x == null ? null : num(v.x, "x"), y: sound && v.y == null ? null : num(v.y, "y"), target, text: str(v.text, 4000, "comment"),
                   author: G.login || "you", status: "open", created: new Date().toISOString(), replies: [] };
-      return writeData("comments", (list) => ({ value: [...list, c], result: c }), `Scrubline: comment at ${c.t.toFixed(2)}s`);
+      return writeData("comments", (list) => { const n = { ...c, n: M().nextN(list) }; return { value: [...list, n], result: n }; }, `Scrubline: comment at ${c.t.toFixed(2)}s`);
     },
     "comment.update": async (v) => {
       await flush("comment");
       const id = str(v.id, 40, "id"); if (!/^[\w-]+$/.test(id)) throw err("Bad id.", 400);
-      if (v.status != null && v.status !== "open" && v.status !== "resolved") throw err("Bad status.", 400);
+      if (v.status != null && !M().STATUSES.includes(v.status)) throw err("Bad status.", 400);
       const reply = v.reply == null ? null : str(v.reply, 4000, "reply");
       return writeData("comments", (list) => {
         const c = list.find((x) => x && x.id === id);
         if (!c) throw err("No such comment (it may have been removed).", 404);
-        if (v.status) c.status = v.status;
+        if (v.status && v.status !== c.status) { c.status = v.status; c.statusAt = new Date().toISOString(); }
+        if (v.status) delete c.claim;                                       // resolved or reopened: nobody is on it now
         if (reply) (c.replies ||= []).push({ author: G.login || "you", text: reply, at: new Date().toISOString() });
         return { value: list, result: c };
-      }, `Scrubline: ${reply ? "reply to" : v.status === "resolved" ? "resolve" : "reopen"} comment ${id}`);
+      }, `Scrubline: ${reply ? "reply to" : v.status === "resolved" ? "resolve" : v.status === "fixed" ? "mark fixed" : "reopen"} comment ${id}`);
     },
     "overrides.put": async ({ value }) => {                                 // held, not committed (see "Studio edits" above)
       const o = overridesValue(value);

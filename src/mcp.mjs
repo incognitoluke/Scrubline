@@ -246,25 +246,34 @@ server.tool("scrubline_project", {
 
 server.tool("scrubline_comments", {
   title: "Review comments",
-  description: "Comments the user pinned to a timecode and a point in the frame (x, y in video pixels), with the scene and the element under the cursor. Default: open comments only. Read these, fix what they ask in the project's source (generator, styles or overrides), then reply with scrubline_reply.",
-  properties: { status: { type: "string", enum: ["open", "resolved", "all"], description: "Which comments to return (default open)" } },
-  annotations: { readOnlyHint: true },
-}, async ({ status = "open" }) => {
+  description: "Comments the user pinned to a timecode and a point in the frame (x, y in video pixels), with the scene and the element under the cursor. Default: open comments only, and they're marked as \"Claude is on it\" in the studio (a claim) so the reviewer can see you started. Read these, fix what they ask in the project's source (generator, styles or overrides), then reply with scrubline_reply, which marks each one \"Fixed · check it\" for the reviewer to resolve. A comment's target \"audio:<file or scene:id>\" is about the sound, with no point.",
+  properties: { status: { type: "string", enum: ["open", "fixed", "resolved", "all"], description: "Which comments to return (default open: still to do)" },
+    claim: { type: "boolean", description: "Mark the open comments returned as being worked on by Claude (default true for status open)" } },
+}, async ({ status = "open", claim }) => {
   need(); await syncIn(true);
   const list = (await call("comments")).filter((c) => status === "all" || c.status === status).sort((a, b) => a.t - b.t);
   if (!list.length) return text(status === "open" ? "No open comments." : "No comments.");
-  return text(list.map((c) => ({ id: c.id, at: `${tc(c.t)} (${c.t}s)`, format: c.format, scene: c.scene, element: c.target, point: [c.x, c.y], comment: c.text, status: c.status, replies: c.replies })));
+  const toClaim = (claim ?? status === "open") ? list.filter((c) => c.status === "open" && !c.claim) : [];
+  if (toClaim.length) {
+    for (const c of toClaim) await call("comments/" + c.id, { method: "PATCH", body: JSON.stringify({ claim: { by: "claude" } }) });
+    await publish(COMMENTS_FILE(), `Scrubline: Claude is reviewing ${toClaim.length} comment${toClaim.length === 1 ? "" : "s"}`).catch(() => null);
+  }
+  return text(list.map((c) => ({ id: c.id, n: c.n, at: `${tc(c.t)} (${c.t}s)`, format: c.format, scene: c.scene, element: c.target, point: c.x == null ? null : [c.x, c.y], comment: c.text, status: c.status, replies: c.replies })));
 });
 
 server.tool("scrubline_reply", {
   title: "Reply to a comment",
-  description: "Reply to a review comment (shown in the studio under the comment) and optionally mark it resolved. Say what you changed.",
-  properties: { id: { type: "string" }, reply: { type: "string" }, resolve: { type: "boolean", description: "Mark the comment resolved (default true)" } },
+  description: "Reply to a review comment (shown in the studio under the comment). Say what you changed. By default the comment becomes \"Fixed · check it\" (status fixed): the reviewer checks the fix and resolves it. If you're asking a question instead of fixing, pass status \"open\" (it shows as \"Claude asked\"). Pass resolve: true (or status \"resolved\") only when the user asked you to close it. `changes` lists what changed, one short line each (e.g. \"Timing feat-card-board −0.15 s\", \"compositions/02-features.html\").",
+  properties: { id: { type: "string" }, reply: { type: "string" },
+    status: { type: "string", enum: ["fixed", "open", "resolved"], description: "The comment's status after the reply (default fixed)" },
+    resolve: { type: "boolean", description: "Same as status \"resolved\"" },
+    changes: { type: "array", items: { type: "string" }, description: "What changed, shown under the reply" } },
   required: ["id", "reply"],
-}, async ({ id, reply, resolve = true }) => {
+}, async ({ id, reply, status, resolve, changes }) => {
   need(); await syncIn(true);
-  const c = await call("comments/" + id, { method: "PATCH", body: JSON.stringify({ reply, author: "claude", ...(resolve ? { status: "resolved" } : {}) }) });
-  const pub = await publish(COMMENTS_FILE(), `Scrubline: reply to comment ${id}${resolve ? " (resolved)" : ""}`);
+  const st = resolve ? "resolved" : status || "fixed";
+  const c = await call("comments/" + id, { method: "PATCH", body: JSON.stringify({ reply, author: "claude", status: st, ...(Array.isArray(changes) && changes.length ? { change: changes } : {}) }) });
+  const pub = await publish(COMMENTS_FILE(), `Scrubline: reply to comment ${id} (${st})`);
   return text(pub ? { ...c, pushed: pub.short } : c);
 });
 

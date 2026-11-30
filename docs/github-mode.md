@@ -81,8 +81,8 @@ come from the broker's own link, never from a message. Anything not in this tabl
 | `compare { base, head }` | the files changed between two commits, and the relation |
 | `commits` | the branch's commits since the default branch (Branch tab) |
 | `read { kind }` | `comments` or `overrides` at the branch tip |
-| `comment.add { t, format, scene, x, y, target, text }` | append a comment (id and author set by the broker) |
-| `comment.update { id, status?, reply? }` | resolve / reopen / reply |
+| `comment.add { t, format, scene, x, y, target, text }` | append a comment (id, display number `n` and author set by the broker; `x`, `y` may be null when `target` is `audio:…`, a comment on the sound) |
+| `comment.update { id, status?, reply? }` | resolve / reopen / reply; `status` is `open`, `fixed` or `resolved`, and a status change clears Claude's `claim` |
 | `overrides.put { value }` | the studio's whole `overrides.json` (shape and sizes validated): **held** as a draft, not committed; see "Studio edits" |
 
 Writes go only to `<project>/.scrubline/comments.json` and `<project>/overrides.json` on the pinned branch, through the

@@ -263,6 +263,8 @@ try {
   fs.appendFileSync(scene, "\n<!-- claude: wip -->\n");
   const list = json(await call("scrubline_comments"));
   assert.ok(list.some((c) => c.id === c1.id)); assert.match(fs.readFileSync(scene, "utf8"), /claude: wip/);
+  assert.ok(Number.isInteger(c1.n) && c1.n >= 1, "a new comment gets a display number");
+  assert.equal(JSON.parse(remoteFile("video/.scrubline/comments.json")).find((c) => c.id === c1.id).claim?.by, "claude", "reading the open comments claims them (\"Claude is on it\")");
   // concurrent writes to comments.json on both sides merge by id
   const cf = path.join(film, "video", ".scrubline", "comments.json");
   const local = JSON.parse(fs.readFileSync(cf, "utf8"));
@@ -274,7 +276,7 @@ try {
   assert.ok(merged.some((c) => c.comment === "Reviewer: second note.")); assert.ok(merged.some((c) => c.id === "local1"));
   assert.equal(run(film, "status", "--porcelain", "--", "video/.scrubline/comments.json"), "");
   const rep = json(await call("scrubline_reply", { id: c1.id, reply: "Moved the logo onto the downbeat (1.50 s)." }));
-  assert.ok(rep.pushed);
+  assert.ok(rep.pushed); assert.equal(rep.status, "fixed", "a reply marks the comment fixed, for the reviewer to resolve"); assert.equal(rep.claim, undefined);
   await until("reply shown", () => sf.evaluate(() => document.getElementById("scrubline-com").textContent.includes("Moved the logo onto the downbeat")).catch(() => false));
   console.log("5 review: comment from the studio ✓ · Claude syncs, merges, replies ✓ · reply live in the studio ✓");
 

@@ -359,3 +359,4 @@ body.frame-mode .scrubline-frame { box-shadow: none; }
 .scrubline-hosted .scrubline-brand { display: none; }
 .scrubline-hosted .scrubline-crumbs .sep:first-child { display: none; }
 .scrubline-stale > label { color: var(--sl-status-conflict) !important; } .scrubline-stale li { display: flex; gap: 8px; align-items: center; }
+.scrubline-status.fixed { color: var(--sl-status-claude); background: var(--sl-status-claude-bg); }

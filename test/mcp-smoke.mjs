@@ -120,7 +120,9 @@ try {
       if (img && process.argv[2]) fs.writeFileSync(process.argv[2], Buffer.from(img.data, "base64"));
       console.log("frame:", `${img.mimeType}, ${Math.round(img.data.length * 0.75 / 1024)} KB`);
     } catch (e) { console.log("frame: skipped ·", e.message.split("\n")[0]); }
-    const rep = json(await call("scrubline_reply", { id: list[0].id, reply: "Smoke test: brought the card in on the beat.", resolve: true }));
+    const fixed = json(await call("scrubline_reply", { id: list[0].id, reply: "Smoke test: brought the card in on the beat.", changes: ["Timing feat-card-board −0.15 s"] }));
+    assert.equal(fixed.status, "fixed"); assert.deepEqual(fixed.replies.at(-1).change, ["Timing feat-card-board −0.15 s"]);
+    const rep = json(await call("scrubline_reply", { id: list[0].id, reply: "Smoke: closing it.", resolve: true }));
     assert.equal(rep.status, "resolved");
   }
 
