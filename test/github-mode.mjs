@@ -678,6 +678,7 @@ try {
     await edit([["text", "title-sub", "Mine again"], ["text", "title-eb", "My hello"]]);
     await remote((v) => { v.text["title-sub"] = "Theirs"; v.text["title-eb"] = "Their hello"; });
     await until("conflicts shown", () => pg.isVisible("#b-conflicts"), 15000);
+    if (process.env.SCRUBLINE_SHOTS) await pg.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, "6-7-conflict.png") });
     assert.equal(await pg.locator(".b-cf").count(), 2);
     assert.match(await pg.textContent("#b-conflicts"), /Someone else changed the same things.*Text of title-sub.*Keep mine.*"Mine again".*Keep theirs.*"Theirs"/s);
     assert.match(await status(), /2 to decide/);

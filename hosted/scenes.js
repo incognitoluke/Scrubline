@@ -83,20 +83,27 @@
     if (!out.length) throw new Error(`No Hyperframes project at ${H.hello.owner}/${H.hello.name}/${H.hello.project || "(root)"} on ${H.hello.branch} (no index.html with data-composition-id="main").`);
     return out;
   }
+  // every file under the project's assets/, with the scenes that use it (as the local server's /api/assets: src/studio.mjs assetList)
   async function assets() {
-    const used = new Map();
-    for (const fm of await formats()) for (const s of fm.scenes) {
-      let h = ""; try { h = await fetchText(fm.base + s.src); } catch { continue; }
-      for (const m of h.matchAll(/(assets\/[^"')\s]+\.(?:jpg|jpeg|png|webp|gif|svg|mp4|webm|mov|mp3|wav|glb))/g)) { if (!used.has(m[1])) used.set(m[1], new Set()); used.get(m[1]).add(s.cid); }
+    const pre = H.hello.project ? H.hello.project + "/" : "";
+    const files = [...H.paths.keys()].filter((p) => p.startsWith(pre + "assets/") && !/\.md$/i.test(p) && !/(^|\/)\./.test(p.slice(pre.length))).map((p) => p.slice(pre.length));
+    const scenes = [], roots = [];
+    for (const fm of await formats()) {
+      let idx = ""; try { idx = await fetchText(fm.base + "index.html"); } catch {} roots.push(idx);
+      for (const m of idx.matchAll(/href="([^"]+\.css)"/g)) { try { roots.push(await fetchText(fm.base + m[1])); } catch {} }
+      for (const sc of fm.scenes) { let h = ""; try { h = await fetchText(fm.base + sc.src); } catch {} scenes.push({ cid: sc.cid, text: h }); }
     }
+    const rootText = roots.join("\n"), used = (p, t) => t.includes(p) || t.includes(p.split("/").pop());
     const out = new Map();
-    for (const [p, sc] of used) {
-      const seq2 = p.match(/^(.*\/)f\d{2,}\.(jpg|png|webp)$/), key = seq2 ? seq2[1] : p;
-      const e = out.get(key) || { path: p, size: 0, scenes: new Set(), frames: 0, sequence: !!seq2 };
-      e.size += H.paths.get(inProject(p))?.n || 0; e.frames += 1; sc.forEach((x) => e.scenes.add(x)); if (seq2 && p < e.path) e.path = p;
+    for (const p of files) {
+      const seq = p.match(/^(.*\/)f\d{2,}\.(jpg|png|webp)$/), key = seq ? seq[1] : p;
+      const e = out.get(key) || { path: p, size: 0, scenes: new Set(), frames: 0, sequence: !!seq, all: false };
+      e.size += H.paths.get(inProject(p))?.n || 0; e.frames += 1; if (seq && p < e.path) e.path = p;
+      for (const sc of scenes) if (used(p, sc.text)) e.scenes.add(sc.cid);
+      if (used(p, rootText)) e.all = true;
       out.set(key, e);
     }
-    return [...out.values()].map((e) => ({ path: e.path, size: e.size, scenes: [...e.scenes].sort(), ...(e.sequence ? { sequence: e.frames } : {}) })).sort((a, b) => a.path.localeCompare(b.path));
+    return [...out.values()].map((e) => ({ path: e.path, size: e.size, scenes: [...e.scenes].sort(), ...(e.all ? { all: true } : {}), ...(e.sequence ? { sequence: e.frames } : {}) })).sort((a, b) => a.path.localeCompare(b.path));
   }
   async function gitState() {
     const h = H.hello, { base, commits } = await rpc("commits");

@@ -874,7 +874,8 @@
         <div class="sl-seg" role="group" aria-label="View"><button class="sl-seg__opt" type="button" data-aview="grid" aria-current="${S.aview === "grid"}" aria-label="Grid">${icon("i-grid")}</button><button class="sl-seg__opt" type="button" data-aview="list" aria-current="${S.aview === "list"}" aria-label="List">${icon("i-list")}</button></div></div></div>`;
     if (!list.length) {
       const inScene = S.assets.filter((a) => a.all || (a.scenes || []).includes(cid));
-      const kinds = [...new Set(inScene.map((a) => a.type))].map((t) => TYPE_WORD[t] || t);
+      const ONE = { video: "video", image: "image", audio: "sound file", font: "font", "3d": "3D model", other: "other file" };
+      const kinds = [...new Set(inScene.map((a) => a.type))].map((t) => { const n = inScene.filter((a) => a.type === t).length; return n === 1 ? "one " + ONE[t] : n + " " + (TYPE_WORD[t] || t); });
       h += `<div class="sl-empty"><svg class="sl-ruler-art" viewBox="0 0 160 28" aria-hidden="true"><path d="M1 14v13M17 20v7M33 20v7M49 20v7M65 14v13M81 20v7M97 20v7M113 20v7M129 14v13M145 20v7" stroke="currentColor"/><path d="M88 2v26" stroke="#D8AE2C" stroke-width="1.5"/></svg>
         <p class="t-title-m">${S.aquery ? `Nothing matches “${esc(S.aquery)}”` : S.assets.length ? `No ${esc(TYPE_WORD[S.atype])} ${S.aused ? "in " + esc(sceneName(cid)) : "in the project"}` : "No files in assets/"}</p>
         <p class="t-body-s c-2">${S.aused ? `${esc(sceneName(cid))} uses ${plural(inScene.length, "file")}${kinds.length ? ": " + esc(kinds.join(", ")) : ""}. ` : ""}${S.assets.length ? `Clear the filters to see all ${plural(S.assets.length, "file")} in the project.` : "Files the project keeps in assets/ show up here."}</p>

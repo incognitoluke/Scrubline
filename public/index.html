@@ -23,9 +23,9 @@
         <div class="scrubline-menu" id="scrubline-round-menu" role="menu" hidden></div></div>
     </nav>
     <div class="sl-bar__spacer"></div>
-    <span class="sl-status sl-status--live" id="scrubline-live" title="Reloads when project files change"><span class="sl-dot" aria-hidden="true"></span><span>Live</span></span>
+    <span class="sl-status sl-status--paused" id="scrubline-live" title="Reloads when project files change"><span class="sl-dot sl-dot--hollow" aria-hidden="true"></span><span>Connecting…</span></span>
     <span class="sl-hr scrubline-vr" aria-hidden="true"></span>
-    <div class="sl-bar__save" id="scrubline-save" role="status"><span class="sl-i i-check" aria-hidden="true"></span><span>All changes saved</span></div>
+    <div class="sl-bar__save" id="scrubline-save" role="status"></div>
     <span class="sl-hr scrubline-vr" aria-hidden="true"></span>
     <button class="sl-btn sl-btn--quiet sl-btn--icon sl-btn--sm" id="scrubline-theme" type="button" aria-label="Switch to light theme" title="Switch to light theme"><span class="sl-i sm i-sun" aria-hidden="true"></span></button>
     <button class="sl-btn sl-btn--sm" id="scrubline-details-btn" type="button" hidden><span class="sl-i sm i-code" aria-hidden="true"></span>Details</button>
@@ -34,7 +34,7 @@
   <!-- Left: assets / versions -->
   <aside class="sl-panel sl-studio__left" aria-label="Assets and versions">
     <div class="sl-tabs" role="tablist">
-      <button class="sl-tab" role="tab" id="scrubline-tab-assets" aria-selected="true" type="button">Assets <span class="sl-count" id="scrubline-asset-n">0</span></button>
+      <button class="sl-tab" role="tab" id="scrubline-tab-assets" aria-selected="true" type="button">Assets <span class="sl-count" id="scrubline-asset-n"></span></button>
       <button class="sl-tab" role="tab" id="scrubline-tab-versions" aria-selected="false" type="button" hidden>Versions</button>
     </div>
     <div class="sl-panel__body" id="scrubline-left"><div class="scrubline-skel"><i class="sl-skel scrubline-w70"></i><div class="scrubline-skelgrid"><i class="sl-skel"></i><i class="sl-skel"></i><i class="sl-skel"></i><i class="sl-skel"></i></div><i class="sl-skel scrubline-w50"></i></div></div>
@@ -97,7 +97,7 @@
   <!-- Right: comments / edit -->
   <aside class="sl-panel sl-studio__right" aria-label="Comments and edits">
     <div class="sl-tabs" role="tablist">
-      <button class="sl-tab" role="tab" id="scrubline-tab-com" aria-selected="true" type="button">Comments <span class="sl-count sl-count--open" id="scrubline-open-n">0</span></button>
+      <button class="sl-tab" role="tab" id="scrubline-tab-com" aria-selected="true" type="button">Comments <span class="sl-count sl-count--open" id="scrubline-open-n"></span></button>
       <button class="sl-tab" role="tab" id="scrubline-tab-insp" aria-selected="false" type="button">Edit</button>
     </div>
     <div class="sl-panel__body">
