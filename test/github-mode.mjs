@@ -213,8 +213,8 @@ try {
   await page.waitForSelector("#b-account");
   await page.click("#b-account");                                         // signed out in a studio: the designed sign-in page (1.2), then back here
   await page.waitForURL((u) => u.origin === srv.broker && u.pathname === "/" && !u.searchParams.has("repo") && u.hash === "#signin", { timeout: 20000 });
-  await page.waitForSelector(".d-auth__art img");
-  assert.ok(await page.$eval(".d-auth__art img", (i) => i.complete && i.naturalWidth > 0), "the sign-in page's art loads under the CSP");
+  await page.waitForSelector(".mm-auth__art");
+  assert.ok(await page.$eval(".mm-auth__art", (i) => i.complete && i.naturalWidth > 0), "the sign-in page's art loads under the CSP");
   await page.click("#d-signin");
   await page.waitForURL((u) => u.href.startsWith(srv.broker + "/?repo="), { timeout: 20000 });
   let sf = await loaded(page);
@@ -367,10 +367,14 @@ try {
     assert.equal((await p9.textContent("#d-signin")).trim(), "Continue with GitHub");
     assert.equal(await p9.textContent("#d-pat summary"), "Other ways to sign in");
     assert.ok(!(await p9.isVisible("#d-pat-input")), "the token field is tucked away");
-    assert.ok(await p9.evaluate(() => document.querySelector(".d-auth__art img").complete && document.querySelector(".d-auth__art img").naturalWidth > 0), "the art loads");
+    assert.ok(await p9.evaluate(() => document.querySelector(".mm-auth__art").complete && document.querySelector(".mm-auth__art").naturalWidth > 0), "the art loads");
+    // the redesigned scene: the office painting with its lamp, smoke and ember drawn over it, the form as a letterhead
+    assert.equal(await p9.textContent(".mm-auth__eyebrow .mm-auth__eb"), "Sign in");
+    assert.equal(await p9.locator(".mm-auth__fx .mm-smoke").count(), 3); assert.equal(await p9.locator(".mm-auth__fx .mm-ember__core").count(), 1);
     assert.ok(!(await p9.isVisible(".b-bar")), "the sign-in page has no bar: the brand sits on the art");
     assert.equal(apiCalls().length, a0, "the signed-out pages make no GitHub API calls");
     await shot(p9, "1-signin");
+    if (process.env.SCRUBLINE_SHOTS) { const v = p9.viewportSize(); await p9.setViewportSize({ width: 1440, height: 900 }); await p9.waitForTimeout(400); await shot(p9, "1-signin-1440"); await p9.setViewportSize(v); }
     const tap2 = await p9.locator("#d-signin").boundingBox();
     assert.ok(tap2.height >= 44 && tap2.width >= 300, "a big tap target on a phone");
     // sign in: through the callback (1.4: who, which repositories), back to Home
@@ -423,7 +427,8 @@ try {
     assert.equal(await p9.textContent(".d-auth h1"), "Choose which repositories Scrubline can open.");
     assert.match(await p9.getAttribute("#d-install-go", "href"), /^https:\/\/github\.com\/apps\/scrubline-test\/installations\/new$/);
     await shot(p9, "1-install");
-    await p9.click("text=Not now, just look around"); await p9.waitForSelector("#d-groups .sl-prow");
+    if (process.env.SCRUBLINE_SHOTS) { const v = p9.viewportSize(); await p9.setViewportSize({ width: 1440, height: 900 }); await p9.waitForTimeout(400); await shot(p9, "1-install-1440"); await p9.setViewportSize(v); }
+    await p9.click(".mm-auth__card >> text=Not now"); await p9.waitForSelector("#d-groups .sl-prow");
     // search: names, folders and repositories; 2.6 nothing matches
     await p9.fill("#d-search", "fil");
     assert.equal(await p9.locator("#d-groups .sl-prow:not([hidden])").count(), 1); assert.ok(!(await p9.isVisible("#d-others")));
@@ -599,7 +604,7 @@ try {
     await p9.goto(`${srv.broker}/auth/callback.html?code=forged_1`);
     await p9.waitForSelector("#c-home");
     assert.equal(await p9.textContent(".d-auth h1"), "That sign-in link has expired.");
-    assert.match(await p9.textContent(".d-auth__col"), /Sign-in didn’t finish[\s\S]*only work once, in the tab that started them/);
+    assert.match(await p9.textContent(".mm-auth__card"), /Sign-in didn’t finish[\s\S]*only work once, in the tab that started them/);
     assert.equal(await p9.textContent("#c-home"), "Go to Home"); assert.equal(await p9.getAttribute("#c-home", "href"), "/");
     assert.equal(await p9.getAttribute("#c-again", "href"), "/#signin");
     if (process.env.SCRUBLINE_SHOTS) await p9.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, "1-expired.png") });

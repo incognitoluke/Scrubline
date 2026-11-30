@@ -20,23 +20,21 @@
     alert: "<path d='M12 3.5l9.5 16.5h-19z'/><path d='M12 10v4.5M12 17.2v.3'/>",
     github: "<path d='M9 19c-4 1.3-4-2-5.5-2.5M15 21v-3.4c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.3 4.3 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.6 11.6 0 0 0-6.2 0C6.6 2.9 5.6 3.2 5.6 3.2a4.3 4.3 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.2 9.6c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21'/>",
   };
-  const MARK = `<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M2 15v4M6 13v6M10 15v4M18 15v4" stroke="currentColor" stroke-width="1.5"/><path d="M14 4v16" stroke="#D8AE2C" stroke-width="2"/><path d="M11 2h6l-3 4z" fill="#D8AE2C"/></svg>`;
-  /** The split sign-in layout: art left, the column on the right. */
+  /** The sign-in scene (hosted/auth-scene.js): the office painting, the form as a letterhead on it. */
   const page = (error, body) => {
     root.className = "d";
-    root.innerHTML = `<div class="d-auth"><div class="d-auth__art${error ? " is-error" : ""}"><img src="/art/${error ? "auth-error" : "auth-signin"}.png" alt=""><a class="sl-mark" href="/">${MARK}Scrubline</a>
-      <p class="t-display-m d-auth__quote">${error ? "Start again, it takes a moment." : "Every note lands on a moment and a spot in the frame."}</p></div>
-      <main class="d-auth__main"><div class="d-auth__col">${body}</div></main></div>`;
+    document.body.classList.add("d-auth");
+    root.innerHTML = window.ScrublineAuthScene ? window.ScrublineAuthScene(error ? "error" : "signing", body) : `<div class="mm-auth"><main class="mm-auth__card">${body}</main></div>`;
   };
   /** 1.5: sign-in didn't finish. */
   const fail = (title, text, why) => page(true, `
-    <div class="d-auth__head" role="alert"><span class="sl-status sl-status--conflict">${I(ICON.alert, "sm")}Sign-in didn’t finish</span><h1 class="t-display-l">${esc(title)}</h1><p class="t-body-m c-2">${esc(text)}</p></div>
+    <div class="d-auth__head" role="alert"><span class="sl-status sl-status--conflict">${I(ICON.alert, "sm")}Sign-in didn’t finish</span><h1 id="auth-h" class="t-display-l">${esc(title)}</h1><p class="t-body-m c-2">${esc(text)}</p></div>
     <div class="d-row"><a class="sl-btn sl-btn--primary sl-btn--lg" id="c-again" href="/#signin">${I(ICON.github)}Sign in again</a><a class="sl-btn sl-btn--lg" id="c-home" href="/">Go to Home</a></div>
     ${why ? `<details class="d-more"><summary class="t-body-s c-2">Why this happens</summary><p class="t-caption c-2">${esc(why)}</p></details>` : ""}`);
   /** 1.4: back from GitHub; steps as they happen (done, now, to do). */
   const STEPS = ["Checking with GitHub that it’s you", "Checking which repositories Scrubline can open", "Taking you back to your videos"];
   const steps = (state) => page(false, `
-    <div class="d-auth__head" role="status"><span class="t-mono-label c-3">Back from GitHub</span><h1 class="t-display-l">Getting things ready…</h1><p class="t-body-m c-2">This takes a few seconds.</p></div>
+    <div class="d-auth__head" role="status"><h1 id="auth-h" class="t-display-l">Getting things ready…</h1><p class="t-body-s c-2">Back from GitHub. This takes a few seconds.</p></div>
     <div class="sl-progress" aria-hidden="true">${state.map((s) => `<i class="${s.s === "done" ? "done" : s.s === "now" ? "" : "todo"}"></i>`).join("")}</div>
     <div class="sl-steps" id="c-steps">${state.map((s) => `<div class="sl-step${s.s === "done" ? " is-done" : s.s === "now" ? " is-now" : ""}">${I(s.s === "done" ? ICON.check : s.s === "now" ? ICON.refresh : ICON.clock)}<span>${esc(s.text)}</span><span class="t-mono c-3">${esc(s.note || "")}</span></div>`).join("")}</div>`);
   const q = new URLSearchParams(location.search);

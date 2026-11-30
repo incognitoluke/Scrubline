@@ -13,7 +13,7 @@ body:has(.mm-landing) > .b-bar { display: none; }
 
 /* ── Marketing classes (sl.css) ── */
 .mm { background:var(--sl-p-paper-50); color:var(--sl-p-ink-warm); font-family:var(--sl-font-ui); font-size:16px; line-height:normal; }
-.mm a { color:inherit; }
+:where(.mm) a { color:inherit; }
 .mm-wrap { max-width:1280px; margin:0 auto; padding:0 40px; }
 .mm-caps { font:700 120px/.86 var(--sl-font-condensed); text-transform:uppercase; letter-spacing:-0.01em; margin:0; }
 .mm-smallcaps { font:500 11px/1.3 var(--sl-font-mono); letter-spacing:.18em; text-transform:uppercase; }

@@ -1007,6 +1007,9 @@
     const menu = box.querySelector("#scrubline-cmp-menu"), withBtn = box.querySelector("#scrubline-cmp-with");
     const opts = rounds(S.git).filter((r) => r.cp && r.sha && r.sha !== (head && head.sha)).map((r) => ({ ref: r.sha, label: r.name, what: r.what }));
     if (!HOSTED() && S.git.base) opts.unshift({ ref: S.git.base, label: "Main version", what: "" });
+    // the button names the alternative: the version just before the one shown as Before (else the next one)
+    const at = opts.findIndex((o) => o.ref === before), alt = opts[at - 1] || opts[at + 1] || null;
+    withBtn.innerHTML = alt ? `Compare with ${esc(alt.label === "Main version" ? "the main version" : alt.label.replace(/^Round/, "round"))}${icon("i-down")}` : `Other versions${icon("i-down")}`;
     menu.innerHTML = opts.length ? opts.map((o, i) => `<button type="button" role="menuitemradio" aria-checked="${o.ref === before}" data-i="${i}"><b>${esc(o.label)}</b>${o.what ? `<span class="t-caption c-3">${esc(o.what)}</span>` : ""}</button>`).join("") : `<p class="t-caption c-3">No other versions yet.</p>`;
     withBtn.addEventListener("click", (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; withBtn.setAttribute("aria-expanded", String(!menu.hidden)); });
     menu.addEventListener("click", (e) => { const b = e.target.closest("[data-i]"); if (!b) return; const o = opts[+b.dataset.i]; startCompare(o.ref, o.label, o.ref === before ? ctx : {}); });

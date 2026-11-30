@@ -110,10 +110,9 @@
     }
 
     // ------------------------------------------------------------------ 1.2–1.3 sign-in pages (split: art left, form right)
-    const ART = { signin: ["auth-signin.png", "", "Every note lands on a moment and a spot in the frame."], install: ["auth-install.png", " is-install", "You choose what Scrubline sees. Nothing else."] };
-    const authPage = (art, body) => { const [img, cls, quote] = ART[art];
-      return `<div class="d-auth"><div class="d-auth__art${cls}"><img src="/art/${img}" alt=""><a class="sl-mark" href="#">${MARK("#D8AE2C")}Scrubline</a><p class="t-display-m d-auth__quote">${quote}</p></div>
-        <main class="d-auth__main"><div class="d-auth__col">${body}</div></main></div>`; };
+    // the sign-in scene (hosted/auth-scene.js): the office painting, and the form as a letterhead on it
+    const authPage = (state, body) => window.ScrublineAuthScene ? window.ScrublineAuthScene(state, body, { home: location.pathname + location.search })
+      : `<div class="mm-auth"><main class="mm-auth__card" aria-labelledby="auth-h">${body}</main></div>`;
     /** The landing (hosted/landing.js, when it's there) or the sign-in page. */
     function landing() {
       if (window.ScrublineLanding && typeof window.ScrublineLanding.render === "function") {
@@ -126,10 +125,10 @@
     function signin(tokenOpen) {
       const gh = !!K.C.clientId;
       html(authPage("signin", `
-        <div class="d-auth__head"><span class="t-mono-label c-3">Sign in</span><h1 class="t-display-l">Open the videos you already work on.</h1>
+        <div class="d-auth__head"><h1 id="auth-h" class="t-display-l">Open the videos you already work on.</h1>
           <p class="t-body-m c-2">Scrubline uses your GitHub account to open the projects you can see there. We never see your password, and your videos stay in GitHub.</p></div>
         ${gh ? `<button class="sl-btn sl-btn--primary sl-btn--lg d-wide" id="d-signin" type="button">${I("github", "lg")}Continue with GitHub</button>
-          <p class="t-caption c-3">First time? GitHub will ask which repositories Scrubline may open. You can change that later.</p>`
+          <p class="t-caption c-3 d-auth__tight">First time? GitHub asks which repositories Scrubline may open. You can change that later.</p>`
           : `<p class="t-body-s c-2">GitHub sign-in isn't set up on this Scrubline. Sign in with a GitHub token below.</p>`}
         <details class="d-more" id="d-pat"${tokenOpen || !gh ? " open" : ""}>
           <summary class="t-body-s c-2">Other ways to sign in</summary>
@@ -155,18 +154,18 @@
     function install() {
       if (!K.appInstallURL) { location.replace("#"); return; }
       html(authPage("install", `
-        <div class="d-auth__head"><span class="t-mono-label c-3">One more step · about 30 seconds</span><h1 class="t-display-l">Choose which repositories Scrubline can open.</h1>
-          <p class="t-body-m c-2">GitHub will show a list. Pick the repositories that hold your videos, then you’ll come straight back here.</p></div>
+        <div class="d-auth__head"><h1 id="auth-h" class="t-display-l d-auth__h--s">Choose which repositories Scrubline can open.</h1>
+          <p class="t-body-s c-2">GitHub shows a list. Pick the ones that hold your videos, and you’ll come straight back here. About 30 seconds.</p></div>
         <ol class="d-numbered">
-          <li><span class="t-mono c-3">01</span><span class="t-body-s">On GitHub, choose <b>Only select repositories</b> and tick the ones with your videos.</span></li>
-          <li><span class="t-mono c-3">02</span><span class="t-body-s">Press <b>Install</b>. If you’re not an owner, GitHub sends the request to one.</span></li>
-          <li><span class="t-mono c-3">03</span><span class="t-body-s">You land back on Home, with your repositories listed.</span></li>
+          <li><span class="t-mono c-3">01</span><span class="t-body-s">Choose <b>Only select repositories</b> and tick the ones with your videos.</span></li>
+          <li><span class="t-mono c-3">02</span><span class="t-body-s">Press <b>Install</b>. Not an owner? GitHub sends the request to one.</span></li>
+          <li><span class="t-mono c-3">03</span><span class="t-body-s">You land back on the page you started from.</span></li>
         </ol>
         <div class="d-cancant">
-          <div><span class="t-label d-can">Scrubline can</span><ul class="t-caption c-2"><li>Read the video’s files</li><li>Save your comments and edits as new versions</li><li>Start review rounds</li></ul></div>
+          <div><span class="t-label d-can">Scrubline can</span><ul class="t-caption c-2"><li>Read the video’s files</li><li>Save comments and edits as new versions</li><li>Start review rounds</li></ul></div>
           <div><span class="t-label d-cant">Scrubline can’t</span><ul class="t-caption c-2"><li>See repositories you didn’t pick</li><li>Change settings or delete anything</li><li>Read issues, pull requests or secrets</li></ul></div>
         </div>
-        <div class="d-row"><a class="sl-btn sl-btn--primary sl-btn--lg" id="d-install-go" href="${esc(K.appInstallURL)}">${I("github")}Continue on GitHub</a><a class="sl-btn sl-btn--lg sl-btn--quiet" href="#">Not now, just look around</a></div>`), { auth: true });
+        <div class="d-row"><a class="sl-btn sl-btn--primary sl-btn--lg" id="d-install-go" href="${esc(K.appInstallURL)}">${I("github")}Continue on GitHub</a><a class="sl-btn sl-btn--lg sl-btn--quiet" href="#">Not now</a></div>`), { auth: true });
       // GitHub sends people to /auth/callback.html after installing; callback.js comes back to the page saved here (Home)
       $("d-install-go").addEventListener("click", () => { try { localStorage.setItem("scrubline.installReturn", location.origin + location.pathname + location.search); } catch {} });
     }

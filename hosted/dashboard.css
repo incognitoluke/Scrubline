@@ -149,16 +149,68 @@ body:has(> .b-main.d-scroll) .b-account:hover { background: var(--sl-surface-3);
 /* the sign-in pages have no bar: the brand sits on the art */
 body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-auth .b-menu { display: none !important; }
 
-/* ── 1.2–1.5 Sign-in pages: art on the left, the form on the right ── */
-.d-auth { display: flex; flex-wrap: wrap; min-height: 100vh; min-height: 100dvh; background: var(--sl-surface-1); }
-.d-auth__art { flex: 1 1 520px; min-width: 0; min-height: 240px; position: relative; overflow: hidden; background: #5C1A26; }
-.d-auth__art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 35% 50%; image-rendering: pixelated; }
-.d-auth__art.is-install { background: #5A2E20; } .d-auth__art.is-install img { object-position: 20% 50%; }
-.d-auth__art.is-error { background: #2E2610; } .d-auth__art.is-error img { object-position: 50% 50%; }
-.d-auth__art .sl-mark { position: absolute; left: 40px; top: 32px; color: #F3F5F4; }
-.d-auth__quote { position: absolute; left: 40px; right: 40px; bottom: 40px; color: #F3F5F4; max-width: 460px; }
-.d-auth__main { flex: 1 1 560px; min-width: 0; display: flex; align-items: center; padding: 48px 72px; background: var(--sl-surface-1); }
-.d-auth__col { width: 100%; max-width: 480px; display: grid; gap: 24px; }
+/* ── 1.2–1.5 Sign-in scene: the office painting is the page; the form is a letterhead set into the room ── */
+.mm-auth { position: relative; width: 100%; height: 100vh; height: 100dvh; min-height: 640px; overflow: hidden; background: #2A1B12; }
+.mm-auth__art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: left center; display: block; }
+.mm-auth__fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; mix-blend-mode: screen; }
+.mm-auth__shade { position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, rgba(20,12,8,0) 46%, rgba(28,17,10,.38) 62%, rgba(24,14,8,.62) 100%),
+             linear-gradient(to bottom, rgba(20,14,10,.45) 0%, rgba(20,14,10,0) 16%, rgba(20,14,10,0) 78%, rgba(12,10,9,.55) 100%); }
+.mm-auth__brand { position: absolute; left: 40px; top: 30px; z-index: 3; display: inline-flex; align-items: center; gap: 10px; color: #F1E6D0; text-decoration: none; font: 400 26px/1 var(--sl-font-display); text-shadow: 0 1px 2px rgba(0,0,0,.5); }
+.mm-auth__quote { position: absolute; left: 40px; bottom: 36px; z-index: 3; max-width: 520px; margin: 0; font: italic 400 26px/1.25 var(--sl-font-display); color: #F1E6D0; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+.mm-auth__card { position: absolute; right: 6%; top: 50%; transform: translateY(-50%); z-index: 4; width: 460px; max-height: calc(100% - 64px); overflow: auto;
+  padding: 30px 36px 32px; background: var(--sl-p-paper-50); color: var(--sl-p-ink-warm); display: grid; gap: 20px;
+  box-shadow: 0 1px 0 rgba(255,255,255,.5) inset, 0 2px 0 rgba(0,0,0,.08), 0 30px 70px rgba(10,6,4,.6), 0 8px 18px rgba(10,6,4,.35); }
+.mm-auth__card::before { content: ""; position: absolute; left: 36px; right: 36px; top: 14px; border-top: 4px double var(--sl-p-ink-warm); opacity: .8; }
+.mm-auth__eyebrow { display: flex; align-items: baseline; justify-content: space-between; padding-top: 6px; }
+.mm-smallcaps { font: 500 11px/1.3 var(--sl-font-mono); letter-spacing: .18em; text-transform: uppercase; }
+.mm-auth__eb { color: var(--sl-p-burgundy-800); } .mm-auth__est { color: var(--sl-p-warm-600); }
+/* the card is warm paper, whatever the page's tokens say */
+.mm-auth__card .t-display-l { font-size: 40px; color: var(--sl-p-ink-warm); }
+.mm-auth__card .t-display-l.d-auth__h--s { font-size: 38px; }
+.mm-auth__card .c-2, .mm-auth__card .t-body-m, .mm-auth__card .t-body-s, .mm-auth__card summary { color: #3A3430; }
+.mm-auth__card .c-3, .mm-auth__card .t-caption.c-3 { color: var(--sl-p-warm-600); }
+.mm-auth__card .d-auth__tight { margin-top: -8px; }
+.mm-auth__card .sl-input { background: #FFFDF8; }
+.mm-auth__card .d-more { border-top-color: var(--sl-p-paper-300); padding-top: 12px; }
+.mm-auth__card .d-numbered { border-top-color: var(--sl-p-ink-warm); }
+.mm-auth__card .d-numbered > li { padding: 10px 0; border-bottom-color: var(--sl-p-paper-300); }
+.mm-auth__card .d-cancant { gap: 16px; }
+.mm-auth__card .sl-step { color: #3A3430; }
+.mm-auth__card .sl-btn:not(.sl-btn--primary) { background: transparent; color: var(--sl-p-ink-warm); border-color: var(--sl-p-warm-600); }
+.mm-auth__card .sl-btn--quiet:not(.sl-btn--primary) { border-color: transparent; }
+.d .mm-auth__brand, .mm-auth__brand:link, .mm-auth__brand:visited { color: #F1E6D0; }
+/* the room is lit: lamp, pool of light, cigarette smoke and its ember (slow, quiet, and still under reduced motion) */
+.mm-auth .mm-lamp { animation: mm-auth-lamp 3.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.mm-auth .mm-pool { animation: mm-auth-pulse 3.2s ease-in-out infinite alternate; }
+.mm-smoke { fill: none; stroke: #ECE5D8; stroke-linecap: round; stroke-width: 1.5; stroke-dasharray: 40 70; opacity: 0;
+  transform-box: fill-box; transform-origin: 50% 100%; animation: mm-smoke 8.4s linear infinite; }
+.mm-smoke--b { stroke-width: 1.2; animation-duration: 9.8s; animation-delay: -3.4s; }
+.mm-smoke--c { stroke-width: 1.8; animation-duration: 11.2s; animation-delay: -6.9s; }
+.mm-ember__glow, .mm-ember__core { transform-box: fill-box; transform-origin: center; }
+.mm-ember__glow { animation: mm-ember 4.6s ease-in-out infinite; }
+.mm-ember__core { animation: mm-embercore 4.6s ease-in-out infinite; }
+@keyframes mm-auth-lamp { 0%, 100% { opacity: .45; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.18); } }
+@keyframes mm-auth-pulse { from { opacity: .38; } to { opacity: .78; } }
+@keyframes mm-ember { 0%, 100% { opacity: .35; transform: scale(.85); } 22% { opacity: .7; transform: scale(1.1); } 30% { opacity: .5; } 58% { opacity: .42; transform: scale(.95); } 70% { opacity: .62; transform: scale(1.05); } }
+@keyframes mm-embercore { 0%, 100% { opacity: .45; } 22% { opacity: .85; } 30% { opacity: .6; } 70% { opacity: .75; } }
+@keyframes mm-smoke {
+  0% { stroke-dashoffset: 110; opacity: 0; transform: translate(0, 4px) scaleX(.8); }
+  15% { opacity: .3; }
+  60% { opacity: .2; }
+  100% { stroke-dashoffset: -110; opacity: 0; transform: translate(-6px, -34px) scaleX(1.5); } }
+@media (prefers-reduced-motion: reduce) { .mm-auth .mm-lamp, .mm-auth .mm-pool, .mm-smoke, .mm-ember__glow, .mm-ember__core { animation: none; } .mm-smoke { opacity: .18; } }
+@media (max-width: 900px) {
+  .mm-auth { height: auto; min-height: 100vh; min-height: 100dvh; display: grid; align-content: start; overflow: visible; }
+  .mm-auth__art, .mm-auth__fx { position: relative; height: 46vh; grid-area: 1 / 1; }
+  .mm-auth__shade { grid-area: 1 / 1; position: relative; height: 46vh; }
+  .mm-auth__brand { left: 16px; top: 16px; }
+  .mm-auth__card { position: relative; right: auto; top: auto; transform: none; width: auto; max-height: none; margin: -40px 16px 24px; padding: 28px 20px 24px; }
+  .mm-auth__card::before { left: 20px; right: 20px; }
+  .mm-auth__quote { display: none; }
+  .mm-auth__card .t-display-l { font-size: 32px; }
+  .d-cancant { grid-template-columns: 1fr; }
+}
 .d-auth__head { display: grid; gap: 10px; }
 .d-more { border-top: 1px solid var(--sl-line-hair); padding-top: 14px; }
 .d-more__body { display: grid; gap: 10px; margin-top: 14px; }
@@ -171,15 +223,6 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
 .d-cancant ul { display: grid; gap: 4px; }
 .d-can { color: var(--sl-status-resolved); } .d-cant { color: var(--sl-status-conflict); }
 .d-auth .sl-btn.d-wide { width: 100%; }
-@media (max-width: 760px) {
-  .d-auth { flex-direction: column; flex-wrap: nowrap; }
-  .d-auth__art { flex: 0 0 220px; min-height: 0; }
-  .d-auth__art .sl-mark { left: 16px; top: 16px; }
-  .d .d-auth__quote { left: 16px; right: 16px; bottom: 16px; font-size: 22px; }
-  .d-auth__main { flex: 1 0 auto; padding: 28px 16px 40px; align-items: flex-start; }
-  .d-auth .t-display-l { font-size: 36px; }
-  .d-cancant { grid-template-columns: 1fr; }
-}
 
 /* ── 2.x Home ── */
 .d-hello { display: flex; align-items: flex-end; gap: 24px; flex-wrap: wrap; }

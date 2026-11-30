@@ -30,7 +30,7 @@ const config = `window.SCRUBLINE_HOSTED = Object.freeze(${JSON.stringify({ pairs
 
 // broker origin
 put("index.html", read("hosted", "broker.html"));
-copy("hosted/broker.js", "broker.js"); copy("hosted/dashboard.js", "dashboard.js"); copy("src/merge-core.js", "merge-core.js"); copy("hosted/broker.css", "broker.css"); copy("hosted/dashboard.css", "dashboard.css"); put("config.js", config);
+copy("hosted/broker.js", "broker.js"); copy("hosted/dashboard.js", "dashboard.js"); copy("src/merge-core.js", "merge-core.js"); copy("hosted/broker.css", "broker.css"); copy("hosted/dashboard.css", "dashboard.css"); copy("hosted/auth-scene.js", "auth-scene.js"); put("config.js", config);
 copy("hosted/landing.js", "landing.js"); copy("hosted/landing.css", "landing.css");
 for (const f of fs.readdirSync(path.join(ROOT, "hosted", "art"))) copy("hosted/art/" + f, "art/" + f);
 put("auth/callback.html", read("hosted", "callback.html")); copy("hosted/callback.js", "auth/callback.js");

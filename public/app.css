@@ -554,7 +554,7 @@ html, body { height: 100%; margin: 0; background: var(--sl-bg-canvas); color: va
 .scrubline-cmp2__menu button:hover, .scrubline-cmp2__menu button[aria-checked="true"] { background: var(--sl-surface-3); }
 .scrubline-cmp2__menu p { margin: 0; padding: 8px 10px; }
 .sl-studio.is-comparing .sl-stagewrap { place-items: stretch; align-content: center; }
-.sl-studio.is-comparing .sl-pin, .sl-studio.is-comparing .scrubline-pins { pointer-events: none; }
+.sl-studio.is-comparing .scrubline-pins, .sl-studio.is-comparing .sl-target { display: none; }   /* the design hides pins while comparing */
 @media (max-width: 640px) { .scrubline-cmp2__pair { grid-template-columns: 1fr; } }
 
 /* timeline */
@@ -670,7 +670,8 @@ input[type=color]::-moz-color-swatch { border: 0; border-radius: var(--sl-radius
 .scrubline-full.is-idle { opacity: 0; } .scrubline-full.is-idle * { pointer-events: none !important; }
 .scrubline-full-top { position: absolute; left: 0; right: 0; top: 0; height: 64px; padding: 0 20px; display: flex; align-items: center; gap: 12px; background: linear-gradient(rgba(0,0,0,.55), transparent); pointer-events: auto; }
 .scrubline-full-top b { color: #ECEFEE; } .scrubline-full-top .t-caption { color: #A9B4B2; }
-.scrubline-full-top .sl-btn { margin-left: auto; background: rgba(27,35,33,.8); }
+.scrubline-full-top .sl-btn { margin-left: auto; background: rgba(27,35,33,.8); color: #ECEFEE; border-color: rgba(236,239,238,.35); }   /* on the film, whatever the theme */
+.scrubline-full-top .sl-btn .sl-kbd { color: #C9D1D1; background: transparent; border-color: rgba(236,239,238,.35); }
 .scrubline-full-bot { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(920px, calc(100% - 40px)); display: grid; gap: 8px; pointer-events: auto; }
 .scrubline-full-panel { display: grid; gap: 10px; padding: 12px 14px; background: rgba(14,19,18,.88); border: 1px solid var(--sl-line-hair); border-radius: 8px; box-shadow: var(--sl-elevation-overlay); backdrop-filter: blur(8px); }
 .scrubline-mini { position: relative; height: 30px; cursor: pointer; }
