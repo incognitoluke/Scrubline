@@ -698,3 +698,12 @@ body.frame-mode .scrubline-pins, body.frame-mode .scrubline-toasts { display: no
 .scrubline-nowrap { white-space: nowrap; }
 .scrubline-cmp .scrubline-cmp-note { top: auto; bottom: 10px; }
 .sl .scrubline-more { padding: 16px; }
+@media (max-width: 900px) {
+  .sl-viewbar { height: auto; flex-wrap: wrap; padding: 6px 12px; gap: 6px; }
+  .scrubline-viewacts { margin-left: 0; flex-wrap: wrap; }
+  .sl-transport { height: auto; min-height: 48px; padding: 6px 12px; row-gap: 6px; }
+  .scrubline-tools .sl-seg, #scrubline-keys-btn { display: none; }
+  .sl-bar__save span, .sl-tl__lbl code { display: none; }
+  .sl-studio__deck { height: auto; min-height: 300px; }
+  .sl-tl { max-height: 320px; }
+}
