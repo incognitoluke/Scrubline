@@ -254,7 +254,7 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
 .d-repo__head > a { text-decoration: none; color: inherit; }
 .d-repo__head > a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .d-repo__head .t-caption { margin-left: auto; }
-.d .sl-prow, .d .sl-thead { display: grid; grid-template-columns: 176px minmax(0,1.4fr) 64px 96px minmax(0,1fr) 96px minmax(0,1fr); gap: 20px; }
+.d .sl-prow, .d .sl-thead { display: grid; grid-template-columns: 112px minmax(0,1.4fr) 64px 96px minmax(0,1fr) 96px minmax(0,1fr); gap: 20px; }
 .d .sl-thead { padding: 0 0 8px; border-bottom: 1px solid var(--sl-line-strong); }
 .d .sl-prow { align-items: center; padding: 14px 0; border-bottom: 1px solid var(--sl-line-hair); text-decoration: none; color: inherit; }
 .d .sl-prow:hover { background: linear-gradient(90deg, transparent, var(--sl-surface-2) 8%, var(--sl-surface-2) 92%, transparent); }
@@ -280,7 +280,7 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
 .d-others b { font: 500 13px/1.3 var(--sl-font-ui); overflow-wrap: anywhere; }
 .d-others .t-caption { margin-left: auto; }
 .d-loading { margin-top: 48px; display: grid; gap: 16px; }
-.d-loading .sl-prow { grid-template-columns: 176px minmax(0,1.4fr) 64px 96px minmax(0,1fr) 96px minmax(0,1fr); }
+.d-loading .sl-prow { grid-template-columns: 112px minmax(0,1.4fr) 64px 96px minmax(0,1fr) 96px minmax(0,1fr); }
 .d-loading .sl-prow > span { display: grid; gap: 8px; }
 .d-panel { margin-top: 48px; border-top: 1px solid var(--sl-line-strong); padding-top: 32px; }
 .d-panel--split { display: grid; grid-template-columns: minmax(0, 560px) 1fr; gap: 48px; }
@@ -389,5 +389,6 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
 .d-thumb:not(.is-img)::before, .d-thumb:not(.is-img)::after { display: none; }
 
 /* Home rows: one rectangle in the film's shape (not a strip), the frame from .scrubline/thumb.jpg or the texture */
-.d .sl-prow > .d-thumb--row { width: 100%; max-width: 176px; border-radius: var(--sl-radius-2); }
-.d .sl-prow > .d-thumb--row.d-thumb--v { width: auto; height: 99px; justify-self: start; }
+/* the same size as "Continue where you left off": 112 wide, the film's shape (16:9 → 63 tall; vertical 36 × 63) */
+.d .sl-prow > .d-thumb--row { width: 112px; height: 63px; aspect-ratio: auto; border-radius: var(--sl-radius-2); }
+.d .sl-prow > .d-thumb--row.d-thumb--v { width: 36px; height: 63px; justify-self: start; }
