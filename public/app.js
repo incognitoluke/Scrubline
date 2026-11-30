@@ -259,6 +259,7 @@
     S.filter = store.get("filter." + S.project.name, "open");
     seek(t); renderTimeline(); renderInspector(); renderComments(); renderBar(); renderSave(); syncCompareBtn();
     for (const l of S.lanes) loadPeaks(l);
+    S.booted = true; schedulePreload();                                       // then warm the last few versions for Compare
     const c0 = qs.get("comment"); if (c0) { const c = S.comments.find((x) => x.id === c0); if (c) openThread(c); }
   }
   const normOv = (o) => ({ text: {}, styles: {}, tokens: {}, timing: {}, duration: {}, audio: {}, ...(o && typeof o === "object" ? o : {}) });
@@ -273,7 +274,7 @@
     } else
     S.k = Math.max(0.05, Math.min((r.width - padX) / S.fmt.width, (r.height - padY) / S.fmt.height));
     frame.style.width = S.fmt.width * S.k + "px"; frame.style.height = S.fmt.height * S.k + "px"; stage.style.transform = `scale(${S.k})`;
-    if (S.cmp && S.cmp.frame) { S.cmp.frame.style.transform = `scale(${S.k})`; const bx = S.cmp.frame.parentElement; bx.style.width = S.fmt.width * S.k + "px"; bx.style.height = S.fmt.height * S.k + "px"; }
+    if (S.cmp && S.cmp.bx) { S.cmp.bx.style.width = S.fmt.width * S.k + "px"; S.cmp.bx.style.height = S.fmt.height * S.k + "px"; placeBefore(); requestAnimationFrame(placeBefore); }
     renderPins(); drawSel();
   }
 
@@ -1048,6 +1049,7 @@
     if (!g) return;
     const prevHead = S.git && S.git.head && S.git.head.sha;
     S.git = g;
+    if (!prevHead || (g.head && g.head.sha !== prevHead)) schedulePreload();  // a new version: the recent ones shift
     const claudeC = (g.commits || []).find(byClaude); if (claudeC && (!S.lastClaude || claudeC.date > S.lastClaude)) S.lastClaude = claudeC.date;
     if (S.liveState === "on") setLive("on");
     renderBar(); renderComments(); if (S.leftTab === "versions") renderLeft(); syncCompareBtn();
@@ -1078,6 +1080,55 @@
   // "After" is the live picture itself (pins, playback and scrubbing keep working); "Before" is the older version in
   // frame mode in an iframe of the same size, seeked with every frame of the master clock (see seek()).
   const compareAvailable = () => !STATIC && !!S.git;
+  // Older versions, kept warm: each one is a whole studio in frame mode, so loading it on demand is slow. A small pool
+  // of them loads in the background after the project opens (the last three versions), and Compare shows one instantly.
+  // An iframe reloads if it is moved in the page, so pooled frames never move: the one in use is laid over the Before box.
+  const POOL = new Map();                                                    // ref -> { ref, f, win, ready, used }
+  let poolBox = null;
+  function warm(ref) {
+    let e = POOL.get(ref); if (e) { e.used = Date.now(); return e; }
+    if (!poolBox) { poolBox = document.createElement("div"); poolBox.className = "scrubline-pool"; poolBox.setAttribute("aria-hidden", "true"); root.appendChild(poolBox); }
+    const f = document.createElement("iframe"); f.tabIndex = -1; f.title = "An older version";
+    const u = new URL(location.href); u.search = ""; u.hash = "";
+    for (const k of ["broker"]) if (qs.get(k)) u.searchParams.set(k, qs.get(k));
+    u.searchParams.set("frame", "1"); u.searchParams.set("at", ref); u.searchParams.set("format", S.fmt.id); u.searchParams.set("t", S.cur.toFixed(3));
+    f.src = u.href; f.style.width = S.fmt.width + "px"; f.style.height = S.fmt.height + "px";
+    e = { ref, f, win: null, used: Date.now() };
+    e.ready = new Promise((ok, bad) => f.addEventListener("load", () => {
+      const poll = setInterval(() => { try { if (f.contentWindow.__scrublineReady) { clearInterval(poll); clearTimeout(give); e.win = f.contentWindow; ok(e); } } catch (err) { clearInterval(poll); clearTimeout(give); bad(err); } }, 120);
+      const give = setTimeout(() => { clearInterval(poll); bad(new Error("timed out")); }, 90000);
+    }, { once: true }));
+    e.ready.catch(() => { if (S.cmp && S.cmp.entry === e) return; POOL.delete(ref); f.remove(); });
+    poolBox.appendChild(f); POOL.set(ref, e);
+    for (const old of [...POOL.values()].sort((a, b) => a.used - b.used)) {   // at most 4 kept: drop the least recently used
+      if (POOL.size <= 4) break; if (S.cmp && S.cmp.entry === old) continue; old.f.remove(); POOL.delete(old.ref);
+    }
+    return e;
+  }
+  /** The versions Compare offers first: the last three saved rounds before the latest, newest first. */
+  const recentVersions = () => { const head = S.git && S.git.head && S.git.head.sha;
+    return rounds(S.git).filter((r) => r.cp && r.sha && r.sha !== head).reverse().slice(0, 3).map((r) => r.sha); };
+  let preloading = false, preloadTimer = 0;
+  /** Warm the recent versions once the studio itself has loaded and the page is idle (again when a new version lands). */
+  function schedulePreload() {
+    if (!S.booted || !S.git || FRAME_MODE || STATIC) return;
+    clearTimeout(preloadTimer);
+    preloadTimer = setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(() => preloadVersions(), { timeout: 4000 }) : preloadVersions()), 1200);
+  }
+  async function preloadVersions() {
+    if (preloading || !compareAvailable() || FRAME_MODE || STATIC || innerWidth <= 900) return;
+    const c = navigator.connection; if (c && c.saveData) return;
+    const n = navigator.deviceMemory && navigator.deviceMemory < 4 ? 1 : 3;   // a light device warms only the one Compare opens first
+    preloading = true;
+    try { for (const ref of recentVersions().slice(0, n)) { if (POOL.has(ref)) continue; await warm(ref).ready.catch(() => {}); } }
+    finally { preloading = false; }
+  }
+  /** Lay the pooled frame in use over the Before box (called from fit()). */
+  function placeBefore() {
+    if (!S.cmp || !S.cmp.entry) return;
+    const f = S.cmp.entry.f, bx = S.cmp.bx, r = bx.getBoundingClientRect(), o = root.getBoundingClientRect();
+    f.style.left = r.left - o.left + "px"; f.style.top = r.top - o.top + "px"; f.style.transform = `scale(${S.k})`;
+  }
   /** before: a commit sha (or base branch); label: its name ("Round 2"); ctx: { context, change } for the captions. */
   function startCompare(before, label, ctx = {}) {
     if (!before || !compareAvailable()) return;
@@ -1100,20 +1151,17 @@
           <div class="sl-menu scrubline-cmp2__menu" id="scrubline-cmp-menu" role="menu" hidden></div></span>
           <button class="sl-btn sl-btn--sm" type="button" id="scrubline-cmp-close">${icon("i-x")}Close compare <span class="sl-kbd">Esc</span></button></span>
       </div>`;
-    const f = document.createElement("iframe"); f.title = "Before: " + label; f.tabIndex = -1;
-    const u = new URL(location.href); u.search = ""; u.hash = "";
-    for (const k of ["broker"]) if (qs.get(k)) u.searchParams.set(k, qs.get(k));
-    u.searchParams.set("frame", "1"); u.searchParams.set("at", before); u.searchParams.set("format", S.fmt.id); u.searchParams.set("t", S.cur.toFixed(3));
-    f.src = u.href; f.style.width = S.fmt.width + "px"; f.style.height = S.fmt.height + "px"; f.style.visibility = "hidden";   // shown once it has drawn the frame
     view.appendChild(box);
-    const bx = box.querySelector("#scrubline-cmp-before"); bx.appendChild(f);
+    const bx = box.querySelector("#scrubline-cmp-before");
     box.querySelector("#scrubline-cmp-slot").appendChild(frame);              // the live picture becomes "After"
     root.classList.add("is-comparing");
-    S.cmp = { box, frame: f, win: null, label, before };
-    const note = box.querySelector(".scrubline-cmp2__note");
+    const entry = warm(before), f = entry.f; f.title = "Before: " + label;
+    S.cmp = { box, bx, entry, frame: f, win: null, label, before };
+    const cmp = S.cmp, note = box.querySelector(".scrubline-cmp2__note");
     const failed = () => { bx.classList.remove("is-loading"); bx.removeAttribute("aria-busy"); note.innerHTML = `<span class="t-mono-label">Couldn’t load ${esc(label)}</span>`; };
-    f.addEventListener("load", () => { const cmp = S.cmp; const poll = setInterval(() => { try { if (!S.cmp || S.cmp !== cmp) return clearInterval(poll); if (f.contentWindow.__scrublineReady) { clearInterval(poll); cmp.win = f.contentWindow; f.contentWindow.scrubline.seek(S.cur);
-          requestAnimationFrame(() => requestAnimationFrame(() => { if (S.cmp !== cmp) return; f.style.visibility = ""; note.hidden = true; bx.classList.remove("is-loading"); bx.removeAttribute("aria-busy"); })); } } catch { clearInterval(poll); failed(); } }, 150); setTimeout(() => clearInterval(poll), 90000); });
+    const show = () => { if (S.cmp !== cmp) return; f.classList.add("is-shown"); note.hidden = true; bx.classList.remove("is-loading"); bx.removeAttribute("aria-busy"); };
+    entry.ready.then(() => { if (S.cmp !== cmp) return; cmp.win = entry.win; try { entry.win.scrubline.seek(S.cur); } catch {}
+      requestAnimationFrame(show); }, () => { if (S.cmp === cmp) failed(); });
     // "Compare with …": the other versions (checkpoints before the latest, and the main version locally)
     const menu = box.querySelector("#scrubline-cmp-menu"), withBtn = box.querySelector("#scrubline-cmp-with");
     const opts = rounds(S.git).filter((r) => r.cp && r.sha && r.sha !== (head && head.sha)).map((r) => ({ ref: r.sha, label: r.name, what: r.what }));
@@ -1132,6 +1180,7 @@
   function stopCompare() {
     if (!S.cmp) return;
     document.removeEventListener("click", S.cmp.away);
+    if (S.cmp.entry) S.cmp.entry.f.classList.remove("is-shown");             // back to the pool, still warm
     view.prepend(frame);                                                     // the live picture goes back to the stage
     S.cmp.box.remove(); S.cmp = null; root.classList.remove("is-comparing"); syncCompareBtn(); fit();
   }

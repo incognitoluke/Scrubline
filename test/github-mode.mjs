@@ -891,17 +891,21 @@ try {
     await pg.click("#b-theme");
     // 6.5 before / after: the round before, in a nested frame on the scenes origin, fed through this page
     await sf.evaluate(() => document.getElementById("scrubline-details-close").click());
+    // the last few versions load in the background once the studio is up, so Compare is instant: the round before is warm already
+    await until("the previous version warmed in the background", () => sf.evaluate(() => [...document.querySelectorAll(".scrubline-pool iframe")].some((f) => { try { return f.contentWindow.__scrublineReady; } catch { return false; } })), 60000);
+    const t0 = Date.now();
     await sf.click("#scrubline-compare-btn");
-    // while it loads: the Before frame is already the After frame's size, black, with a spinner; the older page is hidden until it has drawn
     await until("the compare view is laid out", () => sf.evaluate(() => { const a = document.querySelector("#scrubline-cmp-before"), b = document.getElementById("scrubline-frame");
       if (!a || !b) return false; const r = a.getBoundingClientRect(), q = b.getBoundingClientRect(); return r.width > 50 && Math.abs(r.width - q.width) < 2 && Math.abs(r.height - q.height) < 2; }));
-    if (await sf.evaluate(() => document.querySelector("#scrubline-cmp-before").classList.contains("is-loading"))) {
-      assert.ok(await sf.evaluate(() => document.querySelector("#scrubline-cmp-before iframe").style.visibility === "hidden" && !!document.querySelector("#scrubline-cmp-before .scrubline-spin")), "loading: the older page hidden, a spinner shown");
-      await shot(pg, "6-5-compare-loading");
-    }
-    await until("the before frame is up", () => sf.evaluate(() => { const f = document.querySelector(".scrubline-cmp2 iframe"); try { return !!(f && f.contentWindow.__scrublineReady && f.contentWindow.scrubline.state.layers.length); } catch { return false; } }), 60000);
-    await until("the older version shown, the spinner gone", () => sf.evaluate(() => { const bx = document.querySelector("#scrubline-cmp-before"); return !bx.classList.contains("is-loading") && bx.querySelector("iframe").style.visibility === "" && bx.querySelector(".scrubline-cmp2__note").hidden; }));
-    const at = await sf.evaluate(() => new URL(document.querySelector(".scrubline-cmp2 iframe").src).searchParams.get("at"));
+    await until("the older version shown, the spinner gone", () => sf.evaluate(() => { const bx = document.querySelector("#scrubline-cmp-before"), f = document.querySelector(".scrubline-pool iframe.is-shown");
+      return !bx.classList.contains("is-loading") && !!f && bx.querySelector(".scrubline-cmp2__note").hidden; }));
+    const shownIn = Date.now() - t0;
+    assert.ok(shownIn < 3000, `a warmed version shows at once (took ${shownIn} ms)`);
+    assert.ok(await sf.evaluate(() => { const f = document.querySelector(".scrubline-pool iframe.is-shown"); try { return f.contentWindow.scrubline.state.layers.length > 0; } catch { return false; } }), "the before side is a loaded studio");
+    // the pooled frame sits exactly over the Before box
+    assert.ok(await sf.evaluate(() => { const a = document.querySelector("#scrubline-cmp-before").getBoundingClientRect(), f = document.querySelector(".scrubline-pool iframe.is-shown").getBoundingClientRect();
+      return Math.abs(a.left - f.left) < 2 && Math.abs(a.top - f.top) < 2 && Math.abs(a.width - f.width) < 2 && Math.abs(a.height - f.height) < 2; }), "the older version lies over the Before box");
+    const at = await sf.evaluate(() => new URL(document.querySelector(".scrubline-pool iframe.is-shown").src).searchParams.get("at"));
     assert.match(at, /^[0-9a-f]{40}$/); assert.notEqual(at, run(bare, "rev-parse", `refs/heads/${BRANCH}`), "the before side is an older commit");
     // side by side (the new design): Before and After captions, the live picture inside "After", one clock, Esc closes
     assert.deepEqual(await sf.$$eval(".scrubline-cmp2 figcaption .t-mono-label", (els) => els.map((e) => e.textContent)), ["Before", "After"]);
@@ -909,10 +913,12 @@ try {
     assert.ok(await sf.evaluate(() => { const a = document.querySelector("#scrubline-cmp-before").getBoundingClientRect(), b = document.getElementById("scrubline-frame").getBoundingClientRect();
       return Math.abs(a.width - b.width) < 2 && Math.abs(a.height - b.height) < 2 && a.right <= b.left; }), "two full frames of the same size, before on the left");
     await sf.evaluate(() => window.scrubline.seek(3.3));
-    await until("both sides on the same time", () => sf.evaluate(() => Math.abs(document.querySelector(".scrubline-cmp2 iframe").contentWindow.scrubline.state.cur - 3.3) < 0.01 && /00:03\.30/.test(document.getElementById("scrubline-cmp-tc").textContent)));
+    await until("both sides on the same time", () => sf.evaluate(() => Math.abs(document.querySelector(".scrubline-pool iframe.is-shown").contentWindow.scrubline.state.cur - 3.3) < 0.01 && /00:03\.30/.test(document.getElementById("scrubline-cmp-tc").textContent)));
     await shot(pg, "6-5-compare");
     await sf.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     await until("compare closed, the picture back on the stage", () => sf.evaluate(() => !document.querySelector(".scrubline-cmp2") && document.getElementById("scrubline-frame").parentElement.id === "scrubline-stagewrap"));
+    assert.ok(await sf.evaluate(() => !document.querySelector(".scrubline-pool iframe.is-shown") && document.querySelectorAll(".scrubline-pool iframe").length >= 1), "closed: the older version is hidden but kept warm");
+    console.log(`  before / after: the previous version warmed in the background, shown in ${shownIn} ms ✓`);
     await c14.close();
     console.log("14 system states: couldn't save + Retry ✓ · App can't write → watch only, Comment locked ✓ · theme and Details from the bar ✓");
   }
