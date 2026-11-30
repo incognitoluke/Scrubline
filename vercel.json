@@ -62,7 +62,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' https://avatars.githubusercontent.com; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; frame-src https://scenes.scrubline.video; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'"
+          "value": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: https://avatars.githubusercontent.com; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; frame-src https://scenes.scrubline.video; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'"
         },
         {
           "key": "X-Frame-Options",
@@ -124,7 +124,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' https://avatars.githubusercontent.com; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; frame-src https://scrubline-scenes.vercel.app; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'"
+          "value": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: https://avatars.githubusercontent.com; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; frame-src https://scrubline-scenes.vercel.app; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'"
         },
         {
           "key": "X-Frame-Options",

@@ -147,6 +147,12 @@ try {
   fs.writeFileSync(path.join(repo, "app", "notes.txt"), "draft\n");
   const cp = json(await call("scrubline_checkpoint", { message: "Smoke: retime the first card" }));
   assert.equal(cp.git.uncommitted, 0); assert.equal(cp.git.commits_on_branch, 1);
+  // the checkpoint refreshed the thumbnail: frames from the first five seconds, committed in the project
+  assert.ok(cp.thumbnail && cp.thumbnail.file === "video/.scrubline/thumb.jpg", "thumbnail made: " + JSON.stringify(cp.thumbnail));
+  assert.ok(cp.thumbnail.times.length === 3 && cp.thumbnail.times.every((t) => t > 0 && t < 5), "three frames inside the first five seconds");
+  assert.match(sh("ls-tree", "--name-only", "HEAD", "video/.scrubline/"), /video\/\.scrubline\/thumb\.jpg/, "the thumbnail is committed on the branch");
+  { const j = fs.readFileSync(path.join(repo, "video/.scrubline/thumb.jpg")); assert.ok(j[0] === 0xff && j[1] === 0xd8, "a JPEG"); }
+  console.log("thumbnail:", cp.thumbnail.file, cp.thumbnail.times.join(", ") + " s,", Math.round(cp.thumbnail.bytes / 1024), "KB");
   assert.deepEqual(cp.outside_project.sort(), ["app/notes.txt", "app/server.js"]);
   assert.deepEqual(sh("show", "--name-only", "--format=", "HEAD").split("\n").filter((f) => !f.startsWith("video/")), [], "the commit only touches video/");
   assert.match(sh("status", "--porcelain", "--", "app"), /app\/server\.js/, "the outside change is still there, uncommitted");

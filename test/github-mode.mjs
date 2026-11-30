@@ -211,7 +211,11 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await studio(ctx, STUDIO);
   await page.waitForSelector("#b-account");
-  await page.click("#b-account"); await page.click("#b-github");
+  await page.click("#b-account");                                         // signed out in a studio: the designed sign-in page (1.2), then back here
+  await page.waitForURL((u) => u.origin === srv.broker && u.pathname === "/" && !u.searchParams.has("repo") && u.hash === "#signin", { timeout: 20000 });
+  await page.waitForSelector(".d-auth__art img");
+  assert.ok(await page.$eval(".d-auth__art img", (i) => i.complete && i.naturalWidth > 0), "the sign-in page's art loads under the CSP");
+  await page.click("#d-signin");
   await page.waitForURL((u) => u.href.startsWith(srv.broker + "/?repo="), { timeout: 20000 });
   let sf = await loaded(page);
   assert.equal(await page.textContent("#b-account"), "@reviewer");
@@ -325,8 +329,9 @@ try {
   // ------------------------------------------------------------------ 8. the pasted-token fallback
   {
     const c8 = await browser.newContext(); const p8 = await studio(c8, STUDIO); await loaded(p8);
-    await p8.click("#b-account"); await p8.click("summary"); await p8.fill("#b-pat", "github_pat_fallback"); await p8.click("#b-save");
-    await until("signed in with a token", async () => (await p8.textContent("#b-account").catch(() => "")) === "@reviewer");
+    await p8.click("#b-account"); await p8.waitForSelector("#d-pat");
+    await p8.click("#d-pat summary"); await p8.fill("#d-pat-input", "github_pat_fallback"); await p8.click("#d-pat-save");
+    await until("signed in with a token, back on the studio", async () => p8.url().startsWith(srv.broker + "/?repo=") && (await p8.textContent("#b-account").catch(() => "")) === "@reviewer");
     console.log("8 pasted token: signed in as @reviewer ✓");
     await c8.close();
   }
@@ -385,6 +390,18 @@ try {
     assert.equal(listCalls.filter((c) => c.path.includes("/git/trees/")).length, 4);
     assert.match(await p9.getAttribute("#b-account", "aria-label"), /^Account: Robin Reviewer, @reviewer$/); assert.equal(await p9.locator("#b-account img.b-avatar").count(), 1);
     assert.match(await p9.textContent(".d-hello h1"), /^Good (morning|afternoon|evening), Robin\.$/);
+    // first time (the App is on no repository yet): the callback goes on to 1.3, choosing repositories, not to an empty Home
+    {
+      const c1 = await browser.newContext({ viewport: { width: 1440, height: 900 } }); const p1 = await c1.newPage();
+      gh.setNoInstallations(true);
+      try {
+        await p1.goto(DASH + "#signin"); await p1.waitForSelector("#d-signin"); await p1.click("#d-signin");
+        await p1.waitForURL((u) => u.hash === "#install", { timeout: 20000 });
+        await p1.waitForSelector(".d-auth h1");
+        assert.match(await p1.textContent(".d-auth h1"), /Choose which repositories Scrubline can open/);
+      } finally { gh.setNoInstallations(false); await c1.close(); }
+      console.log("  first sign-in with the App on no repository → 1.3 install ✓");
+    }
     await p9.click("#b-account");
     assert.equal(await p9.textContent("#b-who"), "Signed in as @reviewer with GitHub.");
     assert.ok(await p9.isVisible("#b-signout")); assert.ok(!(await p9.isVisible("#b-github")), "signed in: the menu says who, not another Sign in");
@@ -394,6 +411,9 @@ try {
     assert.equal(await p9.textContent("#d-groups .sl-prow__title b"), "Northstar launch film (Scrubline sample)");
     assert.equal(await p9.textContent("#d-groups .sl-prow__title code"), "video/");
     assert.match(await p9.textContent("#d-groups .sl-prow__meta"), /^film · 0:10 · 16:9 · 9:16$/);
+    // the project's thumbnail (.scrubline/thumb.jpg, frames from the first five seconds) fills the filmstrip, through a blob: URL under the CSP
+    await p9.waitForSelector("#d-groups .sl-prow .sl-strip.is-img img", { timeout: 10000 });
+    assert.ok(await p9.$eval("#d-groups .sl-prow .sl-strip.is-img img", (i) => i.complete && i.naturalWidth > 0 && i.src.startsWith("blob:")), "the thumbnail shows");
     assert.equal(await p9.locator("#d-others li").count(), 8, "the other repositories are listed to open");
     assert.equal(await p9.textContent("#d-count"), "1 video in 1 repository");
     assert.equal(await p9.getAttribute("#d-addbar", "href"), "#install");

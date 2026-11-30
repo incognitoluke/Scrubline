@@ -141,10 +141,13 @@
           </div>
         </details>
         <p class="t-caption c-3">No account? You can watch public videos without signing in; commenting needs one.</p>`), { auth: true });
-      $("d-signin")?.addEventListener("click", () => { history.replaceState(null, "", location.pathname + location.search); K.signInWithGitHub(); });   // back here, to Home
+      // back to the studio that sent you here (broker.js goSignIn), otherwise to Home
+      const takeNext = () => { const n = K.nextURL(); try { sessionStorage.removeItem("scrubline.next"); } catch {} return n; };
+      $("d-signin")?.addEventListener("click", () => { const n = takeNext(); history.replaceState(null, "", location.pathname + location.search); K.signInWithGitHub(n || location.href); });
       const save = async () => { const b = $("d-pat-save"); b.disabled = true; $("d-pat-msg").textContent = "";
+        const n = K.nextURL();
         if (location.hash) history.replaceState(null, "", location.pathname + location.search);
-        const m = await K.savePat($("d-pat-input").value); if (m) { $("d-pat-msg").textContent = m; b.disabled = false; } };
+        const m = await K.savePat($("d-pat-input").value, n); if (!m) { try { sessionStorage.removeItem("scrubline.next"); } catch {} } if (m) { $("d-pat-msg").textContent = m; b.disabled = false; } };
       $("d-pat-save").addEventListener("click", save);
       $("d-pat-input").addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
       if (tokenOpen) $("d-pat-input").focus();
@@ -238,10 +241,12 @@
           let notes = null;
           if (has(pre + ".scrubline/comments.json")) { try { const c = JSON.parse(await fileText(info, commit, pre + ".scrubline/comments.json")); if (Array.isArray(c)) notes = { total: c.length, open: c.filter((x) => x && x.status !== "resolved").length }; } catch {} }
           const mine = blobs.filter((e) => e.path.startsWith(pre) && !out.some((o) => o.dir && e.path.startsWith(o.dir + "/")));
+          const tb = blobs.find((e) => e.path === pre + ".scrubline/thumb.jpg" && e.size > 0 && e.size < 2e6);   // frames from the first five seconds, made by scrubline_checkpoint
           out.push({ dir: d, title, w, h: hh, dur: du || 0, size: w && hh ? `${w}×${hh}` : "", length: du ? `${du.toFixed(du < 10 ? 2 : 1)} s` : "",
             formats: formats.map((f) => ({ name: f.name, ratio: ratio(f.w, f.h), size: f.w && f.h ? `${f.w}×${f.h}` : "" })),
             scenes: paths.filter((p) => p.startsWith(pre + "compositions/") && /^[^/]+\.html$/.test(p.slice((pre + "compositions/").length))).length,
-            files: mine.length, bytes: mine.reduce((n, e) => n + (e.size || 0), 0), notes });
+            files: mine.length, bytes: mine.reduce((n, e) => n + (e.size || 0), 0), notes,
+            thumb: tb ? { sha: tb.sha, commit, path: tb.path, full: info.full, private: info.private } : null });
         }
         const res = { list: out, truncated: !!t.truncated, tree: t.sha };
         cache.set(`ptree.${info.full}.${t.sha}`, res);
@@ -262,11 +267,51 @@
         return sha;
       });
     }
-    const thumb = (p) => `<span class="d-thumb${p && p.h > p.w ? " d-thumb--v" : ""}" aria-hidden="true"></span>`;
-    const strip = `<span class="sl-strip" aria-hidden="true"><i></i><i></i><i></i></span>`;
+    // Thumbnails: the project's .scrubline/thumb.jpg (a strip of frames from the first five seconds, made when Claude
+    // checkpoints a round) when there is one, otherwise the neutral ruler texture. The bytes come from raw (public) or
+    // the API (private) and are shown through a blob: URL, only if they really are a JPEG.
+    const tAttr = (p) => (p && p.thumb && /^[0-9a-f]{40}$/.test(p.thumb.sha) ? ` data-thumb="${esc(p.thumb.sha)}"` : "");
+    const thumbs = new Map();                                                // sha -> { src } (what to fetch) and then { url }
+    const remember = (p) => { if (p && p.thumb && !thumbs.has(p.thumb.sha)) thumbs.set(p.thumb.sha, { src: p.thumb }); };
+    const thumb = (p) => { remember(p); return `<span class="d-thumb${p && p.h > p.w ? " d-thumb--v" : ""}"${tAttr(p)} aria-hidden="true"></span>`; };
+    const stripOf = (p) => { remember(p); return `<span class="sl-strip${p && p.h > p.w ? " sl-strip--v" : ""}"${tAttr(p)} aria-hidden="true"><i></i><i></i><i></i></span>`; };
+    async function thumbURL(sha) {
+      const t = thumbs.get(sha); if (!t) return null;
+      if (t.url !== undefined) return t.url;
+      t.url = (async () => {
+        const s = t.src; let r = null;
+        if (!s.private) r = await fetch(`${K.RAW}/${enc(s.full)}/${s.commit}/${enc(s.path)}`, { cache: "force-cache", credentials: "omit", referrerPolicy: "no-referrer" }).catch(() => null);
+        if (!r || !r.ok) r = await gh(`${R(s.full)}/git/blobs/${sha}`, { accept: "application/vnd.github.raw" }).catch(() => null);
+        if (!r || !r.ok) return null;
+        const b = new Uint8Array(await r.arrayBuffer());
+        if (b.length < 4 || b.length > 2e6 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff) return null;   // JPEG only
+        return URL.createObjectURL(new Blob([b], { type: "image/jpeg" }));
+      })().catch(() => null);
+      return (t.url = await t.url);
+    }
+    async function hydrateThumbs() {
+      for (const el of main.querySelectorAll("[data-thumb]:not(.is-img)")) {
+        const url = await thumbURL(el.dataset.thumb);
+        if (!url || !el.isConnected || el.classList.contains("is-img")) continue;
+        const img = document.createElement("img"); img.src = url; img.alt = ""; img.decoding = "async";
+        el.replaceChildren(img); el.classList.add("is-img");
+      }
+    }
+    let thumbTimer = 0;
+    new MutationObserver(() => { clearTimeout(thumbTimer); thumbTimer = setTimeout(hydrateThumbs, 30); }).observe(main, { childList: true, subtree: true });
 
     // ------------------------------------------------------------------ 2.x Home
     /** A video's title, if this tab has already read its project (no API call for it). */
+    function knownProject(repo, dir) {
+      try {
+        for (const k of Object.keys(sessionStorage)) {
+          if (!k.startsWith(`${PFX}projects.${repo}.`)) continue;
+          const p = (cache.get(k.slice(PFX.length)) || { list: [] }).list.find((x) => x.dir === dir);
+          if (p) return p;
+        }
+      } catch {}
+      return null;
+    }
     function knownTitle(repo, dir) {
       try {
         for (const k of Object.keys(sessionStorage)) {
@@ -282,7 +327,7 @@
       if (!list.length) return "";
       return `<section class="d-recent" aria-labelledby="d-recent-h"><div class="d-sechead"><h2 id="d-recent-h" class="t-mono-label c-3">Continue where you left off</h2><span class="t-caption c-3">kept in this browser</span></div>
         <ul>${list.map((x) => { const k = placeKind(x.branch, null), round = k === "other" ? x.branch : PLACE[k];
-          return `<li><a href="${esc(K.studioLink(x.repo, x.branch, x.project))}">${thumb()}<span class="d-recent__text"><b class="t-body-s-strong">${esc(knownTitle(x.repo, x.project || ""))}</b>
+          return `<li><a href="${esc(K.studioLink(x.repo, x.branch, x.project))}">${thumb(knownProject(x.repo, x.project || ""))}<span class="d-recent__text"><b class="t-body-s-strong">${esc(knownTitle(x.repo, x.project || ""))}</b>
             <span class="t-caption c-2">${esc(round)} · ${esc(x.repo.split("/")[1])}</span><span class="t-caption d-news">${I("clock", "sm")}Opened ${esc(ago(x.at))}</span></span></a></li>`; }).join("")}</ul></section>`;
     }
     const homeShell = (sub, body, query = "") => `<div class="d-wrap d-page">
@@ -379,7 +424,7 @@
       return `<div class="d-repo" data-name="${esc(r.full.toLowerCase())}"><div class="d-repo__head">${avatar(r.avatar, r.owner)}<a class="t-title-m" href="${esc(hash(r.full))}">${esc(r.owner)} / ${esc(r.full.split("/")[1])}</a>${r.private ? lockChip : ""}<span class="t-caption c-3">${r.pushed ? "Updated " + esc(ago(r.pushed)) : ""}</span></div>
         <div class="sl-thead" aria-hidden="true"><span class="sl-eyebrow">Video</span><span></span><span class="sl-eyebrow">Length</span><span class="sl-eyebrow">Format</span><span class="sl-eyebrow">Version</span><span class="sl-eyebrow">Notes</span><span class="sl-eyebrow">Last activity</span></div>
         ${f.list.map((p) => { const t = vTitle(p, r.full), fm = fmtList(p);
-          return `<a class="sl-prow" data-name="${esc((t + " " + p.dir + " " + r.full).toLowerCase())}" href="${esc(hash(r.full, p.dir))}">${strip}
+          return `<a class="sl-prow" data-name="${esc((t + " " + p.dir + " " + r.full).toLowerCase())}" href="${esc(hash(r.full, p.dir))}">${stripOf(p)}
             <span class="sl-prow__title"><b>${esc(t)}</b><code>${esc(p.dir ? p.dir + "/" : "(repository root)")}</code><span class="sl-prow__meta">${esc([r.full.split("/")[1], dur(p.dur), fm.join(" · ")].filter(Boolean).join(" · "))}</span></span>
             <span class="sl-prow__cell"><span class="t-mono">${esc(dur(p.dur) || "–")}</span></span>
             <span class="sl-prow__cell d-formats">${fm.map((x) => `<span class="sl-chip">${esc(x)}</span>`).join("")}</span>
@@ -765,7 +810,8 @@
       $("b-refresh").title = "Reload the lists from GitHub";
       const { repo, project, branch, page } = route();
       if (page === "install") return install();
-      if (page) return auth.get() ? location.replace("#") : signin(page === "signin-token");
+      if (page) { if (!auth.get()) return signin(page === "signin-token");                // signed in (e.g. a pasted token): back where sign-in started
+        const next = K.nextURL(); try { sessionStorage.removeItem("scrubline.next"); } catch {} return location.replace(next || "#"); }
       if (!auth.get() && !repo) return landing();                            // signed out, a public repo can still be looked at
       if (repo && !NAME_OK(repo)) return cantOpen(String(repo).slice(0, 140), null, null, { status: 404, said: "not a repository name (owner/name)" });
       if (repo && project != null) return projectView(my, repo, project.replace(/^\/+|\/+$/g, ""), branch);

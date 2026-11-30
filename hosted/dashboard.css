@@ -331,3 +331,16 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
   .d .sl-dialog__foot { justify-content: stretch; } .d .sl-dialog__foot .sl-btn { flex: 1 1 100%; height: var(--sl-size-tap); }
 }
 @media (prefers-reduced-motion: reduce) { .d *, .d *::before, .d *::after { transition: none !important; animation: none !important; } }
+
+/* Real thumbnails: .scrubline/thumb.jpg is a strip of frames from the first five seconds (3 side by side, 5 for vertical),
+   so it fills a filmstrip as it is, and a single-frame box shows its first frame (cropped at the left edge). */
+.d .sl-strip.is-img { display: block; padding: 0; overflow: hidden; }
+.d .sl-strip.is-img > img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: left center; }
+.d-thumb.is-img::before, .d-thumb.is-img::after { display: none; }
+.d-thumb.is-img > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: left center; }
+
+/* No thumbnail yet: the cutting-mat texture (hosted/art/no-thumbnail.jpg) instead of the ruler drawing */
+.d .sl-strip:not(.is-img) > i { background: var(--sl-p-pine-900) url("/art/no-thumbnail.jpg") center / cover; opacity: 1; }
+.d .sl-strip:not(.is-img) > i::after { display: none; }
+.d-thumb:not(.is-img) { background: var(--sl-p-pine-900) url("/art/no-thumbnail.jpg") center / cover; }
+.d-thumb:not(.is-img)::before, .d-thumb:not(.is-img)::after { display: none; }

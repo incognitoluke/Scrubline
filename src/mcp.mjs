@@ -204,9 +204,10 @@ server.tool("scrubline_checkpoint", {
   description: "Commit everything changed in the repo on the session branch (your edits plus the user's studio edits and comments), so it shows in the studio's Branch panel. " +
     "Optionally push the branch to GitHub so it can be reviewed or opened as a pull request (in github mode it pushes by default, because the hosted studio reads the branch from GitHub). Use a short message that says what changed and why. " +
     "Only the project's folder is committed; changes anywhere else in the repo are left as they are and listed under outside_project.",
-  properties: { message: { type: "string", description: "Commit message" }, push: { type: "boolean", description: "Push the branch to origin afterwards (default: false in local mode, true in github mode)" } },
+  properties: { message: { type: "string", description: "Commit message" }, push: { type: "boolean", description: "Push the branch to origin afterwards (default: false in local mode, true in github mode)" },
+                thumbnail: { type: "boolean", description: "Refresh the project's thumbnail (.scrubline/thumb.jpg: frames from the first five seconds, shown on Scrubline's Home) before committing. Default true; needs Playwright, skipped if it's missing." } },
   required: ["message"],
-}, async ({ message, push }) => {
+}, async ({ message, push, thumbnail = true }) => {
   push ??= GH();
   const s = need();
   if (!s.repo) throw new Error(s.external ? "Checkpoints need a session started with scrubline_open." : "This project isn't in a git repo, so there's nothing to commit to.");
@@ -214,13 +215,15 @@ server.tool("scrubline_checkpoint", {
   if (s.branch && cur !== s.branch) throw new Error(`The working tree is on ${cur || "a detached HEAD"}, not the session branch ${s.branch}. Switch back (git switch ${s.branch}) or call scrubline_open again.`);
   await syncIn(true);
   if (s.branch) G.checkSessionBranch(s.branch, s.base);                    // belt and braces: never commit anywhere else
+  let thumb = null;
+  if (thumbnail && s.project && !s.external) { try { thumb = await makeThumbnail(s); } catch (e) { thumb = { skipped: e.message.split("\n")[0] }; } }
   const commit = await G.commitPaths(s.repo, [s.scope || "."], message);
   const outside = await G.changedOutside(s.repo, s.scope);
   let pushed = null;
   if (push) pushed = GH() ? await G.pushSynced(s.repo, s.branch) : await G.push(s.repo);
   const g = await s.studio.git();
   s.studio.notify({ type: "git", git: { ...g, project: path.relative(s.repo, s.project) || "." } });
-  return text({ commit: commit || "nothing to commit", pushed: pushed ? `origin/${pushed}` : false, git: summary(g),
+  return text({ commit: commit || "nothing to commit", pushed: pushed ? `origin/${pushed}` : false, git: summary(g), ...(thumb ? { thumbnail: thumb } : {}),
     ...(outside.length ? { outside_project: outside, note: `Not committed: ${outside.length} change${outside.length === 1 ? "" : "s"} outside ${s.scope}/. Scrubline only commits the video project.` } : {}) });
 });
 
@@ -311,6 +314,50 @@ function loadPlaywright() {
   throw new Error("scrubline_frame needs Playwright: run `npm i playwright && npx playwright install chromium` in the Scrubline folder or the project (or set NODE_PATH to a global install).");
 }
 let browser = null;
+async function launch() {
+  const { chromium } = loadPlaywright();
+  if (!browser) { try { browser = await chromium.launch(); } catch (e) { browser = await chromium.launch({ executablePath: process.env.SCRUBLINE_CHROMIUM || "/opt/pw-browsers/chromium" }).catch(() => { throw e; }); } }
+  return browser;
+}
+
+// Thumbnail: a filmstrip of frames from the first five seconds of the first format, saved in the project as
+// .scrubline/thumb.jpg and committed with the round, so Home (hosted/dashboard.js) can show the real film. Frames sit
+// side by side at the format's aspect (3 for landscape and square, 5 for vertical), so a crop at the left edge is the
+// first frame. Deterministic: same film, same bytes, so an unchanged film makes no new commit.
+const THUMB_FILE = () => path.join(S.project, ".scrubline", "thumb.jpg");
+async function makeThumbnail(s) {
+  const p = await call("project"); const f = p.formats[0];
+  if (!f || !f.width || !f.height || !(f.duration > 0)) throw new Error("the project has no format with a size and a length");
+  const n = f.height > f.width ? 5 : 3, fh = f.height > f.width ? 320 : 180, fw = Math.round(fh * f.width / f.height);
+  const span = Math.min(5, f.duration), times = Array.from({ length: n }, (_, i) => +Math.min(f.duration - 0.01, span * (i + 0.5) / n).toFixed(3));
+  const b = await launch();
+  const ctx = await b.newContext({ viewport: { width: f.width, height: f.height }, deviceScaleFactor: fh / f.height });
+  const page = await ctx.newPage();
+  try {
+    await page.goto(`${s.origin}/studio/?frame=1&format=${encodeURIComponent(f.id)}&t=${times[0]}${s.token ? "&k=" + s.token : ""}`);
+    await page.waitForFunction(() => window.__scrublineReady === true, null, { timeout: 90000 });
+    const shots = [];
+    for (const t of times) {
+      await page.evaluate((x) => window.scrubline.seek(x), t);
+      await page.waitForTimeout(150);
+      shots.push((await page.locator("#scrubline-frame").screenshot({ type: "png" })).toString("base64"));
+    }
+    // compose the strip in a blank page (2px gaps on the stage grey, as the design's .sl-strip)
+    const gap = 2, W = n * fw + (n - 1) * gap;
+    const strip = await b.newContext({ viewport: { width: W, height: fh }, deviceScaleFactor: 1 });
+    const sp = await strip.newPage();
+    try {
+      await sp.setContent(`<!doctype html><body style="margin:0;background:#151515;display:flex;gap:${gap}px">${shots.map((d) => `<img src="data:image/png;base64,${d}" style="width:${fw}px;height:${fh}px;display:block;object-fit:cover">`).join("")}</body>`);
+      await sp.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth));
+      const jpg = await sp.screenshot({ type: "jpeg", quality: 82, clip: { x: 0, y: 0, width: W, height: fh } });
+      await fs.promises.mkdir(path.dirname(THUMB_FILE()), { recursive: true });
+      let same = false; try { same = (await fs.promises.readFile(THUMB_FILE())).equals(jpg); } catch {}
+      if (!same) await fs.promises.writeFile(THUMB_FILE(), jpg);
+      return { file: path.relative(S.repo || S.project, THUMB_FILE()), format: f.id, times, changed: !same, bytes: jpg.length };
+    } finally { await strip.close(); }
+  } finally { await ctx.close(); }
+}
+
 server.tool("scrubline_frame", {
   title: "Grab a frame",
   description: "Render one frame of the live project at a time (seconds) and return it as an image, exactly as the studio shows it (including studio overrides). Use it to look at what a comment points at, and to check your fix.",
@@ -320,9 +367,8 @@ server.tool("scrubline_frame", {
   annotations: { readOnlyHint: true },
 }, async ({ t, format, scale = 0.5 }) => {
   const s = need(); await syncIn();
-  const { chromium } = loadPlaywright();
   const p = await call("project"); const f = p.formats.find((x) => x.id === format) || p.formats[0];
-  if (!browser) { try { browser = await chromium.launch(); } catch (e) { browser = await chromium.launch({ executablePath: process.env.SCRUBLINE_CHROMIUM || "/opt/pw-browsers/chromium" }).catch(() => { throw e; }); } }
+  await launch();
   const ctx = await browser.newContext({ viewport: { width: f.width, height: f.height }, deviceScaleFactor: Math.max(0.1, Math.min(1, scale)) });
   const page = await ctx.newPage();
   try {
