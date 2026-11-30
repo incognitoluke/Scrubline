@@ -52,6 +52,12 @@ What changed, unit by unit (the studio already shows it), and which comments sti
 the fixed ones waiting for them to check and resolve. Only pass `resolve: true` in a reply when the user asked you to
 close a comment yourself.
 
+When every comment is resolved, or the user says the round is approved, offer the final file: in local mode
+`scrubline_export` renders the latest commit to an MP4 with the studio edits baked in (it lints first and returns the
+file, its checks and a download link; uncommitted work isn't in it, so checkpoint leftovers first). In github mode the
+export runs on the repository's own GitHub Actions from the studio: point the user to **Export final video** after
+**Approve and close this round**, or **Export MP4** in the studio bar.
+
 In github mode (cloud sessions; `scrubline_status` says `mode`), the comments come from GitHub: each tool pulls the
 branch first, and each unit is pushed when it's done, so the hosted studio shows it within seconds.
 

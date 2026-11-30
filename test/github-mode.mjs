@@ -1123,6 +1123,7 @@ try {
     const merged = await fetch(`${gh.url}/repos/example/rounds/pulls/1/merge`, { method: "PUT", headers: { Authorization: "Bearer test-token" }, body: "{}" });
     assert.equal(merged.status, 200, "merged on GitHub");
     await sf.click("[data-finish]"); await r.waitForSelector(".b-closed");            // merged: the round closes when the dialog opens
+    assert.ok(await r.isVisible("#b-export-final"), "“Export final video” right after the round closes");
     assert.ok(!refs().includes("scrubline/video-client-cut"), "the merged round's branch is deleted");
     assert.ok(run(bareR, "ls-tree", "-r", "--name-only", "main").split("\n").includes("video/.scrubline/comments.json"), "its notes are in main");
     // 6. merge now on a round that doesn't merge cleanly: nothing changes, the round stays
@@ -1224,6 +1225,91 @@ try {
     for (const id of ids) assert.equal(JSON.parse(remoteFile("video/.scrubline/comments.json")).find((c) => c.id === id).status, "fixed");
     await c17.close();
     console.log(`17 units: 4 commits (u1 ∥ u2, then u3 → u4), each only its files ✓ · studio swapped each scene in place, ${await (async () => "no page reload")()} ✓ · strip 0 → 4 of 4 ✓ · comment: Claude is on it → Fixed ✓ · held edit kept and saved after ✓ · unit done → shown in the studio: ${lat.map(([u, ms]) => `${u} ${ms} ms`).join(", ")}`);
+  }
+  // ------------------------------------------------------------------ 18. Export on the repository's own GitHub Actions
+  {
+    const c18 = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    await c18.addInitScript((b) => { if (location.origin === b) try { localStorage.setItem("scrubline.auth", JSON.stringify({ kind: "pat", access: "github_pat_export" })); } catch {} }, srv.broker);
+    const pg = await studio(c18, STUDIO + "&xpoll=0.3"); const sf = await loaded(pg);
+    const panel = () => pg.textContent(".xp");
+    const openPanel = async () => { await pg.click("#b-export"); await pg.waitForSelector(".xp-ver"); };
+    const closePanel = () => pg.click(".xp [data-x]");
+    const shot = async (n) => { if (process.env.SCRUBLINE_SHOTS) await pg.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, "x-" + n + ".png") }); };
+    const head18 = run(bare, "rev-parse", `refs/heads/${BRANCH}`);
+    const hasWF = () => { try { return run(bare, "show", "main:.github/workflows/scrubline-render.yml"); } catch { return null; } };
+    // missing permissions, in plain words: what to approve
+    gh.setActions("noActions"); await openPanel();
+    assert.match(await panel(), /Your token needs “Actions: Read and write” on example\/film/); assert.ok(!(await pg.isVisible(".xp [data-start]")), "no Export button without Actions");
+    await closePanel();
+    gh.setActions("noWorkflows"); await openPanel();
+    assert.match(await panel(), /Set up exports for this repository/); assert.match(await panel(), /\.github\/workflows\/scrubline-render\.yml/);
+    await pg.click(".xp summary"); assert.match(await pg.textContent(".xp pre"), /workflow_dispatch:[\s\S]*export_id/, "the file is shown before it's added");
+    await shot("1-setup");
+    await pg.click(".xp [data-setup]"); await pg.waitForSelector("#xp-msg:not(:empty)");
+    assert.match(await pg.textContent("#xp-msg"), /“Workflows: Read and write”/); assert.equal(hasWF(), null);
+    await closePanel();
+    // a protected default branch: the workflow goes into a pull request instead
+    gh.setActions("ok"); gh.setProtected(true); await openPanel(); await pg.click(".xp [data-setup]");
+    await pg.waitForSelector(".xp-card:has-text('is protected')");
+    assert.equal(hasWF(), null); assert.ok(gh.pulls.some((x) => x.head === "scrubline/setup-exports" && x.base === "main"), "a pull request with the workflow");
+    assert.ok(run(bare, "show", "scrubline/setup-exports:.github/workflows/scrubline-render.yml").includes("Scrubline render"));
+    await closePanel(); gh.setProtected(false);
+    // set up: one click commits the workflow to main (the staged file, pinned to a Scrubline ref)
+    await openPanel(); await pg.click(".xp [data-setup]"); await pg.waitForSelector(".xp [data-start]");
+    const wf = hasWF(); assert.ok(wf && /run-name: "Scrubline export \$\{\{ inputs\.export_id \}\}"/.test(wf) && !wf.includes("__SCRUBLINE_REF__"), "the workflow is on main");
+    assert.match(run(bare, "log", "-1", "--format=%s", "main"), /^Scrubline: set up exports/);
+    assert.match(await panel(), /on GitHub Actions/, "an estimate");
+    // dispatch, progress, ready
+    gh.setRunStep(350); const nRuns = gh.runs.length;
+    await pg.click(".xp [data-start]");
+    await until("dispatched", () => gh.runs.length === nRuns + 1);
+    const run18 = gh.runs.at(-1);
+    assert.equal(run18.inputs.sha, head18); assert.equal(run18.inputs.project, "video"); assert.equal(run18.inputs.format, "landscape"); assert.match(run18.inputs.export_id, /^[0-9a-f]{16}$/);
+    const stages = new Set();
+    await until("ready", async () => { const t = await pg.textContent(".xp"); for (const s of ["Starting on GitHub Actions", "Preparing the runner", "Rendering", "Uploading"]) if (t.includes(s)) stages.add(s); if (/left/.test(t)) stages.add("eta"); return pg.isVisible(".xp [data-dl]"); }, 30000);
+    assert.ok(stages.has("Rendering") && stages.has("Preparing the runner") && stages.has("eta"), "progress: " + [...stages].join(", "));
+    await shot("2-ready");
+    const body = `FAKE-MP4 ${head18} landscape ${run18.inputs.export_id}`;
+    assert.match(await panel(), /This version.*video-landscape-review-film-[0-9a-f]{7}\.mp4/s); assert.match(await panel(), /by reviewer/);
+    // download: into a Blob through the API when the asset host allows it (CORS) ...
+    const grab = async (p) => { const d = await new Promise((ok) => { p.on("download", ok); c18.on("page", (x) => x.on("download", ok)); p.click(".xp [data-dl]"); }); return { name: d.suggestedFilename(), text: fs.readFileSync(await d.path(), "utf8"), url: d.url() }; };
+    gh.setAssetCORS(true);
+    const d1 = await grab(pg);
+    assert.equal(d1.text, body); assert.match(d1.url, /^blob:/); assert.match(d1.name, /^video-landscape-review-film-[0-9a-f]{7}\.mp4$/);
+    // ... else (GitHub today: no Access-Control-Allow-Origin) GitHub's own download link, in a new tab
+    gh.setAssetCORS(false);
+    const pg2 = await studio(c18, STUDIO + "&xpoll=0.3"); await loaded(pg2); await pg2.click("#b-export"); await pg2.waitForSelector(".xp [data-dl]");
+    const d2 = await grab(pg2);
+    assert.equal(d2.text, body); assert.match(d2.url, /_release-download\//); await pg2.close();
+    // reuse: the same sha and format downloads the existing asset; no new run
+    assert.equal((await pg.textContent(".xp [data-start]")).trim(), "Download (already exported)");
+    const d3 = await grab(pg); assert.equal(d3.text, body); assert.equal(gh.runs.length, nRuns + 1, "reused, not rendered again");
+    await closePanel();
+    // an earlier version, from the studio (the frame only asks the broker to open its panel), cancelled while it runs
+    const older = run(bare, "rev-parse", `refs/heads/${BRANCH}~1`);
+    gh.setRunStep(2000);
+    await sf.evaluate((x) => window.scrublineHosted.exportOpen({ sha: x, label: "Round 1" }), older); await pg.waitForSelector(".xp [data-start]");
+    assert.match(await pg.textContent(".xp-ver"), new RegExp("Round 1 " + older.slice(0, 7)));
+    await pg.click(".xp [data-start]"); await pg.waitForSelector(".xp [data-cancel]");
+    await until("run found", () => pg.evaluate(() => document.querySelector(".xp a[href*='/actions/runs/']")));
+    await pg.click(".xp [data-cancel]"); await pg.waitForSelector(".xp:has-text('Cancelled.')");
+    assert.equal(gh.runs.at(-1).conclusion, "cancelled"); assert.equal(gh.runs.at(-1).inputs.sha, older);
+    assert.ok(gh.requests.some((x) => x.method === "POST" && /\/actions\/runs\/\d+\/cancel$/.test(x.path) && x.status === 202));
+    await closePanel();
+    // a render that fails: plain words, and the log on GitHub
+    gh.setRunStep(250); gh.setRunFail("Render");
+    const older2 = run(bare, "rev-parse", `refs/heads/${BRANCH}~2`);
+    await sf.evaluate((x) => window.scrublineHosted.exportOpen({ sha: x }), older2); await pg.waitForSelector(".xp [data-start]"); await pg.click(".xp [data-start]");
+    await pg.waitForSelector(".xp:has-text('The render crashed.')", { timeout: 30000 });
+    assert.match(await panel(), /It stopped at “Render” on GitHub Actions/); assert.ok(await pg.isVisible(".xp a:has-text('Show the log on GitHub')"));
+    await shot("3-failed");
+    gh.setRunFail(null); await closePanel();
+    // read-only: someone not signed in can download what's exported, but not start one
+    const c18r = await browser.newContext({ acceptDownloads: true }); const rp = await studio(c18r, STUDIO); await loaded(rp, { gitTab: false });
+    await rp.click("#b-export"); await rp.waitForSelector(".xp [data-dl]");
+    assert.match(await rp.textContent(".xp"), /Sign in to export/); assert.ok(!(await rp.isVisible(".xp [data-start]")));
+    await c18r.close(); await c18.close();
+    console.log(`18 export: missing Actions / Workflows permissions named ✓ · protected main → pull request ✓ · set up: the workflow committed to main ✓ · dispatch (sha, project, format, id) ✓ · progress ${[...stages].join(" → ")} ✓ · download: Blob (CORS) ✓, GitHub link (no CORS) ✓ · reuse ✓ · cancel ✓ · failure with the log ✓ · reader downloads, can't start ✓`);
   }
   assert.deepEqual(errors, [], "no page errors");
   const bad = await client.callTool({ name: "scrubline_open", arguments: { repo: (() => { const d = path.join(tmp, "lonely"); fs.cpSync(path.join(ROOT, "examples", "northstar-launch"), d, { recursive: true }); run(d, "init", "-q"); return d; })(), mode: "github" } });

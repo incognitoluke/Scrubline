@@ -260,11 +260,15 @@
   function mountScene(m, html, old = null) {
     const tpl = new DOMParser().parseFromString(html, "text/html").querySelector("template");
     if (!tpl) throw new Error(`${m.src} has no <template>`);
-    const el = document.createElement("div"); el.className = "scrubline-mount"; el.id = "m-" + m.cid; el.hidden = old ? old.hidden : true;
+    // laid out but invisible while its scripts build the timeline: on a display:none mount, GSAP measures transforms by
+    // moving each element out and back, and puts it back before its next *element*, so whitespace between words moves
+    // ("MEET NORTHSTAR." became " MEETNORTHSTAR."); the renderer never hides scenes like that, so neither do we
+    const el = document.createElement("div"); el.className = "scrubline-mount"; el.id = "m-" + m.cid; el.style.visibility = "hidden";
     if (old) old.replaceWith(el); else stage.appendChild(el);
     const scripts = [];
     for (const nd of [...tpl.content.childNodes]) nd.nodeName === "SCRIPT" ? scripts.push(nd.textContent) : el.appendChild(document.importNode(nd, true));
     for (const code of scripts) { const sc = document.createElement("script"); sc.textContent = code; el.appendChild(sc); }
+    el.style.visibility = ""; el.hidden = old ? old.hidden : true;
     el.querySelectorAll("video[data-start]").forEach((v) => { v.muted = true; v.preload = "auto"; S.videos.push({ v, m, at: +v.dataset.start, dur: +(v.dataset.duration || 1e9), from: +(v.dataset.mediaStart || 0) }); });
     el.querySelectorAll("audio[data-start]").forEach((a) => {
       a.preload = "auto"; const xm = { v: a, m, at: +a.dataset.start, dur: +(a.dataset.duration || 1e9), from: +(a.dataset.mediaStart || 0), audio: true };
@@ -1107,13 +1111,14 @@
       h += `<li class="sl-thread scrubline-round${open ? " is-selected" : ""}" data-round="${r.n}"><div class="scrubline-round-h"><span class="t-title-m">${esc(r.name)}</span>${r === cur ? `<span class="sl-chip sl-chip--solid">NOW</span>` : ""}<span class="t-caption c-3">${esc(r.at ? ago(r.at) : "")}</span></div>
         <div class="scrubline-round-w"><span class="sl-av sl-av--sm ${claude ? "sl-av--claude" : avCls(r.who || "?")}">${claude ? "" : esc(initials(r.who || "?"))}</span><span class="t-body-s c-2">${esc(r.what)}</span></div>
         ${open && r.commits.length ? `<ul class="scrubline-changes">${r.commits.slice().reverse().slice(0, 12).map((c) => { const hc = humanCommit(c); return `<li class="t-caption c-2">${icon(hc.icon)}${esc(hc.text)}</li>`; }).join("")}${r.commits.length > 12 ? `<li class="t-caption c-3">…and ${r.commits.length - 12} more</li>` : ""}</ul>` : ""}
-        ${open ? `<div class="scrubline-acts">${cmpTo && compareAvailable() && (r.sha || r === cur) ? `<button class="sl-btn sl-btn--sm" type="button" data-cmp-round="${r.n}">${icon("i-split")}Compare with ${prev ? "round " + prev.n : "the main version"}</button>` : ""}<button class="sl-btn sl-btn--sm sl-btn--quiet" type="button" data-open-details>Details</button></div>` : ""}</li>`;
+        ${open ? `<div class="scrubline-acts">${cmpTo && compareAvailable() && (r.sha || r === cur) ? `<button class="sl-btn sl-btn--sm" type="button" data-cmp-round="${r.n}">${icon("i-split")}Compare with ${prev ? "round " + prev.n : "the main version"}</button>` : ""}${r.sha && !STATIC ? `<button class="sl-btn sl-btn--sm" type="button" data-export-round="${r.n}">${icon("i-download")}Export MP4</button>` : ""}<button class="sl-btn sl-btn--sm sl-btn--quiet" type="button" data-open-details>Details</button></div>` : ""}</li>`;
     }
     h += `<li class="sl-thread scrubline-round" data-round="0"><div class="scrubline-round-h"><span class="t-title-m">Main version</span></div><div class="scrubline-round-w"><span class="t-body-s c-2">Where round 1 started${S.git && S.git.base ? " · " + esc(S.git.base) : ""}</span></div></li></ol>`;
     box.innerHTML = h;
     box.querySelectorAll("[data-round]").forEach((li) => li.addEventListener("click", (e) => { if (e.target.closest("button")) return; S.openRound = S.openRound === +li.dataset.round ? -1 : +li.dataset.round; renderLeft(); }));
     box.querySelectorAll("[data-open-details]").forEach((b) => b.addEventListener("click", openDetails));
     wireFinish(box);
+    box.querySelectorAll("[data-export-round]").forEach((b) => b.addEventListener("click", () => { const r = rs.find((y) => y.n === +b.dataset.exportRound); if (r) openExport({ sha: r.sha, label: r.name + (r === cur ? " (now)" : ""), subject: r.cp ? r.cp.subject : "" }); }));
     box.querySelectorAll("[data-cmp-round]").forEach((b) => b.addEventListener("click", () => { const r = rs.find((y) => y.n === +b.dataset.cmpRound), p = prevOf(r); startCompare(p ? p.sha : S.git.base, p ? p.name : "Main version"); }));
   }
 
@@ -1368,7 +1373,32 @@
     if (head && byClaude(head)) toast({ icon: "i-refresh", color: "var(--sl-status-claude)", title: "New version from Claude", text: (head.subject ? head.subject + ". " : "") + "The picture updated where you are.", action: "Before / after", ms: 10000, onAction: () => startCompare(prev, "Before") });
     else toast({ icon: "i-refresh", title: "New version", text: "The picture updated where you are." });
   }
+  // ------------------------------------------------------------ Export (README "Export"): one panel (export-panel.js); the
+  // local studio renders on this computer (/api/exports, progress over the event stream); the hosted one asks the broker,
+  // which draws the same panel on its own origin and renders on the user's GitHub Actions
+  let xpanel = null;
+  const xmmss = (s) => (s < 60 ? Math.max(5, Math.round(s / 5) * 5) + " s" : Math.round(s / 60) + " min");
+  function openExport(v = {}) {
+    if (STATIC) return;
+    if (HOSTED()) { if (window.scrublineHosted && window.scrublineHosted.exportOpen) window.scrublineHosted.exportOpen({ sha: v.sha || null, label: v.label || null }); return; }
+    if (!window.ScrublineExportPanel) return toast({ icon: "i-alert", title: "Export isn’t available", text: "The export panel didn’t load. Reload the studio." });
+    xpanel ||= window.ScrublineExportPanel.create(document.body, {
+      engine: "local",
+      async state({ sha }) {
+        const r = await api("exports"), head = r.head, at = sha || head;
+        const c = S.git && (S.git.commits || []).find((x) => x.sha === at);
+        return { formats: r.formats, exports: r.exports, canStart: true, pending: !sha || sha === head ? { kind: "uncommitted", n: r.uncommitted } : null,
+          estimate: (d, n) => `About ${xmmss(n * (d * 2.6 + 8))} on this computer.`, version: { sha: at, short: at ? at.slice(0, 7) : "working", label: v.label || (at === head ? "The latest version" : "This version"), subject: c ? c.subject : "" } };
+      },
+      async start({ sha, format }) { return (await api("exports", { method: "POST", body: JSON.stringify({ sha, format }) })).exports; },
+      async cancel(id) { return api("exports/" + id, { method: "DELETE" }); },
+      async download(j) { const a = document.createElement("a"); a.href = `/api/exports/${j.id}.mp4`; a.download = j.name || "export.mp4"; document.body.appendChild(a); a.click(); a.remove(); },
+    });
+    if (document.documentElement.classList.contains("sl-light") || root.classList.contains("sl-light")) document.querySelector(".xp-scrim")?.classList.add("xp-light");
+    xpanel.open(v);
+  }
   async function onEvent(ev) {
+    if (ev.type === "export") { if (xpanel) xpanel.update(ev.job); if (ev.job && ev.job.state === "ready" && ev.job.by !== "claude" && !(xpanel && xpanel.isOpen())) toast({ icon: "i-download", title: "Export ready", text: ev.job.name, action: "Download", onAction: () => openExport({ sha: ev.job.sha }) }); return; }
     if (ev.type === "reload") { beforeReload("reload"); location.reload(); return; }
     if (ev.type === "git") return renderGit(ev.git);
     if (ev.type !== "change") return;
@@ -1433,6 +1463,7 @@
     $("scrubline-compare-btn").addEventListener("click", () => (S.cmp ? stopCompare() : compareLatest()));
     $("scrubline-theme").addEventListener("click", theme.toggle);
     $("scrubline-details-btn").addEventListener("click", openDetails); $("scrubline-details-close").addEventListener("click", closeDetails);
+    $("scrubline-export-btn").hidden = STATIC; $("scrubline-export-btn").addEventListener("click", () => openExport({}));
     $("scrubline-tab-assets").addEventListener("click", () => { S.leftTab = "assets"; renderLeft(); });
     $("scrubline-tab-versions").addEventListener("click", () => { S.leftTab = "versions"; renderLeft(); });
     $("scrubline-round").addEventListener("click", (e) => { e.stopPropagation(); const m = $("scrubline-round-menu"); m.hidden = !m.hidden; $("scrubline-round").setAttribute("aria-expanded", !m.hidden); });

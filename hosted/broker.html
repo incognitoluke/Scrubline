@@ -8,12 +8,15 @@
   <link rel="stylesheet" href="/broker.css">
   <link rel="stylesheet" href="/landing.css">
   <link rel="stylesheet" href="/dashboard.css">
+  <link rel="stylesheet" href="/export-panel.css">
   <!-- The broker: holds the GitHub token and runs no project code. The studio runs in the iframe, on the scenes origin. -->
   <script src="/config.js"></script>
   <script src="/merge-core.js" type="module"></script>
   <script src="/landing.js" defer></script>
   <script src="/auth-scene.js" defer></script>
   <script src="/dashboard.js" defer></script>
+  <script src="/export-panel.js" defer></script>
+  <script src="/exports.js" defer></script>
   <script src="/broker.js" defer></script>
 </head>
 <body>
@@ -35,6 +38,7 @@
     <button class="b-btn" id="b-savenow" type="button" hidden>Save now</button>
     <span class="b-vr b-studio-only" aria-hidden="true"></span>
     <button class="b-btn b-quiet b-icon b-studio-only" id="b-theme" type="button" aria-label="Switch to light theme" title="Switch to light theme"></button>
+    <button class="b-btn b-studio-only" id="b-export" type="button" title="Render this version to an MP4 on GitHub Actions"></button>
     <button class="b-btn b-studio-only" id="b-details" type="button"></button>
     <button class="b-btn b-primary b-studio-only" id="b-share" type="button"></button>
     <button class="b-btn b-account" id="b-account" type="button">Sign in</button>
