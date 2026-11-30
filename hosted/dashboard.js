@@ -205,6 +205,13 @@
       const r = await gh(`${R(info.full)}/contents/${enc(p)}?ref=${commit}`, { accept: "application/vnd.github.raw" });
       return r.ok ? r.text() : "";
     }
+    /** A project's best picture when it has no thumbnail yet: an image from its own files, named like a poster, or the largest. */
+    function posterOf(files, pre) {
+      const img = files.filter((e) => /\.(jpe?g|png|webp|avif|gif|svg)$/i.test(e.path) && e.size > 200 && e.size < 2e6 && !/(^|\/)(node_modules|dist|\.[^/]*)\//.test(e.path.slice(pre.length)) && !/favicon|sprite|icon-\d/i.test(e.path));
+      const score = (e) => { const n = e.path.slice(pre.length).toLowerCase(), raster = !/\.svg$/.test(n);
+        return (/(^|[^a-z])(poster|thumb|thumbnail|cover|hero|still|key ?art|keyframe|preview|banner|title|background|bg)([^a-z]|$)/.test(n) ? 4e6 : 0) + (raster ? 2e6 : 0) + (/^assets\//.test(n) ? 1e6 : 0) + Math.min(e.size, 1e6); };
+      return img.sort((a, b) => score(b) - score(a))[0] || null;
+    }
     const rootTag = (h) => (h.match(/<[^>]*\bdata-composition-id="main"[^>]*>/) || [])[0];
     const attr = (tag, n) => (tag.match(new RegExp(`\\b${n}="([^"]*)"`)) || [])[1];
     /**
@@ -240,12 +247,13 @@
           let notes = null;
           if (has(pre + ".scrubline/comments.json")) { try { const c = JSON.parse(await fileText(info, commit, pre + ".scrubline/comments.json")); if (Array.isArray(c)) notes = { total: c.length, open: c.filter((x) => x && x.status !== "resolved").length }; } catch {} }
           const mine = blobs.filter((e) => e.path.startsWith(pre) && !out.some((o) => o.dir && e.path.startsWith(o.dir + "/")));
-          const tb = blobs.find((e) => e.path === pre + ".scrubline/thumb.jpg" && e.size > 0 && e.size < 2e6);   // frames from the first five seconds, made by scrubline_checkpoint
+          const tb = blobs.find((e) => e.path === pre + ".scrubline/thumb.jpg" && e.size > 0 && e.size < 2e6)   // a frame from the first five seconds, made by scrubline_checkpoint
+            || posterOf(mine.filter((e) => !(e.path.slice(pre.length).startsWith(".scrubline/"))), pre);                 // else the project's own best image
           out.push({ dir: d, title, w, h: hh, dur: du || 0, size: w && hh ? `${w}×${hh}` : "", length: du ? `${du.toFixed(du < 10 ? 2 : 1)} s` : "",
             formats: formats.map((f) => ({ name: f.name, ratio: ratio(f.w, f.h), size: f.w && f.h ? `${f.w}×${f.h}` : "" })),
             scenes: paths.filter((p) => p.startsWith(pre + "compositions/") && /^[^/]+\.html$/.test(p.slice((pre + "compositions/").length))).length,
             files: mine.length, bytes: mine.reduce((n, e) => n + (e.size || 0), 0), notes,
-            thumb: tb ? { sha: tb.sha, commit, path: tb.path, full: info.full, private: info.private } : null });
+            thumb: tb ? { sha: tb.sha, ref: commit, path: tb.path, full: info.full, private: info.private, asset: !tb.path.endsWith(".scrubline/thumb.jpg") } : null });
         }
         const res = { list: out, truncated: !!t.truncated, tree: t.sha };
         cache.set(`ptree.${info.full}.${t.sha}`, res);
@@ -269,31 +277,37 @@
     // Thumbnails: the project's .scrubline/thumb.jpg (a frame from the first five seconds, made when Claude checkpoints
     // a round) when there is one, otherwise the cutting-mat texture. One rectangle in the film's shape, everywhere. The bytes come from raw (public) or
     // the API (private) and are shown through a blob: URL, only if they really are a JPEG.
-    const tAttr = (p) => (p && p.thumb && /^[0-9a-f]{40}$/.test(p.thumb.sha) ? ` data-thumb="${esc(p.thumb.sha)}"` : "");
-    const thumbs = new Map();                                                // sha -> { src } (what to fetch) and then { url }
-    const remember = (p) => { if (p && p.thumb && !thumbs.has(p.thumb.sha)) thumbs.set(p.thumb.sha, { src: p.thumb }); };
-    const thumb = (p) => { remember(p); return `<span class="d-thumb${p && p.h > p.w ? " d-thumb--v" : ""}"${tAttr(p)} aria-hidden="true"></span>`; };
-    const stripOf = (p) => { remember(p); return `<span class="d-thumb d-thumb--row${p && p.h > p.w ? " d-thumb--v" : ""}"${tAttr(p)} aria-hidden="true"></span>`; };
-    async function thumbURL(sha) {
-      const t = thumbs.get(sha); if (!t) return null;
+    // Several sources are tried in order (data-thumb holds their keys): a session's own branch first, then the main version.
+    const thumbs = new Map();                                                // key -> { src: { full, ref, path, sha?, private?, asset? }, url? }
+    const keyOf = (t) => t.sha ? "sha:" + t.sha : `ref:${t.full}@${t.ref}:${t.path}`;
+    const remember = (t) => { if (!t) return null; const k = keyOf(t); if (!thumbs.has(k)) thumbs.set(k, { src: t }); return k; };
+    const tAttr = (...ts) => { const ks = ts.map(remember).filter(Boolean); return ks.length ? ` data-thumb="${esc(ks.join(" "))}"` : ""; };
+    const thumb = (p, ...more) => `<span class="d-thumb${p && p.h > p.w ? " d-thumb--v" : ""}"${tAttr(...more, p && p.thumb)} aria-hidden="true"></span>`;
+    const stripOf = (p) => `<span class="d-thumb d-thumb--row${p && p.h > p.w ? " d-thumb--v" : ""}"${tAttr(p && p.thumb)} aria-hidden="true"></span>`;
+    /** An image's type from its first bytes (never from its name): what Home is willing to show. */
+    const sniff = (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? "image/jpeg" : b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 ? "image/png"
+      : b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 ? "image/gif" : b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50 ? "image/webp"
+      : String.fromCharCode(...b.slice(4, 12)) === "ftypavif" ? "image/avif" : /<svg[\s>]/i.test(new TextDecoder().decode(b.slice(0, 2048))) ? "image/svg+xml" : null;
+    async function thumbURL(k) {
+      const t = thumbs.get(k); if (!t) return null;
       if (t.url !== undefined) return t.url;
       t.url = (async () => {
         const s = t.src; let r = null;
-        if (!s.private) r = await fetch(`${K.RAW}/${enc(s.full)}/${s.commit}/${enc(s.path)}`, { cache: "force-cache", credentials: "omit", referrerPolicy: "no-referrer" }).catch(() => null);
-        if (!r || !r.ok) r = await gh(`${R(s.full)}/git/blobs/${sha}`, { accept: "application/vnd.github.raw" }).catch(() => null);
+        if (!s.private) r = await fetch(`${K.RAW}/${enc(s.full)}/${enc(s.ref)}/${enc(s.path)}`, { cache: "force-cache", credentials: "omit", referrerPolicy: "no-referrer" }).catch(() => null);   // public: raw, no API budget
+        if ((!r || !r.ok) && s.sha) r = await gh(`${R(s.full)}/git/blobs/${s.sha}`, { accept: "application/vnd.github.raw" }).catch(() => null);
+        else if ((!r || !r.ok) && s.private === true) r = await gh(`${R(s.full)}/contents/${enc(s.path)}?ref=${encodeURIComponent(s.ref)}`, { accept: "application/vnd.github.raw" }).catch(() => null);
         if (!r || !r.ok) return null;
-        const b = new Uint8Array(await r.arrayBuffer());
-        if (b.length < 4 || b.length > 2e6 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff) return null;   // JPEG only
-        return URL.createObjectURL(new Blob([b], { type: "image/jpeg" }));
+        const b = new Uint8Array(await r.arrayBuffer()), type = b.length > 12 && b.length <= 2e6 ? sniff(b) : null;
+        return type ? { url: URL.createObjectURL(new Blob([b], { type })), asset: !!s.asset } : null;
       })().catch(() => null);
       return (t.url = await t.url);
     }
     async function hydrateThumbs() {
       for (const el of main.querySelectorAll("[data-thumb]:not(.is-img)")) {
-        const url = await thumbURL(el.dataset.thumb);
-        if (!url || !el.isConnected || el.classList.contains("is-img")) continue;
-        const img = document.createElement("img"); img.src = url; img.alt = ""; img.decoding = "async";
-        el.replaceChildren(img); el.classList.add("is-img");
+        let got = null; for (const k of el.dataset.thumb.split(" ")) { got = await thumbURL(k); if (got) break; }
+        if (!got || !el.isConnected || el.classList.contains("is-img")) continue;
+        const img = document.createElement("img"); img.src = got.url; img.alt = ""; img.decoding = "async";
+        el.replaceChildren(img); el.classList.add("is-img"); el.classList.toggle("is-asset", got.asset);
       }
     }
     let thumbTimer = 0;
@@ -301,6 +315,12 @@
 
     // ------------------------------------------------------------------ 2.x Home
     /** A video's title, if this tab has already read its project (no API call for it). */
+    /** A recent session's thumbnail: its own branch's frame (raw for public repos; one call for a private one we know of), then the main version's. */
+    function recentThumb(x) {
+      const p = knownProject(x.repo, x.project || ""), dir = x.project && x.project !== "." ? x.project + "/" : "";
+      const own = x.branch && /^[\w./-]{1,200}$/.test(x.branch) ? { full: x.repo, ref: x.branch, path: dir + ".scrubline/thumb.jpg", private: p && p.thumb ? p.thumb.private : undefined } : null;
+      return thumb(p, own);
+    }
     function knownProject(repo, dir) {
       try {
         for (const k of Object.keys(sessionStorage)) {
@@ -326,7 +346,7 @@
       if (!list.length) return "";
       return `<section class="d-recent" aria-labelledby="d-recent-h"><div class="d-sechead"><h2 id="d-recent-h" class="t-mono-label c-3">Continue where you left off</h2><span class="t-caption c-3">kept in this browser</span></div>
         <ul>${list.map((x) => { const k = placeKind(x.branch, null), round = k === "other" ? x.branch : PLACE[k];
-          return `<li><a href="${esc(K.studioLink(x.repo, x.branch, x.project))}">${thumb(knownProject(x.repo, x.project || ""))}<span class="d-recent__text"><b class="t-body-s-strong">${esc(knownTitle(x.repo, x.project || ""))}</b>
+          return `<li><a href="${esc(K.studioLink(x.repo, x.branch, x.project))}">${recentThumb(x)}<span class="d-recent__text"><b class="t-body-s-strong">${esc(knownTitle(x.repo, x.project || ""))}</b>
             <span class="t-caption c-2">${esc(round)} · ${esc(x.repo.split("/")[1])}</span><span class="t-caption d-news">${I("clock", "sm")}Opened ${esc(ago(x.at))}</span></span></a></li>`; }).join("")}</ul></section>`;
     }
     const homeShell = (sub, body, query = "") => `<div class="d-wrap d-page">

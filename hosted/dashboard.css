@@ -392,3 +392,7 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
 /* the same size as "Continue where you left off": 112 wide, the film's shape (16:9 → 63 tall; vertical 36 × 63) */
 .d .sl-prow > .d-thumb--row { width: 112px; height: 63px; aspect-ratio: auto; border-radius: var(--sl-radius-2); }
 .d .sl-prow > .d-thumb--row.d-thumb--v { width: 36px; height: 63px; justify-self: start; }
+
+/* A project's own image standing in for a thumbnail (a logo, a still): shown whole on the stage grey, never cropped */
+.d-thumb.is-img.is-asset { background: var(--sl-bg-stage); }
+.d-thumb.is-img.is-asset > img { object-fit: contain; object-position: center; padding: 8%; }
