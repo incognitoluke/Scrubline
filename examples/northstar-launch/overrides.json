@@ -13,7 +13,8 @@
     "title:title-w1": 0.6,
     "features:feat-card-bolt": 0.3,
     "features:feat-card-share": 0.3,
-    "features:feat-w0": 1.05
+    "features:feat-w0": 1.05,
+    "outro:outro-mark-path": 1.2
   },
   "duration": {
     "features:feat-card-bolt": 2.25,
