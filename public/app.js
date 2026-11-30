@@ -329,6 +329,7 @@
     window.scrubline && (window.scrubline.sceneReloads = S.sceneReloads);
     return true;
   }
+  try { S.grp = JSON.parse(sessionStorage.getItem("scrubline.grp") || "null") || {}; } catch { S.grp = {}; }
   const normOv = (o) => ({ text: {}, styles: {}, tokens: {}, timing: {}, duration: {}, audio: {}, ...(o && typeof o === "object" ? o : {}) });
 
   function fit() {
@@ -404,18 +405,63 @@
   const nameOf = (id) => { const l = layerById(id); if (l) return l.name; const el = id && stage.querySelector("#" + CSS.escape(id)); return el ? humanName(el) : id; };
 
   // ------------------------------------------------------------ overrides (text / per-element colour / brand tokens / timing / length / audio)
+  // Studio styles: element id -> { color, fontFamily, fontSize, fontWeight, fontStyle, letterSpacing, lineHeight, textAlign, textTransform, x, y, scale, rotate }
+  // (all strings, CSS values). Position, scale and rotation use the CSS translate / scale / rotate properties, which compose
+  // with the transforms GSAP animates; GSAP folds those properties into its own transform when it first reads an element,
+  // so the element is read (gsap.getProperty) before they're set. tools/overrides.py does the same in the render.
+  const STYLE_CSS = { color: "color", fontFamily: "font-family", fontSize: "font-size", fontWeight: "font-weight", fontStyle: "font-style", letterSpacing: "letter-spacing", lineHeight: "line-height", textAlign: "text-align", textTransform: "text-transform" };
+  const styleOrig = new WeakMap(), textCur = new WeakMap(), textOrig = new WeakMap();
+  function unstyle(el) {
+    const o = styleOrig.get(el); if (!o) return;
+    for (const [p, [v, pr]] of Object.entries(o)) if (v) el.style.setProperty(p, v, pr); else el.style.removeProperty(p);
+    styleOrig.delete(el); delete el.dataset.scrublineStyled;
+  }
+  function styleEl(el, st) {
+    let o = styleOrig.get(el); if (!o) styleOrig.set(el, (o = {}));
+    const set = (p, v) => { if (!(p in o)) o[p] = [el.style.getPropertyValue(p), el.style.getPropertyPriority(p)]; el.style.setProperty(p, v, "important"); };
+    for (const [k, p] of Object.entries(STYLE_CSS)) if (typeof st[k] === "string" && st[k]) set(p, st[k]);
+    if (st.x || st.y || st.scale || st.rotate) {
+      try { if (window.gsap) window.gsap.getProperty(el, "x"); } catch {}
+      if (st.x || st.y) set("translate", `${st.x || "0px"} ${st.y || "0px"}`);
+      if (st.scale) set("scale", st.scale);
+      if (st.rotate) set("rotate", st.rotate);
+    }
+    el.dataset.scrublineStyled = "1";
+  }
+  /** An element's own text: its leading text and <br>s (a line break is a <br>), or else its first run of text. */
+  function textRun(el) {
+    const run = [];
+    for (const n of el.childNodes) { if (n.nodeType === 3 || n.nodeName === "BR") run.push(n); else if (n.nodeType !== 8) break; }
+    if (run.some((n) => n.nodeType === 3 && n.data.trim())) return run;
+    const t = firstText(el); return t ? [t] : [];
+  }
+  const runText = (nodes) => nodes.map((n) => (n.nodeName === "BR" ? "\n" : n.data.replace(/\s+/g, " "))).join("").split("\n").map((l) => l.trim()).join("\n");
+  const ownText = (el) => { const r = textCur.get(el) || textRun(el); return r.length ? runText(r) : null; };
+  function swapRun(el, nodes) {
+    const cur = textCur.get(el) || textRun(el), at = cur[0] || el.firstChild;
+    for (const n of nodes) el.insertBefore(n, at || null);
+    for (const n of cur) n.remove();
+  }
+  function setText(el, txt) {
+    if (!textCur.has(el)) { const r = textRun(el); textOrig.set(el, r.map((n) => n.cloneNode())); el.dataset.scrublineOrig = runText(r); }
+    const nodes = []; String(txt).split("\n").forEach((line, i) => { if (i) nodes.push(document.createElement("br")); nodes.push(document.createTextNode(line)); });
+    swapRun(el, nodes); textCur.set(el, nodes);
+  }
+  function unsetText(el) {
+    if (textCur.has(el)) { swapRun(el, textOrig.get(el) || []); textCur.delete(el); textOrig.delete(el); }
+    delete el.dataset.scrublineOrig;
+  }
   function applyOverrides() {
     const o = S.overrides;
+    stage.querySelectorAll("[data-scrubline-orig]").forEach((el) => { if (!(el.id in (o.text || {}))) unsetText(el); });
     for (const [id, txt] of Object.entries(o.text || {})) {
       const el = stage.querySelector("#" + CSS.escape(id)); if (!el) continue;
-      if (el.dataset.scrublineOrig == null) el.dataset.scrublineOrig = firstText(el)?.data ?? "";
-      const tn = firstText(el); if (tn) tn.data = txt; else el.prepend(document.createTextNode(txt));
+      if (ownText(el) !== txt) setText(el, txt);
     }
-    stage.querySelectorAll("[data-scrubline-orig]").forEach((el) => { if (!(el.id in (o.text || {}))) { const tn = firstText(el); if (tn) tn.data = el.dataset.scrublineOrig; delete el.dataset.scrublineOrig; } });
-    stage.querySelectorAll("[data-scrubline-styled]").forEach((el) => { el.style.removeProperty("color"); delete el.dataset.scrublineStyled; });
+    stage.querySelectorAll("[data-scrubline-styled]").forEach(unstyle);
     for (const [id, st] of Object.entries(o.styles || {})) {
-      const el = stage.querySelector("#" + CSS.escape(id)); if (!el || !st.color) continue;
-      el.style.setProperty("color", st.color, "important"); el.dataset.scrublineStyled = "1";
+      const el = stage.querySelector("#" + CSS.escape(id)); if (!el || !st || typeof st !== "object") continue;
+      styleEl(el, st);
     }
     for (const p of [...stage.style]) if (p.startsWith("--")) stage.style.removeProperty(p);
     for (const [k, v] of Object.entries(o.tokens || {})) stage.style.setProperty(k, v);
@@ -685,71 +731,202 @@
     for (const [id, v] of Object.entries(o.text || {})) out.push({ b: "text", k: id, html: `Text of ${esc(nameOf(id))} → “${esc(v)}” <code class="t-mono c-3">${esc(id)}</code>` });
     for (const [id, v] of Object.entries(o.styles || {})) out.push({ b: "styles", k: id, html: `${v && v.color ? `<span class="sl-swatch" style="background:${esc(v.color)}"></span>` : ""}Colour of ${esc(nameOf(id))} <code class="t-mono c-3">${esc(id)}</code>` });
     for (const [t, v] of Object.entries(o.tokens || {})) out.push({ b: "tokens", k: t, html: `<span class="sl-swatch" style="background:${esc(v)}"></span>Brand colour ${esc(title(t.replace(/^--(brand-)?/, "")))} → <span class="t-mono">${esc(v)}</span>` });
-    for (const [k, v] of Object.entries(o.timing || {})) out.push({ b: "timing", k, html: `${S.touched.has(k) ? `<span class="sl-dot sl-dot--hollow" aria-hidden="true"></span>` : ""}Timing of ${esc(nameOf(keyId(k)))} ${esc(beatsTxt(v))} <span class="t-mono c-3">${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(2)} s</span>` });
+    for (const [k, v] of Object.entries(o.timing || {})) out.push({ b: "timing", k, html: `${S.touched.has(k) ? `<span class="sl-dot sl-dot--hollow" aria-hidden="true"></span>` : ""}Timing of ${esc(nameOf(keyId(k)))} <span class="t-mono c-3">${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(2)} s</span>` });
     for (const [k, v] of Object.entries(o.duration || {})) out.push({ b: "duration", k, html: `${S.touched.has(k) ? `<span class="sl-dot sl-dot--hollow" aria-hidden="true"></span>` : ""}Length of ${esc(nameOf(keyId(k)))} → ${(+v).toFixed(2)} s` });
     for (const [k, v] of Object.entries(o.audio || {})) { const l = S.lanes.find((y) => y.key === k); out.push({ b: "audio", k, html: `Sound of ${esc(l ? l.name : k)}: ${esc(audioSummary(v))}` }); }
     return out;
   }
+  // ------------------------------------------------------------ the inspector: property groups for the selected layer (Text, Font, Transform, Timing)
+  const SYSTEM_FONTS = ["Arial", "Helvetica", "Georgia", "Times New Roman", "Courier New", "Verdana", "Impact", "system-ui", "sans-serif", "serif", "monospace"];
+  /** The project's fonts (its @font-face rules, not the studio's own), with the weights and styles each one has. */
+  function projectFonts() {
+    const out = new Map();
+    const walk = (rules) => { for (const r of rules || []) {
+      if (r.cssRules && !(r instanceof CSSFontFaceRule)) { try { walk(r.cssRules); } catch {} continue; }
+      if (!(r instanceof CSSFontFaceRule)) continue;
+      const fam = (r.style.getPropertyValue("font-family") || "").trim().replace(/^["']|["']$/g, ""); if (!fam) continue;
+      const f = out.get(fam) || { weights: new Set(), italic: false }; out.set(fam, f);
+      const w = (r.style.getPropertyValue("font-weight") || "400").trim().split(/\s+/).map((x) => (x === "normal" ? 400 : x === "bold" ? 700 : +x)).filter(Boolean);
+      if (w.length === 2) for (let x = 100; x <= 900; x += 100) { if (x >= w[0] && x <= w[1]) f.weights.add(x); } else w.forEach((x) => f.weights.add(x));
+      if (/italic|oblique/.test(r.style.getPropertyValue("font-style"))) f.italic = true;
+    } };
+    for (const sh of document.styleSheets) { if (sh.ownerNode?.hasAttribute?.("data-scrubline-ui")) continue; try { walk(sh.cssRules); } catch {} }
+    return out;
+  }
+  const famOf = (v) => (v || "").split(",")[0].trim().replace(/^["']|["']$/g, "");
+  const cssFam = (f) => (/^(serif|sans-serif|monospace|system-ui|cursive)$/.test(f) ? f : `"${f.replace(/"/g, "")}"`);
+  const WEIGHT = { 100: "Thin", 200: "Extra light", 300: "Light", 400: "Regular", 500: "Medium", 600: "Semibold", 700: "Bold", 800: "Extra bold", 900: "Black" };
+  const num = (v, d = 0) => { const n = parseFloat(v); return Number.isFinite(n) ? n : d; };
+  const fmtN = (n, dp = 1) => String(+(+n).toFixed(dp));
+  const grpOpen = (g, dflt = true) => (S.grp && g in S.grp ? S.grp[g] : dflt);
+  /** One property: label (drag it to scrub a number), control, and a reset when it's changed. */
+  const prow = (label, ctl, { prop, edited, scrub } = {}) => `<div class="scrubline-prop"><span class="scrubline-prop__l${scrub ? " is-scrub" : ""}"${scrub ? ` data-scrub="${esc(scrub)}" title="Drag to change · Shift ×10 · Alt fine"` : ""}>${esc(label)}</span><div class="scrubline-prop__c">${ctl}</div>${edited && prop ? `<button class="scrubline-prop__r" type="button" data-unset="${esc(prop)}" title="Reset ${esc(label.toLowerCase())}" aria-label="Reset ${esc(label.toLowerCase())}">${icon("i-reset")}</button>` : `<span class="scrubline-prop__r" aria-hidden="true"></span>`}</div>`;
+  const numIn = (prop, val, unit, { step = 1, min, max, dp = 1, label } = {}) => `<span class="scrubline-num"><input class="sl-input scrubline-num__in" inputmode="decimal" data-num="${esc(prop)}" data-step="${step}"${min != null ? ` data-min="${min}"` : ""}${max != null ? ` data-max="${max}"` : ""} data-dp="${dp}" value="${esc(fmtN(val, dp))}" aria-label="${esc(label || prop)}"${S.canEdit ? "" : " disabled"}>${unit ? `<span class="scrubline-num__u">${esc(unit)}</span>` : ""}</span>`;
+  const grp = (id, title, body, { dflt = true, edits = 0, reset } = {}) => `<details class="scrubline-grp" data-grp="${id}"${grpOpen(id, dflt) ? " open" : ""}><summary><span class="scrubline-grp__chev" aria-hidden="true"></span><span class="scrubline-grp__t">${esc(title)}</span>${edits ? `<span class="scrubline-grp__n" title="${plural(edits, "edit")}">${edits}</span>` : ""}${reset && edits && S.canEdit ? `<button class="sl-link t-caption scrubline-grp__reset" type="button" data-reset-grp="${esc(reset)}">Reset</button>` : ""}</summary><div class="scrubline-grp__b">${body}</div></details>`;
+  const FONT_KEYS = ["fontFamily", "fontWeight", "fontStyle", "fontSize", "letterSpacing", "lineHeight", "textAlign", "textTransform", "color"], XF_KEYS = ["x", "y", "scale", "rotate"];
+  function textFields(el) {
+    const fields = []; if (!el) return fields;
+    if (el.id && (el.id in (S.overrides.text || {}) || (ownText(el) || "").trim())) fields.push(el);
+    el.querySelectorAll("[id]").forEach((c) => { if (c.id in (S.overrides.text || {}) || (ownText(c) || "").trim()) fields.push(c); });
+    return fields.slice(0, 8);
+  }
   function renderInspector() {
     if (FRAME_MODE || !S.fmt) return;
     const box = $("scrubline-insp"); const ly = allLayers().find((l) => l.key === S.sel);
+    const ae = document.activeElement && box.contains(document.activeElement) ? document.activeElement : null, keep = ae ? { ...ae.dataset } : null, caret = ae && "selectionStart" in ae ? [ae.selectionStart, ae.selectionEnd] : null, scrollY = box.parentElement ? box.parentElement.scrollTop : 0;
     let h = "";
     const stale = staleOverrides();
     if (stale.length) h += `<div class="sl-section scrubline-stale"><div class="scrubline-stale-h">${icon("i-alert", "")}<b class="t-title-m">${stale.length === 1 ? "1 of your edits no longer applies" : stale.length + " of your edits no longer apply"}</b></div>
-      <p class="t-body-s c-2">They point at elements that aren't in this cut any more (Claude renamed or removed them), so they have nothing to attach to. Nothing is lost until you remove them.</p>
+      <p class="t-body-s c-2">They point at elements that aren't in this cut any more (Claude renamed or removed them). Nothing is lost until you remove them.</p>
       <ul>${stale.map((s) => `<li><span class="t-body-s">${s.color ? `<span class="sl-swatch scrubline-swatch-i" style="background:${esc(s.color)}"></span> ` : ""}${esc(s.what)}</span><span class="t-caption c-3">${esc(s.id)} · not in this cut any more</span>
         <div class="scrubline-acts"><button class="sl-btn sl-btn--sm" type="button" data-drop-ovr="${esc(s.bucket)}" data-drop-key="${esc(s.key)}">Remove edit</button>${S.canComment ? `<button class="sl-btn sl-btn--sm sl-btn--quiet" type="button" data-ask-stale="${esc(s.id)}" data-ask-what="${esc(s.what)}">Ask Claude</button>` : ""}</div></li>`).join("")}</ul></div>`;
     const lane = S.lanes.find((l) => l.key === S.selLane);
+    const dis = S.canEdit ? "" : " disabled";
     if (lane) h += audioPanel(lane);
     else if (ly) {
       const el = ly.el, k = KIND[ly.kind] || KIND.shape, tws = ly.tws.length || ly.segs.length;
-      h += `<div class="sl-section"><div class="scrubline-eh"><span class="sl-i ${k[0]}" style="color:${k[1]}" aria-hidden="true"></span><b class="t-title-m">${esc(ly.name)}</b><span class="sl-chip">${esc(ly.kind.toUpperCase())}</span></div>
-        <p class="t-mono c-3">${esc(ly.id)} · ${esc(sceneName(ly.scene))} · ${plural(tws, "animation")}, ${ly.a.toFixed(2)}–${ly.b.toFixed(2)} s</p></div>`;
-      // text: the element itself, or each child with an id and its own text run (a card: title and description)
-      const fields = []; if (el) { if (firstText(el) && el.id) fields.push(el); el.querySelectorAll("[id]").forEach((c) => { if (firstText(c)) fields.push(c); }); }
+      const st = (el && el.id && (S.overrides.styles || {})[el.id]) || {}, cs = el ? getComputedStyle(el) : null;
+      h += `<div class="scrubline-ih"><div class="scrubline-eh"><span class="sl-i ${k[0]}" style="color:${k[1]}" aria-hidden="true"></span><b class="t-title-m">${esc(ly.name)}</b><span class="sl-chip">${esc(ly.kind.toUpperCase())}</span></div>
+        <p class="t-mono c-3 scrubline-ih__sub">${esc(ly.id)} · ${esc(sceneName(ly.scene))} · ${ly.a.toFixed(2)}–${ly.b.toFixed(2)} s</p></div>`;
+      const fields = textFields(el);
       if (fields.length) {
-        h += `<div class="sl-section"><span class="sl-eyebrow">Text</span>` + fields.slice(0, 6).map((f) => {
-          const orig = f.dataset.scrublineOrig ?? firstText(f).data, val = S.overrides.text?.[f.id] ?? orig, edited = f.id in (S.overrides.text || {});
-          const lab = /^H\d$/.test(f.tagName) ? "Title" : f.tagName === "P" ? "Description" : "Text", long = val.length > 40;
-          return `<div class="sl-field"><label for="scrubline-f-${esc(f.id)}">${lab} <code class="c-3 t-mono scrubline-fid">${esc(f.id)}</code></label>${long ? `<textarea id="scrubline-f-${esc(f.id)}" class="sl-input sl-textarea" rows="2" data-text-id="${esc(f.id)}">${esc(val)}</textarea>` : `<input id="scrubline-f-${esc(f.id)}" class="sl-input" data-text-id="${esc(f.id)}" value="${esc(val)}">`}
-            ${edited ? `<span class="scrubline-was">was “${esc(orig.trim())}” <button class="sl-link t-caption" type="button" data-reset-text="${esc(f.id)}">Reset</button></span>` : ""}</div>`;
-        }).join("");
-        const col = S.overrides.styles?.[el.id]?.color || rgbToHex(getComputedStyle(fields[0] || el).color);
-        const tok = brandTokens().find((t) => tokenVal(t).toLowerCase() === col.toLowerCase());
-        h += `<div class="sl-field"><span class="sl-field__label">Text colour</span><div class="scrubline-color"><input type="color" id="scrubline-f-color" value="${esc(col)}" aria-label="Text colour"><span class="t-mono">${esc(col.toUpperCase())}</span>${tok ? `<span class="sl-chip">${esc(tok)}</span>` : ""}${S.overrides.styles?.[el.id] ? `<button class="sl-link t-caption" type="button" data-reset-color="${esc(el.id)}">Reset</button>` : ""}</div></div></div>`;
+        h += grp("text", "Text", fields.map((f) => {
+          const orig = f.dataset.scrublineOrig ?? ownText(f) ?? "", val = S.overrides.text?.[f.id] ?? orig, edited = f.id in (S.overrides.text || {});
+          const lab = f === el ? "Source text" : /^H\d$/.test(f.tagName) ? "Title" : f.tagName === "P" ? "Description" : humanName(f);
+          const rows = Math.min(6, Math.max(1, val.split("\n").length));
+          return `<div class="scrubline-txt"><div class="scrubline-txt__h"><label for="scrubline-f-${esc(f.id)}">${esc(lab)}</label><code class="t-mono c-3 scrubline-fid">${esc(f.id)}</code>${edited && S.canEdit ? `<button class="scrubline-prop__r" type="button" data-reset-text="${esc(f.id)}" title="Back to “${esc(orig.trim())}”" aria-label="Reset text">${icon("i-reset")}</button>` : ""}</div>
+            <textarea id="scrubline-f-${esc(f.id)}" class="sl-input scrubline-txt__in" rows="${rows}" spellcheck="false" data-text-id="${esc(f.id)}"${dis}>${esc(val)}</textarea></div>`;
+        }).join("") + `<p class="t-caption c-3">Enter for a new line.</p>`, { edits: fields.filter((f) => f.id in (S.overrides.text || {})).length });
+        // Font: the project's own fonts first (they're what the render has), then system fonts
+        const fonts = projectFonts(), fam = famOf(st.fontFamily || cs.fontFamily), fe = (p) => p in st;
+        const famOpts = (list) => list.map((f) => `<option value="${esc(f)}"${f === fam ? " selected" : ""}>${esc(f)}</option>`).join("");
+        const inProj = [...fonts.keys()].sort(), sys = SYSTEM_FONTS.filter((f) => !fonts.has(f));
+        if (fam && !fonts.has(fam) && !sys.includes(fam)) inProj.unshift(fam);
+        const wNow = cs.fontWeight === "normal" ? 400 : cs.fontWeight === "bold" ? 700 : +cs.fontWeight || 400;
+        const ws = [...(fonts.get(fam)?.weights || [])].sort((x, y) => x - y); const wl = ws.length ? ws : [100, 200, 300, 400, 500, 600, 700, 800, 900]; if (!wl.includes(wNow)) wl.push(wNow), wl.sort((x, y) => x - y);
+        const size = num(cs.fontSize, 16), track = cs.letterSpacing === "normal" ? 0 : num(cs.letterSpacing), lead = cs.lineHeight === "normal" ? null : num(cs.lineHeight);
+        const align = { start: "left", end: "right", "-webkit-center": "center" }[cs.textAlign] || cs.textAlign, italic = /italic|oblique/.test(cs.fontStyle), caps = cs.textTransform === "uppercase";
+        const col = st.color || rgbToHex(cs.color), TOK = brandTokens(), tok = TOK.find((t) => tokenVal(t).toLowerCase() === col.toLowerCase());
+        const seg = (prop, opts, cur) => `<div class="sl-seg scrubline-segs">${opts.map(([v, lab, ic]) => `<button class="sl-seg__opt" type="button" data-seg="${prop}" data-v="${esc(v)}" aria-pressed="${v === cur}" title="${esc(lab)}" aria-label="${esc(lab)}"${dis}>${ic ? icon(ic) : esc(lab)}</button>`).join("")}</div>`;
+        let fb = prow("Font", `<select class="sl-input scrubline-sel" data-font="fontFamily" aria-label="Font"${dis}>${inProj.length ? `<optgroup label="In this project">${famOpts(inProj)}</optgroup>` : ""}<optgroup label="System (may differ in the render)">${famOpts(sys)}</optgroup></select>`, { prop: "fontFamily", edited: fe("fontFamily") });
+        fb += prow("Style", `<select class="sl-input scrubline-sel" data-font="fontWeight" aria-label="Weight"${dis}>${wl.map((w) => `<option value="${w}"${w === wNow ? " selected" : ""}>${esc(WEIGHT[w] || w)} ${w}</option>`).join("")}</select>
+          <button class="sl-btn sl-btn--sm sl-btn--icon scrubline-tog" type="button" data-tog="fontStyle" data-on="italic" data-off="normal" aria-pressed="${italic}" title="Italic" aria-label="Italic"${dis}><i class="scrubline-ital">I</i></button>
+          <button class="sl-btn sl-btn--sm sl-btn--icon scrubline-tog" type="button" data-tog="textTransform" data-on="uppercase" data-off="none" aria-pressed="${caps}" title="All caps" aria-label="All caps"${dis}><span class="scrubline-caps">TT</span></button>`, { prop: "fontWeight fontStyle textTransform", edited: fe("fontWeight") || fe("fontStyle") || fe("textTransform") });
+        fb += prow("Size", numIn("fontSize", size, "px", { step: 1, min: 1, max: 2000, label: "Font size" }), { prop: "fontSize", edited: fe("fontSize"), scrub: "fontSize" });
+        fb += prow("Tracking", numIn("letterSpacing", track, "px", { step: 0.5, min: -200, max: 400, label: "Letter spacing" }), { prop: "letterSpacing", edited: fe("letterSpacing"), scrub: "letterSpacing" });
+        fb += prow("Leading", `<span class="scrubline-num"><input class="sl-input scrubline-num__in" inputmode="decimal" data-num="lineHeight" data-step="1" data-min="0" data-max="4000" data-dp="1" value="${lead == null ? "" : esc(fmtN(lead))}" placeholder="auto" aria-label="Line height"${dis}><span class="scrubline-num__u">px</span></span>`, { prop: "lineHeight", edited: fe("lineHeight"), scrub: "lineHeight" });
+        fb += prow("Align", seg("textAlign", [["left", "Align left", "i-al-l"], ["center", "Centre", "i-al-c"], ["right", "Align right", "i-al-r"]], align), { prop: "textAlign", edited: fe("textAlign") });
+        fb += prow("Fill", `<label class="scrubline-fill"><input type="color" id="scrubline-f-color" value="${esc(col)}" aria-label="Text colour"${dis}><span class="t-mono">${esc(col.toUpperCase())}</span></label>${tok ? `<span class="sl-chip" title="Brand colour">${esc(title(tok.replace(/^--(brand-)?/, "")))}</span>` : ""}`, { prop: "color", edited: fe("color") });
+        if (TOK.length) fb += `<div class="scrubline-swatches" aria-label="Brand colours">${TOK.map((t) => `<button class="scrubline-sw" type="button" data-sw="${esc(tokenVal(t))}" style="background:${esc(tokenVal(t))}" title="${esc(title(t.replace(/^--(brand-)?/, "")))} ${esc(tokenVal(t).toUpperCase())}" aria-label="Fill with ${esc(title(t.replace(/^--(brand-)?/, "")))}"${dis}></button>`).join("")}</div>`;
+        h += grp("font", "Font", fb, { edits: FONT_KEYS.filter(fe).length, reset: "font" });
+      }
+      if (el && el.id) {
+        const fe = (p) => p in st, xv = num(st.x), yv = num(st.y), sc = st.scale ? num(st.scale, 1) * 100 : 100, rot = num(st.rotate);
+        let xb = prow("Position", `${numIn("x", xv, "X", { step: 1, dp: 0, label: "Position X" })}${numIn("y", yv, "Y", { step: 1, dp: 0, label: "Position Y" })}`, { prop: "x y", edited: fe("x") || fe("y"), scrub: "x" });
+        xb += prow("Scale", numIn("scale", sc, "%", { step: 1, min: 1, max: 2000, dp: 1, label: "Scale" }), { prop: "scale", edited: fe("scale"), scrub: "scale" });
+        xb += prow("Rotation", numIn("rotate", rot, "°", { step: 1, min: -3600, max: 3600, dp: 1, label: "Rotation" }), { prop: "rotate", edited: fe("rotate"), scrub: "rotate" });
+        xb += `<p class="t-caption c-3">Offsets from where the scene puts it, on top of its animation. Or drag it in the picture.</p>`;
+        h += grp("xf", "Transform", xb, { edits: XF_KEYS.filter(fe).length, reset: "xf" });
       }
       if (isRetimable(ly)) {
         const dt = +(S.overrides.timing || {})[ly.key] || 0, len = (S.overrides.duration || {})[ly.key], o = origSpan(ly);
-        const bt = S.beats.length ? beatAt(ly.a) : null, onBeat = S.beats.length && Math.abs(S.beats[bt] - ly.a) < 0.02;
-        const status = dt ? `${dt > 0 ? "+" : "−"}${Math.abs(dt).toFixed(2)} s (${beatsTxt(dt)})${S.touched.has(ly.key) ? " · unsaved" : ""}` : onBeat ? `On beat ${bt} · no offset` : "No offset";
-        h += `<div class="sl-section"><span class="sl-eyebrow">Timing</span><div class="scrubline-timing">${S.canEdit ? `<div class="sl-seg"><button class="sl-seg__opt" type="button" data-nudge="-1">−¼ beat</button><button class="sl-seg__opt" type="button" data-nudge="1">+¼ beat</button></div>` : ""}
-          <span class="t-body-s${dt ? "" : " c-2"}">${esc(status)}</span>${(dt || len) && S.canEdit ? `<button class="sl-link t-caption scrubline-ml" type="button" data-reset-time="${esc(ly.key)}">Reset</button>` : ""}</div>
-          ${len ? `<p class="t-body-s">Length ${(+len).toFixed(2)} s <span class="c-3">(was ${(o.b - o.a).toFixed(2)} s; its animations play ${len > o.b - o.a ? "slower" : "faster"} to fit)</span></p>` : ""}
-          <p class="t-caption c-3">Or drag its bar in the timeline, and its ends to trim or stretch. Moves snap to ¼ beat; hold <span class="sl-kbd">Alt</span> for free timing.</p></div>`;
+        const tb = prow("Start", numIn("t-start", ly.a, "s", { step: 0.05, min: 0, dp: 2, label: "Start" }), { prop: "t-start", edited: !!dt, scrub: "t-start" })
+          + prow("Length", numIn("t-len", ly.b - ly.a, "s", { step: 0.05, min: 0.1, dp: 2, label: "Length" }), { prop: "t-len", edited: !!len, scrub: "t-len" })
+          + (len ? `<p class="t-caption c-3">Was ${(o.b - o.a).toFixed(2)} s: its animations play ${len > o.b - o.a ? "slower" : "faster"} to fit.</p>` : "");
+        h += grp("time", "Timing", tb, { edits: (dt ? 1 : 0) + (len ? 1 : 0), reset: "time" });
       }
-      if (!el) h += `<div class="sl-section"><p class="t-body-s c-2">This layer is driven by script (3D camera, counters). Ask Claude to change it, or leave a comment on the frame.</p></div>`;
-      if (S.canComment) h += `<div class="sl-section"><button class="sl-btn sl-btn--sm scrubline-start" id="scrubline-ask" type="button">${icon("i-pin")}Comment on this layer</button></div>`;
-    } else h += `<div class="sl-section"><p class="t-body-s c-2">Select a layer in the timeline, or click it in the picture, to edit its text, colour or timing. Edits show at once and are saved to <code>overrides.json</code>, which Claude and the render apply.</p></div>`;
+      if (!el) h += `<div class="sl-section"><p class="t-body-s c-2">This layer is driven by script (3D camera, counters). Ask Claude to change it.</p></div>`;
+    } else h += `<div class="scrubline-empty"><span class="sl-i lg i-layers" aria-hidden="true"></span><p class="t-body-s c-2">Select a layer in the timeline or click it in the picture to edit its text, font, position and timing.</p><p class="t-caption c-3">Edits show at once and are saved to <code>overrides.json</code>, which Claude and the render apply.</p></div>`;
     const TOKENS = brandTokens();
-    if (TOKENS.length && !lane) h += `<div class="sl-section"><div class="scrubline-eyerow"><span class="sl-eyebrow">Brand colours</span><span class="t-caption c-3">whole film</span></div><div class="scrubline-toks">` + TOKENS.map((t) => {
+    if (TOKENS.length && !lane) h += grp("brand", "Brand colours · whole film", `<div class="scrubline-toks">` + TOKENS.map((t) => {
       const v = tokenVal(t), hex = v.startsWith("#") && v.length === 7 ? v : "#000000";
-      return `<label class="scrubline-tok"><input type="color" data-token="${esc(t)}" value="${esc(hex)}" aria-label="${esc(t)}"><span><span class="t-body-s">${esc(title(t.replace(/^--(brand-)?/, "")))}</span><span class="t-mono c-3">${esc(v.toUpperCase())}${S.overrides.tokens?.[t] ? " · edited" : ""}</span></span></label>`;
-    }).join("") + `</div></div>`;
-    const ed = editsList();
-    h += `<div class="sl-section"><span class="sl-eyebrow">Your edits in this round</span>${ed.length ? `<ul class="scrubline-edits">${ed.map((e) => `<li class="t-body-s">${e.html}<button class="sl-link t-caption" type="button" data-drop-ovr="${e.b}" data-drop-key="${esc(e.k)}">Reset</button></li>`).join("")}</ul>` : `<p class="t-body-s c-3">Nothing changed yet.</p>`}</div>`;
+      return `<label class="scrubline-tok"><input type="color" data-token="${esc(t)}" value="${esc(hex)}" aria-label="${esc(t)}"${dis}><span><span class="t-body-s">${esc(title(t.replace(/^--(brand-)?/, "")))}</span><span class="t-mono c-3">${esc(v.toUpperCase())}${S.overrides.tokens?.[t] ? " · edited" : ""}</span></span></label>`;
+    }).join("") + `</div>`, { dflt: !ly, edits: Object.keys(S.overrides.tokens || {}).length });
+    const ed = editsList().filter((e) => lane || e.b !== "audio");       // sound edits live in the sound's own panel
+    h += grp("edits", "All edits this round", ed.length ? `<ul class="scrubline-edits">${ed.map((e) => `<li class="t-body-s"><span>${e.html}</span><button class="scrubline-prop__r" type="button" data-drop-ovr="${e.b}" data-drop-key="${esc(e.k)}" title="Undo this edit" aria-label="Undo this edit">${icon("i-reset")}</button></li>`).join("")}</ul>` : `<p class="t-body-s c-3">Nothing changed yet.</p>`, { dflt: false, edits: ed.length });
     box.innerHTML = h;
-    box.querySelectorAll("[data-text-id]").forEach((f) => f.addEventListener("input", () => { (S.overrides.text ||= {})[f.dataset.textId] = f.value; saveOverrides(); renderTimelineSoon(); }));
-    const fc = $("scrubline-f-color"); if (fc) fc.addEventListener("input", () => { ((S.overrides.styles ||= {})[ly.el.id] ||= {}).color = fc.value; saveOverrides(); });
-    box.querySelectorAll("[data-nudge]").forEach((b) => b.addEventListener("click", () => { const dt = +(S.overrides.timing || {})[ly.key] || 0; setTiming(ly, dt + +b.dataset.nudge * beatLen() / 4, (S.overrides.duration || {})[ly.key] ?? null); saveOverrides(); renderInspector(); }));
-    box.querySelectorAll("[data-reset-time]").forEach((b) => b.addEventListener("click", () => { const k2 = b.dataset.resetTime; delete S.overrides.timing[k2]; delete (S.overrides.duration || {})[k2]; applyTiming(); saveOverrides(); repaint(k2.split(":")[0]); renderInspector(); }));
-    box.querySelectorAll("[data-token]").forEach((inp) => inp.addEventListener("input", () => { (S.overrides.tokens ||= {})[inp.dataset.token] = inp.value; saveOverrides(); }));
-    box.querySelectorAll("[data-reset-text]").forEach((b) => b.addEventListener("click", () => { delete S.overrides.text[b.dataset.resetText]; saveOverrides(); renderInspector(); renderTimeline(); }));
-    box.querySelectorAll("[data-reset-color]").forEach((b) => b.addEventListener("click", () => { delete S.overrides.styles[b.dataset.resetColor]; saveOverrides(); renderInspector(); renderTimeline(); }));
-    box.querySelectorAll("[data-drop-ovr]").forEach((b) => b.addEventListener("click", () => { const bk = b.dataset.dropOvr, key = b.dataset.dropKey; delete (S.overrides[bk] || {})[key]; applyOverrides(); applyTiming(); saveOverrides(); if (bk === "timing" || bk === "duration") repaint(key.split(":")[0]); renderInspector(); renderTimeline(); }));
-    box.querySelectorAll("[data-ask-stale]").forEach((b) => b.addEventListener("click", () => openCompose(S.fmt.width / 2, S.fmt.height / 2, null, `My edit (${b.dataset.askWhat}) on ${b.dataset.askStale} no longer applies: that element isn't in the film any more. Can you carry it over to what replaced it?`)));
-    const ask = $("scrubline-ask"); if (ask) ask.addEventListener("click", () => { const r = ly.el?.getBoundingClientRect(), f = frame.getBoundingClientRect();
-      openCompose(r && r.width ? (r.left + r.width / 2 - f.left) / S.k : S.fmt.width / 2, r && r.width ? (r.top + r.height / 2 - f.top) / S.k : S.fmt.height / 2, ly.id); });
+    if (box.parentElement) box.parentElement.scrollTop = scrollY;
+    if (keep) { const sel = Object.entries(keep).map(([k2, v]) => `[data-${k2.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase())}="${CSS.escape(v)}"]`).join(""); const f = sel && box.querySelector(sel); if (f && f.matches("input, textarea, select")) { f.focus(); if (caret && caret[0] != null) try { f.setSelectionRange(caret[0], caret[1]); } catch {} } }
+    wireInspector(box, ly);
     wireAudioPanel(box, lane);
+  }
+  /** Set (or clear, with null) one style property of an element; drops the element's entry when nothing is left. */
+  function setStyle(id, patch) {
+    const all = (S.overrides.styles ||= {}), v = { ...(all[id] || {}) };
+    for (const [k2, x] of Object.entries(patch)) if (x == null || x === "") delete v[k2]; else v[k2] = String(x);
+    if (Object.keys(v).length) all[id] = v; else delete all[id];
+    saveOverrides(); drawSel();
+  }
+  const NUMSET = {
+    fontSize: (v) => ({ fontSize: fmtN(v) + "px" }), letterSpacing: (v) => ({ letterSpacing: fmtN(v, 2) + "px" }), lineHeight: (v) => ({ lineHeight: v == null ? null : fmtN(v) + "px" }),
+    x: (v) => ({ x: Math.round(v) + "px" }), y: (v) => ({ y: Math.round(v) + "px" }), scale: (v) => ({ scale: Math.abs(v - 100) < 1e-6 ? null : fmtN(v / 100, 4) }), rotate: (v) => ({ rotate: Math.abs(v) < 1e-6 ? null : fmtN(v) + "deg" }),
+  };
+  function wireInspector(box, ly) {
+    box.querySelectorAll("details.scrubline-grp").forEach((d) => d.addEventListener("toggle", () => { (S.grp ||= {})[d.dataset.grp] = d.open; try { sessionStorage.setItem("scrubline.grp", JSON.stringify(S.grp)); } catch {} }));
+    box.querySelectorAll("[data-drop-ovr]").forEach((b) => b.addEventListener("click", () => { const bk = b.dataset.dropOvr, key = b.dataset.dropKey; delete (S.overrides[bk] || {})[key]; applyOverrides(); applyTiming(); saveOverrides(); if (bk === "timing" || bk === "duration") repaint(key.split(":")[0]); renderInspector(); renderTimeline(); drawSel(); }));
+    box.querySelectorAll("[data-ask-stale]").forEach((b) => b.addEventListener("click", () => openCompose(S.fmt.width / 2, S.fmt.height / 2, null, `My edit (${b.dataset.askWhat}) on ${b.dataset.askStale} no longer applies: that element isn't in the film any more. Can you carry it over to what replaced it?`)));
+    box.querySelectorAll("[data-token]").forEach((inp) => inp.addEventListener("input", () => { (S.overrides.tokens ||= {})[inp.dataset.token] = inp.value; saveOverrides(); }));
+    if (!ly || !S.canEdit) return;
+    const id = ly.el && ly.el.id;
+    box.querySelectorAll("[data-text-id]").forEach((f) => {
+      const grow = () => { f.rows = Math.min(8, Math.max(1, f.value.split("\n").length)); };
+      f.addEventListener("input", () => { (S.overrides.text ||= {})[f.dataset.textId] = f.value; grow(); saveOverrides(); renderTimelineSoon(); });
+      f.addEventListener("keydown", (e) => e.stopPropagation());
+    });
+    box.querySelectorAll("[data-reset-text]").forEach((b) => b.addEventListener("click", () => { delete S.overrides.text[b.dataset.resetText]; saveOverrides(); renderInspector(); renderTimeline(); }));
+    if (!id) return;
+    box.querySelectorAll("[data-font]").forEach((sel) => sel.addEventListener("change", () => {
+      const p = sel.dataset.font; setStyle(id, { [p]: p === "fontFamily" ? cssFam(sel.value) : sel.value }); renderInspector();
+    }));
+    box.querySelectorAll("[data-tog]").forEach((b) => b.addEventListener("click", () => { const on = b.getAttribute("aria-pressed") !== "true"; setStyle(id, { [b.dataset.tog]: on ? b.dataset.on : b.dataset.off }); renderInspector(); }));
+    box.querySelectorAll("[data-seg]").forEach((b) => b.addEventListener("click", () => { setStyle(id, { [b.dataset.seg]: b.dataset.v }); renderInspector(); }));
+    const fc = $("scrubline-f-color"); if (fc) { fc.addEventListener("input", () => { setStyle(id, { color: fc.value }); fc.nextElementSibling.textContent = fc.value.toUpperCase(); }); fc.addEventListener("change", renderInspector); }
+    box.querySelectorAll("[data-sw]").forEach((b) => b.addEventListener("click", () => { setStyle(id, { color: b.dataset.sw }); renderInspector(); }));
+    box.querySelectorAll("[data-unset]").forEach((b) => b.addEventListener("click", () => {
+      const ps = b.dataset.unset.split(" ");
+      if (ps[0] === "t-start") { setTiming(ly, 0, (S.overrides.duration || {})[ly.key] ?? null); saveOverrides(); return renderInspector(); }
+      if (ps[0] === "t-len") { const o = origSpan(ly); setTiming(ly, +(S.overrides.timing || {})[ly.key] || 0, o.b - o.a); saveOverrides(); return renderInspector(); }
+      setStyle(id, Object.fromEntries(ps.map((p) => [p, null]))); renderInspector();
+    }));
+    box.querySelectorAll("[data-reset-grp]").forEach((b) => b.addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation(); const g = b.dataset.resetGrp;
+      if (g === "time") { delete (S.overrides.timing || {})[ly.key]; delete (S.overrides.duration || {})[ly.key]; applyTiming(); saveOverrides(); repaint(ly.scene); renderTimeline(); }
+      else setStyle(id, Object.fromEntries((g === "font" ? FONT_KEYS : XF_KEYS).map((p) => [p, null])));
+      renderInspector();
+    }));
+    // numbers: type, ↑/↓ (Shift ×10), or drag the property's label (scrub) like an editor's blue numbers
+    const commitNum = (inp, v, final) => {
+      const p = inp.dataset.num, lo = inp.dataset.min != null ? +inp.dataset.min : -Infinity, hi = inp.dataset.max != null ? +inp.dataset.max : Infinity;
+      if (v != null) v = clamp(v, lo, hi);
+      if (p === "t-start" || p === "t-len") {
+        if (v == null) return; const o = origSpan(ly), cur = allLayers().find((l) => l.key === ly.key) || ly;
+        if (p === "t-start") setTiming(cur, v - o.a, (S.overrides.duration || {})[ly.key] ?? null); else setTiming(cur, +(S.overrides.timing || {})[ly.key] || 0, v);
+        if (final) { saveOverrides(); renderInspector(); } return;
+      }
+      setStyle(id, NUMSET[p](v));
+      if (final) renderInspector();
+    };
+    box.querySelectorAll("[data-num]").forEach((inp) => {
+      const read = () => { const t = inp.value.trim(); if (t === "" && inp.dataset.num === "lineHeight") return null; const v = parseFloat(t); return Number.isFinite(v) ? v : undefined; };
+      inp.addEventListener("change", () => { const v = read(); if (v !== undefined) commitNum(inp, v, true); });
+      inp.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") { inp.blur(); return; }
+        if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+        e.preventDefault(); const st = +inp.dataset.step * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1) * (e.key === "ArrowUp" ? 1 : -1), v = (read() ?? 0) + st;
+        inp.value = fmtN(v, +inp.dataset.dp); commitNum(inp, v, false);
+      });
+      inp.addEventListener("blur", () => { if (inp.dataset.dirty) { delete inp.dataset.dirty; renderInspector(); } });
+      inp.addEventListener("keyup", (e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") inp.dataset.dirty = "1"; });
+    });
+    box.querySelectorAll("[data-scrub]").forEach((lab) => lab.addEventListener("pointerdown", (e) => {
+      const row = lab.closest(".scrubline-prop"), inp = row.querySelector(`[data-num="${CSS.escape(lab.dataset.scrub)}"]`); if (!inp) return;
+      e.preventDefault(); lab.setPointerCapture(e.pointerId); document.body.classList.add("is-scrubbing");
+      const x0 = e.clientX, v0 = parseFloat(inp.value) || 0, step = +inp.dataset.step; let moved = false;
+      const mv = (ev) => { const dx = ev.clientX - x0; if (!moved && Math.abs(dx) < 2) return; moved = true; const v = v0 + Math.round(dx / 2) * step * (ev.shiftKey ? 10 : ev.altKey ? 0.1 : 1); inp.value = fmtN(v, +inp.dataset.dp); commitNum(inp, v, false); };
+      const up = () => { lab.removeEventListener("pointermove", mv); lab.removeEventListener("pointerup", up); lab.removeEventListener("pointercancel", up); document.body.classList.remove("is-scrubbing"); if (moved) { if (inp.dataset.num.startsWith("t-")) saveOverrides(); renderInspector(); } else inp.focus(); };
+      lab.addEventListener("pointermove", mv); lab.addEventListener("pointerup", up); lab.addEventListener("pointercancel", up);
+    }));
   }
   let rtSoon = null; const renderTimelineSoon = () => { clearTimeout(rtSoon); rtSoon = setTimeout(() => { renderTimeline(); drawSel(); }, 120); };
   function audioPanel(l) {
@@ -769,8 +946,7 @@
         <p class="t-caption c-3">Level and fades are saved as edits, like text and colour, and applied on render. The M and S buttons on the lane only affect what you hear here.</p></div>
       ${l.root ? `<div class="sl-section"><span class="sl-eyebrow">Timing</span><div class="scrubline-timing">${S.canEdit ? `<div class="sl-seg"><button class="sl-seg__opt" type="button" data-au-off="-1">−1 beat</button><button class="sl-seg__opt" type="button" data-au-off="1">+1 beat</button></div>` : ""}<span class="t-body-s c-2">Starts at ${fmtT(+ov.offset || 0)}</span></div>
         <p class="t-caption c-3">The music is the clock: moving it moves the beat grid with it. Claude sees the change with the round's edits.</p></div>` : ""}
-      <div class="sl-section"><span class="sl-eyebrow">Other audio in this film</span>${others.length ? `<ul class="scrubline-otheraudio">${others.map((o) => `<li class="t-body-s">${icon(o.icon)}${esc(o.name)} · ${esc(o.file)}<span class="t-mono c-3">${o.root ? "whole film" : o.start.toFixed(1) + "–" + (o.start + o.dur).toFixed(1) + " s"}</span></li>`).join("")}</ul>` : `<p class="t-body-s c-3">None. Sound inside a scene (an &lt;audio&gt; with data-start) gets its own lane.</p>`}
-        ${S.canComment ? `<button class="sl-btn sl-btn--sm scrubline-start" type="button" id="scrubline-au-comment">${icon("i-pin")}Comment on the sound at ${fmtT(S.cur)}</button>` : ""}</div>`;
+      <div class="sl-section"><span class="sl-eyebrow">Other audio in this film</span>${others.length ? `<ul class="scrubline-otheraudio">${others.map((o) => `<li class="t-body-s">${icon(o.icon)}${esc(o.name)} · ${esc(o.file)}<span class="t-mono c-3">${o.root ? "whole film" : o.start.toFixed(1) + "–" + (o.start + o.dur).toFixed(1) + " s"}</span></li>`).join("")}</ul>` : `<p class="t-body-s c-3">None. Sound inside a scene (an &lt;audio&gt; with data-start) gets its own lane.</p>`}</div>`;
   }
   function wireAudioPanel(box, l) {
     if (!l) return;
@@ -784,7 +960,6 @@
     num($("scrubline-au-fi"), "fadeIn"); num($("scrubline-au-fo"), "fadeOut");
     const mu = $("scrubline-au-mute"); if (mu) mu.addEventListener("change", () => { set({ muted: mu.checked }); renderInspector(); });
     box.querySelectorAll("[data-au-off]").forEach((b) => b.addEventListener("click", () => { const cur = +((S.overrides.audio || {})[l.key] || {}).offset || 0; set({ offset: Math.max(0, +(cur + +b.dataset.auOff * beatLen()).toFixed(3)) }); applyBeats(); renderInspector(); renderTimeline(); }));
-    const c = $("scrubline-au-comment"); if (c) c.addEventListener("click", () => openCompose(null, null, "audio:" + l.key));
   }
 
   // ------------------------------------------------------------ comments (pinned to a time and a point in the frame, or to a sound)
@@ -1382,7 +1557,7 @@
       if (!ok) { beforeReload("files"); location.reload(); return; }
     }
     if (f.some((p) => p.endsWith(".scrubline/work.json"))) loadWork();
-    if (f.includes("overrides.json")) { S.overrides = normOv(await api("overrides")); applyOverrides(); applyTiming(); renderInspector(); renderTimeline(); const sc = sceneAt(S.cur); repaint(sc ? sc.cid : ""); }
+    if (f.includes("overrides.json") && S.saveState !== "saving") { const o = normOv(await api("overrides")); if (S.saveState !== "saving" && JSON.stringify(o) !== JSON.stringify(S.overrides)) { S.overrides = o; applyOverrides(); applyTiming(); renderInspector(); renderTimeline(); const sc = sceneAt(S.cur); repaint(sc ? sc.cid : ""); } }
     if (f.some((p) => p.endsWith(".scrubline/comments.json"))) {
       const before = new Map(S.comments.map((c) => [c.id, c]));
       S.comments = await api("comments"); renderComments(); renderTimeline(); renderPins();
@@ -1445,13 +1620,38 @@
     $("scrubline-tab-insp").addEventListener("click", () => showTab("insp"));
     $("scrubline-tab-com").addEventListener("click", () => showTab("com"));
     $("scrubline-pins").addEventListener("click", (e) => { const p = e.target.closest(".sl-pin[data-cid]"); if (!p) return; e.stopPropagation(); const c = S.comments.find((y) => y.id === p.dataset.cid); if (c) { if (S.full) { S.fullOpen = c.id; renderFull(); } else openThread(c); } });
-    frame.addEventListener("click", (e) => {
-      if (e.target.closest(".sl-pin[data-cid], .scrubline-cmp-h")) return;
-      const f = frame.getBoundingClientRect(), px = (e.clientX - f.left) / S.k, py = (e.clientY - f.top) / S.k;
-      // the first VISIBLE element under the cursor (copy for other beats sits in the DOM at opacity 0)
+    // the first VISIBLE element under the cursor (copy for other beats sits in the DOM at opacity 0), and the element with an id that holds it
+    const hostAt = (e) => {
       const seen = (el) => { for (let n = el; n && n !== stage; n = n.parentElement) { const cs = getComputedStyle(n); if (cs.visibility === "hidden" || cs.display === "none" || +cs.opacity < 0.05) return false; } return true; };
       const hit = document.elementsFromPoint(e.clientX, e.clientY).find((el) => stage.contains(el) && el !== stage && !el.classList.contains("scrubline-mount") && seen(el));
-      const host = hit && hit.closest("#stage [id]");
+      return hit && hit.closest("#stage [id]");
+    };
+    // drag a layer in the picture to move it (Position X / Y); Shift keeps it on one axis
+    let mv = null, swallowClick = false;
+    frame.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || S.commenting || S.full || S.cmp || !S.canEdit || e.target.closest(".sl-pin[data-cid], .scrubline-cmp-h")) return;
+      const host = hostAt(e), cur = (sceneAt(S.cur) || {}).cid;
+      const sel = allLayers().find((l) => l.key === S.sel && l.scene === cur && l.el && l.el.id && l.el.contains(host));
+      const ly = sel || (host && allLayers().find((l) => l.el === host && l.scene === cur && l.el.id));
+      if (!ly) return;
+      const st = (S.overrides.styles || {})[ly.el.id] || {};
+      mv = { ly, id: ly.el.id, x0: e.clientX, y0: e.clientY, bx: parseFloat(st.x) || 0, by: parseFloat(st.y) || 0, moved: false, pid: e.pointerId };
+    });
+    frame.addEventListener("pointermove", (e) => {
+      if (!mv || e.pointerId !== mv.pid) return;
+      let dx = (e.clientX - mv.x0) / S.k, dy = (e.clientY - mv.y0) / S.k;
+      if (!mv.moved) { if (Math.hypot(e.clientX - mv.x0, e.clientY - mv.y0) < 4) return; mv.moved = true; frame.setPointerCapture(e.pointerId); frame.classList.add("is-moving"); if (S.playing) pause(); if (S.sel !== mv.ly.key) { S.sel = mv.ly.key; S.selLane = null; renderTimeline(); } }
+      if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+      setStyle(mv.id, { x: Math.round(mv.bx + dx) + "px", y: Math.round(mv.by + dy) + "px" });
+      const tip = frame.querySelector(".scrubline-selbox .sl-target__label"); if (tip) tip.textContent = `X ${Math.round(mv.bx + dx)}  Y ${Math.round(mv.by + dy)}`;
+    });
+    const mvEnd = () => { if (!mv) return; const m = mv; mv = null; frame.classList.remove("is-moving"); if (m.moved) { swallowClick = true; setTimeout(() => { swallowClick = false; }, 0); selectLayer(m.ly.key, { noSeek: true }); } };
+    frame.addEventListener("pointerup", mvEnd); frame.addEventListener("pointercancel", mvEnd);
+    frame.addEventListener("click", (e) => {
+      if (swallowClick) return;
+      if (e.target.closest(".sl-pin[data-cid], .scrubline-cmp-h")) return;
+      const f = frame.getBoundingClientRect(), px = (e.clientX - f.left) / S.k, py = (e.clientY - f.top) / S.k;
+      const host = hostAt(e);
       const target = host ? (host.tagName === "CANVAS" ? "3D device" : host.id) : null;
       if (S.commenting) {
         if (S.full) { S.draftPin = { x: px, y: py, target }; setCommenting(false); renderPins(); renderFull(); const n = $("scrubline-full-note"); if (n) n.focus(); return; }

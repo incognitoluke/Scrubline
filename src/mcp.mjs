@@ -508,14 +508,23 @@ server.tool("scrubline_overrides", {
 
 server.tool("scrubline_set_override", {
   title: "Set a studio edit",
-  description: "Set or clear one override. kind=text: element id -> new text. kind=color: element id -> CSS colour. kind=token: CSS custom property (e.g. --brand-accent) -> value. kind=timing: '<scene>:<element id>' -> seconds to shift every animation of that layer (negative = earlier). kind=length: '<scene>:<element id>' -> the layer's new length in seconds (its animations scale to fit). kind=audio: the music's path (e.g. assets/audio/music.mp3) or '<scene>:<audio id>' -> JSON like {\"gainDb\":-3,\"fadeOut\":0.6,\"muted\":false,\"offset\":0}. Omit value to clear. The studio updates live; re-run the generator to bake it into renders.",
-  properties: { kind: { type: "string", enum: ["text", "color", "token", "timing", "length", "audio"] }, key: { type: "string" }, value: { type: "string" } },
+  description: "Set or clear one override. kind=text: element id -> new text. kind=color: element id -> CSS colour. kind=style: element id -> JSON of style properties to set (null clears one), strings in CSS units: {\"fontFamily\":\"\\\"Instrument Serif\\\"\",\"fontSize\":\"96px\",\"fontWeight\":\"700\",\"fontStyle\":\"italic\",\"letterSpacing\":\"2px\",\"lineHeight\":\"110px\",\"textAlign\":\"center\",\"textTransform\":\"uppercase\",\"color\":\"#fff\",\"x\":\"12px\",\"y\":\"-40px\",\"scale\":\"1.2\",\"rotate\":\"5deg\"} (x/y/scale/rotate are offsets on top of the element's animation); omit value to clear them all. kind=token: CSS custom property (e.g. --brand-accent) -> value. kind=timing: '<scene>:<element id>' -> seconds to shift every animation of that layer (negative = earlier). kind=length: '<scene>:<element id>' -> the layer's new length in seconds (its animations scale to fit). kind=audio: the music's path (e.g. assets/audio/music.mp3) or '<scene>:<audio id>' -> JSON like {\"gainDb\":-3,\"fadeOut\":0.6,\"muted\":false,\"offset\":0}. Omit value to clear. The studio updates live; re-run the generator to bake it into renders.",
+  properties: { kind: { type: "string", enum: ["text", "color", "style", "token", "timing", "length", "audio"] }, key: { type: "string" }, value: { type: "string" } },
   required: ["kind", "key"],
 }, async ({ kind, key, value }) => {
   need(); await syncIn(true);
   const o = await call("overrides");
   const bucket = kind === "text" ? (o.text ||= {}) : kind === "token" ? (o.tokens ||= {}) : kind === "timing" ? (o.timing ||= {}) : kind === "length" ? (o.duration ||= {}) : kind === "audio" ? (o.audio ||= {}) : (o.styles ||= {});
-  if (value == null || value === "") delete bucket[key];
+  const STYLE_KEYS = ["color", "fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "lineHeight", "textAlign", "textTransform", "x", "y", "scale", "rotate"];
+  if (kind === "color" && (value == null || value === "")) { const v = { ...(bucket[key] || {}) }; delete v.color; if (Object.keys(v).length) bucket[key] = v; else delete bucket[key]; }
+  else if (kind === "style" && value != null && value !== "") {
+    let v; try { v = JSON.parse(value); } catch { throw new Error('style value must be JSON, e.g. {"fontSize":"96px","y":"-40px"}'); }
+    if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("style value must be an object");
+    const out = { ...(bucket[key] || {}) };
+    for (const [k, x] of Object.entries(v)) { if (!STYLE_KEYS.includes(k)) throw new Error(`unknown style property ${k}; use ${STYLE_KEYS.join(", ")}`); if (x == null || x === "") delete out[k]; else out[k] = String(x); }
+    if (Object.keys(out).length) bucket[key] = out; else delete bucket[key];
+  }
+  else if (value == null || value === "") delete bucket[key];
   else if (kind === "length") { const v = parseFloat(value); if (!(v > 0)) throw new Error("length value must be seconds, e.g. 0.55"); bucket[key] = v; }
   else if (kind === "audio") { let v; try { v = JSON.parse(value); } catch { throw new Error('audio value must be JSON, e.g. {"gainDb":-3,"fadeOut":0.6}'); } if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("audio value must be an object"); bucket[key] = v; }
   else if (kind === "color") bucket[key] = { ...(bucket[key] || {}), color: value };

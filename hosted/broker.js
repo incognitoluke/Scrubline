@@ -205,8 +205,9 @@
     for (const c of Object.values(draft.conflicts)) if (draft.resolve[ck(c)] === "theirs") setK(v, c, getK(draft.base, c));
     return v;
   }
-  const LABEL = { text: "text", styles: "color", tokens: "token", timing: "timing", duration: "length", audio: "audio" };
-  const label = (c) => `${LABEL[c.bucket] || c.bucket} ${c.key}`;
+  const LABEL = { text: "text", styles: "style", tokens: "token", timing: "timing", duration: "length", audio: "audio" };
+  const colourOnly = (v) => v === undefined || (v && typeof v === "object" && Object.keys(v).every((k) => k === "color"));
+  const label = (c) => `${c.bucket === "styles" && colourOnly(c.from) && colourOnly(c.to) ? "color" : LABEL[c.bucket] || c.bucket} ${c.key}`;
   const show = (v) => v === undefined ? "(none)" : typeof v === "number" ? `${v > 0 ? "+" : ""}${v} s` : typeof v === "string" ? JSON.stringify(v) : v && v.color && Object.keys(v).length === 1 ? v.color : JSON.stringify(v);
   function commitMessage(changes) {
     const parts = changes.map(label);
@@ -249,7 +250,7 @@
     } catch (e) { saveError = String(e.message || e); G.offline = e instanceof TypeError || navigator.onLine === false; return "error"; }
     finally { saving = false; renderSave(); renderLive(); schedule(); }
   }
-  const SAY = { text: (k) => `Text of ${k}`, styles: (k) => `Colour of ${k}`, tokens: (k) => `Brand colour ${k}`, timing: (k) => `Timing of ${k}`, duration: (k) => `Length of ${k}`, audio: (k) => `Sound of ${k}` };
+  const SAY = { text: (k) => `Text of ${k}`, styles: (k) => `Style of ${k}`, tokens: (k) => `Brand colour ${k}`, timing: (k) => `Timing of ${k}`, duration: (k) => `Length of ${k}`, audio: (k) => `Sound of ${k}` };
   const colourOf = (v) => (typeof v === "string" && /^#[0-9a-f]{3,8}$/i.test(v) ? v : v && typeof v === "object" && typeof v.color === "string" && /^#[0-9a-f]{3,8}$/i.test(v.color) ? v.color : null);
   /** 6.7: both sides changed the same things; nothing is saved until the person picks, for each one, what to keep. */
   function showConflicts(list) {

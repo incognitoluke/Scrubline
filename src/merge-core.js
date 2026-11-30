@@ -22,12 +22,28 @@ export function mergeOverrides(base, ours, theirs) {
       let v;
       if (same(av, bv)) v = tv;                       // only theirs changed (or nobody did)
       else if (same(tv, bv) || same(av, tv)) v = av;  // only ours changed, or both made the same change
+      else if (bucket === "styles" && (v = mergeProps(obj(bv), av, tv)) !== undefined) { if (!Object.keys(v).length) v = undefined; }   // a style edit per property
       else { v = tv; conflicts.push({ bucket, key, base: bv, ours: av, theirs: tv }); }
       if (v !== undefined) out[key] = v;
     }
     merged[bucket] = out;
   }
   return { merged, conflicts };
+}
+
+/** One element's styles, property by property; undefined when both sides changed the same property differently. */
+function mergeProps(b, a, t) {
+  if (a !== undefined && (!a || typeof a !== "object" || Array.isArray(a))) return undefined;
+  if (t !== undefined && (!t || typeof t !== "object" || Array.isArray(t))) return undefined;
+  a = obj(a); t = obj(t);
+  const out = {};
+  for (const p of new Set([...Object.keys(a), ...Object.keys(t)])) {
+    const pb = b[p], pa = a[p], pt = t[p];
+    let v;
+    if (same(pa, pb)) v = pt; else if (same(pt, pb) || same(pa, pt)) v = pa; else return undefined;
+    if (v !== undefined) out[p] = v;
+  }
+  return out;
 }
 
 /** What changed from `a` to `b`: [{ bucket, key, from, to }] (undefined = absent). */

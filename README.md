@@ -7,7 +7,7 @@ Video made as code (HTML, CSS and GSAP timelines, rendered with [Hyperframes](ht
 - **The real film, live.** Scrubline runs the project's actual scenes (fonts, video, 3D, everything), so every frame matches the render. Play, scrub, step by frame or by beat.
 - **Layers.** One track per scene, and under it every animated element, built from that scene's own GSAP timeline.
 - **Retime by dragging.** Drag a layer's bars to move all of its animations; moves snap to quarter-beats.
-- **Small edits in place.** Change a layer's text or colour, or the brand colours for the whole film.
+- **An editor's inspector.** Select a layer and edit it in collapsible groups, like effect controls: multi-line text; font (the project's own fonts first), weight, italic, caps, size, tracking, leading, alignment and fill; position X/Y, scale and rotation on top of its animation (or drag it in the picture); start and length. Drag a property's label to scrub its number. Brand colours for the whole film. Comments stay in their own tab.
 - **Comments pinned to a time and a place.** Click the frame, type what should change. Claude reads them, looks at the exact frame, fixes the source and replies.
 - **Live reload.** When Claude (or you) changes project files, the studio follows, keeping the playhead.
 - **On your GitHub repo, on its own branch.** Each editing session works on a branch (`scrubline/<project>`). The studio shows the branch's commits and uncommitted files as they happen, with links to GitHub.
