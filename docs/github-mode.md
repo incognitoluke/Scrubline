@@ -83,7 +83,7 @@ come from the broker's own link, never from a message. Anything not in this tabl
 | `read { kind }` | `comments` or `overrides` at the branch tip |
 | `comment.add { t, format, scene, x, y, target, text }` | append a comment (id, display number `n` and author set by the broker; `x`, `y` may be null when `target` is `audio:…`, a comment on the sound) |
 | `comment.update { id, status?, reply? }` | resolve / reopen / reply; `status` is `open`, `fixed` or `resolved`, and a status change clears Claude's `claim` |
-| `overrides.put { value }` | the studio's whole `overrides.json` (shape and sizes validated, including `duration` and `audio`): **held** as a draft, not committed; see "Studio edits" |
+| `overrides.put { value }` | the studio's whole `overrides.json` (shape and sizes validated, including `duration`, `audio` and the per-format `transform`, `box`, `hidden`, `trim` and `scenes`): **held** as a draft, not committed; see "Studio edits" |
 | `share` | no arguments: the broker copies its own studio link (the studio's "Copy link") |
 | `round.finish` | no arguments: opens the broker's own **Approve and close this round** dialog (signed in, with write access, on a `scrubline/*` branch). The merge and the delete only happen after a click in that dialog, on the broker origin; see "Review rounds" |
 
@@ -128,7 +128,9 @@ A text, colour, token or timing tweak used to be a commit of its own, so a revie
 
 - Before committing, the broker re-reads the file at the branch tip and merges three ways, key by key: `base`, the tip,
   and `mine`. A key only the user changed takes the user's value; a key only the other side changed is kept; a key both
-  changed to different values is a conflict. The merge is `mergeOverrides` in `src/merge-core.js`, the same function the
+  changed to different values is a conflict. The layout and timeline buckets (`transform`, `box`, `hidden`, `trim`,
+  `scenes`) are kept per format, so they merge per format and then per key (`hidden` item by item), and a conflict names
+  its format. The merge is `mergeOverrides` in `src/merge-core.js`, the same function the
   git merge driver (`src/merge-json.mjs`) uses for Claude's clone; the browser loads it as `/merge-core.js`.
 - A conflict is never settled silently: a dialog ("Someone else changed the same things") lists each one (for example
   "Text of `title-sub`") with **Keep mine** (the default) and **Keep theirs**, colours shown as swatches, and **Save with

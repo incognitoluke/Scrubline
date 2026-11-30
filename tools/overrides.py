@@ -4,25 +4,67 @@ overrides.json:
   { "text":   { "<element id>": "new text" },            the element's leading text (and <br>s) is replaced; a newline is a <br>
     "styles": { "<element id>": { "color": "#hex", "fontFamily": "\"Instrument Serif\"", "fontSize": "96px", "fontWeight": "700",
                                   "fontStyle": "italic", "letterSpacing": "2px", "lineHeight": "110px", "textAlign": "center",
-                                  "textTransform": "uppercase", "x": "12px", "y": "-40px", "scale": "1.2", "rotate": "5deg" } },
-                                                          inline, !important; x/y/scale/rotate are the CSS translate/scale/rotate
-                                                          properties, set once GSAP has read the element (see PLACE_JS)
+                                  "textTransform": "uppercase" } },   inline, !important
     "tokens": { "--brand-accent": "#hex" },             CSS custom properties for the whole film
     "timing": { "<scene>:<element id>": 0.326 },        shift every tween of that layer by N seconds
     "duration": { "<scene>:<element id>": 0.55 },       the layer's new length: its tweens keep their order and scale to fit
     "audio":  { "assets/audio/music.mp3": { "gainDb": -3, "fadeIn": 0, "fadeOut": 0.6, "muted": false, "offset": 0 },
-                "<scene>:<audio id>": { ... } } }          level, fades, mute and start of the music (by path) or a scene's audio
+                "<scene>:<audio id>": { ... } },         level, fades, mute and start of the music (by path) or a scene's audio
+    Per format (format id first; a layout edit in 16:9 never moves anything in 9:16):
+    "transform": { "landscape": { "<scene>:<element id>": { "x": 0, "y": -48, "scale": 0.85, "rotate": 0 } } },
+                                                          move (video px), scale (or scaleX/scaleY) and rotate (degrees) about the
+                                                          element's centre, for its whole life in the scene, on a wrapper around it
+    "hidden":    { "landscape": ["<scene>:<element id>"] } }   hidden for the whole scene (layout kept), its sound muted
 
 The generators call apply() on every file they write. Elements are matched by id, which the generators keep stable.
 """
 import json, os, re
 
+BUCKETS = ("text", "styles", "tokens", "timing", "duration", "audio")
+FORMAT_BUCKETS = ("transform", "box", "hidden", "trim", "scenes")
+
 def load(project_root):
     try:
         o = json.load(open(os.path.join(project_root, "overrides.json")))
     except (OSError, ValueError):
-        return {"text": {}, "styles": {}, "tokens": {}, "timing": {}, "duration": {}, "audio": {}}
-    return {k: o.get(k) or {} for k in ("text", "styles", "tokens", "timing", "duration", "audio")}
+        o = {}
+    return {k: (o.get(k) if isinstance(o.get(k), dict) else {}) for k in BUCKETS + FORMAT_BUCKETS}
+
+def format_of(project_root, path):
+    """The studio's format id for a file: a first-level folder with its own index.html is a format named after the folder;
+    the rest belongs to the root format, "landscape" (or "portrait" when the root is taller than wide)."""
+    rel = os.path.relpath(os.path.abspath(path), os.path.abspath(project_root)).replace(os.sep, "/")
+    top = rel.split("/")[0]
+    if "/" in rel and os.path.isfile(os.path.join(project_root, top, "index.html")):
+        return top
+    try:
+        html = open(os.path.join(project_root, "index.html"), encoding="utf-8").read()
+        w, h = (int(re.search(r'data-composition-id="main"[^>]*?data-%s="(\d+)"' % k, html).group(1)) for k in ("width", "height"))
+        return "landscape" if w >= h else "portrait"
+    except (OSError, AttributeError):
+        return "landscape"
+
+def _fmt_from_html(html):
+    m = re.search(r'data-width="(\d+)"[^>]*data-height="(\d+)"', html)
+    return "landscape" if not m or int(m.group(1)) >= int(m.group(2)) else "portrait"
+
+def _for(ov, bucket, fmt):
+    v = (ov.get(bucket) or {}).get(fmt)
+    if bucket == "hidden":
+        return [k for k in v if isinstance(k, str)] if isinstance(v, list) else []
+    return v if isinstance(v, dict) else {}
+
+_RUNTIME = None
+def runtime_js():
+    """The studio's shared runtime (public/app.js, between the <scrubline-runtime> markers): the same code applies hand edits live and in renders."""
+    global _RUNTIME
+    if _RUNTIME is None:
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "public", "app.js"), encoding="utf-8").read()
+        m = re.search(r"/\* <scrubline-runtime>.*?/\* </scrubline-runtime> \*/", src, re.S)
+        if not m:
+            raise RuntimeError("public/app.js has no <scrubline-runtime> block")
+        _RUNTIME = m.group(0)
+    return _RUNTIME
 
 # Runs inside a scene file, before the scene's own script: when the scene registers its timeline on
 # window.__timelines, the tweens of each retimed layer (target, or its nearest ancestor with an id) move by the
@@ -65,7 +107,6 @@ def _audio(html, key_of, ov):
 
 STYLE_CSS = {"color": "color", "fontFamily": "font-family", "fontSize": "font-size", "fontWeight": "font-weight", "fontStyle": "font-style",
              "letterSpacing": "letter-spacing", "lineHeight": "line-height", "textAlign": "text-align", "textTransform": "text-transform"}
-XFORM = ("x", "y", "scale", "rotate")
 
 def _css_val(v):
     """A style value safe to put in a style attribute: no declaration breaks, no markup, no url()."""
@@ -74,32 +115,11 @@ def _css_val(v):
         return None
     return v.replace('"', "&quot;")
 
-def _place(st):
-    """The translate / scale / rotate declarations for an element's studio position, scale and rotation."""
-    out = {}
-    x, y = _css_val(st.get("x") or "") , _css_val(st.get("y") or "")
-    if x or y:
-        out["translate"] = "%s %s" % (x or "0px", y or "0px")
-    for k in ("scale", "rotate"):
-        v = _css_val(st.get(k) or "")
-        if v:
-            out[k] = v
-    return out
-
-# Position, scale and rotation use the CSS translate/scale/rotate properties, which compose with the transform GSAP animates.
-# GSAP folds those properties into its own transform the first time it reads an element, so they're set only after the
-# scene's timeline is registered and GSAP has read each element (gsap.getProperty). Runs inside the scene file, before the
-# scene's own script; the Scrubline studio sets window.__scrublineLive and applies them itself.
-PLACE_JS = ("<script>(function(){if(window.__scrublineLive)return;var P=%s,K=%s,T=window.__timelines=window.__timelines||{},v,"
-            "d=Object.getOwnPropertyDescriptor(T,K);function pl(){Object.keys(P).forEach(function(id){var el=document.getElementById(id);if(!el)return;"
-            "try{window.gsap&&gsap.getProperty(el,'x')}catch(e){}Object.keys(P[id]).forEach(function(p){el.style.setProperty(p,P[id][p],'important')});});}"
-            "Object.defineProperty(T,K,{configurable:true,enumerable:true,get:function(){return d&&d.get?d.get():v},"
-            "set:function(tl){if(d&&d.set)d.set(tl);else v=tl;pl();}});})();</script>\n  ")
-
 def _esc(s):
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
-def apply(html, ov, is_index=False):
+def apply(html, ov, is_index=False, fmt=None):
+    """Apply overrides to one composition file. fmt: its format id (format_of()); default: from its size."""
     for eid, txt in ov["text"].items():
         # <tag ... id="eid" ...>TEXT<br>MORE  -> replace the leading text (and <br>s) after the opening tag
         new = "<br>".join(_esc(line) for line in str(txt).split("\n"))
@@ -129,17 +149,22 @@ def apply(html, ov, is_index=False):
         i = html.rfind("<script>")
         if (shifts or lengths) and i >= 0:
             html = html[:i] + RETIME_JS % (json.dumps(shifts), json.dumps(lengths), json.dumps(cid)) + html[i:]
-    if m:
+    if m and not is_index:
         cid = m.group(1)
-        place = {}
-        for eid, st in ov["styles"].items():
-            if isinstance(st, dict) and re.search(r'\bid="%s"' % re.escape(eid), html):
-                p = _place(st)
-                if p:
-                    place[eid] = p
+        fmt = fmt or _fmt_from_html(html)
+        pre = cid + ":"
+        edits = {
+            "transform": {k[len(pre):]: v for k, v in _for(ov, "transform", fmt).items() if k.startswith(pre) and isinstance(v, dict)},
+            "hidden": [k[len(pre):] for k in _for(ov, "hidden", fmt) if k.startswith(pre)],
+        }
+        edits = {k: v for k, v in edits.items() if v}
+        for eid in edits.get("hidden", []):        # a hidden video or sound is silent in the mix too
+            html = re.sub(r'(<(?:video|audio)\b[^>]*\bid="%s"[^>]*?)(/?>)' % re.escape(eid), lambda mm: mm.group(1) + (' muted' if ' muted' not in mm.group(1) else '') + mm.group(2), html, count=1)
+            html = re.sub(r'(<(?:video|audio)\b[^>]*\bid="%s"[^>]*?)\bdata-volume="[^"]*"' % re.escape(eid), r'\1data-volume="0"', html, count=1)
         i = html.rfind("<script>")
-        if place and i >= 0:
-            html = html[:i] + PLACE_JS % (json.dumps(place).replace("</", "<\\/"), json.dumps(cid)) + html[i:]
+        if edits and i >= 0:
+            data = json.dumps(edits, sort_keys=True).replace("</", "<\\/")
+            html = html[:i] + "<script>" + runtime_js() + "</script>\n  <script>ScrublineRuntime.install(%s, %s, document, window);</script>\n  " % (json.dumps(cid), data) + html[i:]
     if ov.get("audio"):
         if is_index:
             src_of = lambda tag: (re.search(r'\bsrc="([^"]+)"', tag) or [None, None])[1]

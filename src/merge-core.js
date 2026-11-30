@@ -6,6 +6,21 @@
 const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
 const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 export const BUCKETS = ["text", "styles", "tokens", "timing", "duration", "audio"];
+/** Layout and timeline edits, kept per format: { <bucket>: { <format id>: { "scene:id": value } } }; `hidden` holds a list per format. */
+export const FORMAT_BUCKETS = ["transform", "box", "hidden", "trim", "scenes"];
+const isFB = (b) => FORMAT_BUCKETS.includes(b);
+/** A format bucket's entries for one format, as a map (a hidden list becomes { key: true }). */
+const entries = (o, bucket, fmt) => { const v = obj(obj(o)[bucket])[fmt]; return bucket === "hidden" ? Object.fromEntries((Array.isArray(v) ? v : []).filter((k) => typeof k === "string").map((k) => [k, true])) : obj(v); };
+/** Read and write one edit, whatever its bucket: c = { bucket, key } or { bucket, format, key }. Shared with the broker's conflict dialog. */
+export function getEdit(o, c) { return c.format != null ? entries(o, c.bucket, c.format)[c.key] : obj(obj(o)[c.bucket])[c.key]; }
+export function setEdit(o, c, v) {
+  if (c.format == null) { o[c.bucket] = obj(o[c.bucket]); if (v === undefined) delete o[c.bucket][c.key]; else o[c.bucket][c.key] = v; return o; }
+  o[c.bucket] = { ...obj(o[c.bucket]) };
+  const m = entries(o, c.bucket, c.format); if (v === undefined) delete m[c.key]; else m[c.key] = c.bucket === "hidden" ? true : v;
+  const out = c.bucket === "hidden" ? Object.keys(m).sort() : m;
+  if (c.bucket === "hidden" ? out.length : Object.keys(out).length) o[c.bucket][c.format] = out; else delete o[c.bucket][c.format];
+  return o;
+}
 
 /**
  * overrides.json, key by key: a key changed on one side only takes that side; changed on both to different values is a
@@ -15,6 +30,22 @@ export const BUCKETS = ["text", "styles", "tokens", "timing", "duration", "audio
 export function mergeOverrides(base, ours, theirs) {
   const merged = {}, conflicts = [];
   for (const bucket of new Set([...BUCKETS, ...Object.keys(obj(ours)), ...Object.keys(obj(theirs))])) {
+    if (isFB(bucket)) {                                  // per format, then key by key, like the other buckets
+      const out = {};
+      for (const fmt of new Set([...Object.keys(obj(obj(ours)[bucket])), ...Object.keys(obj(obj(theirs)[bucket]))])) {
+        const b = entries(base, bucket, fmt), a = entries(ours, bucket, fmt), t = entries(theirs, bucket, fmt), m = {};
+        for (const key of new Set([...Object.keys(a), ...Object.keys(t)])) {
+          const bv = b[key], av = a[key], tv = t[key]; let v;
+          if (same(av, bv)) v = tv; else if (same(tv, bv) || same(av, tv)) v = av;
+          else { v = tv; conflicts.push({ bucket, format: fmt, key, base: bv, ours: av, theirs: tv }); }
+          if (v !== undefined) m[key] = v;
+        }
+        const val = bucket === "hidden" ? Object.keys(m).sort() : m;
+        if (bucket === "hidden" ? val.length : Object.keys(val).length) out[fmt] = val;
+      }
+      if (Object.keys(out).length) merged[bucket] = out;
+      continue;
+    }
     const b = obj(obj(base)[bucket]), a = obj(obj(ours)[bucket]), t = obj(obj(theirs)[bucket]);
     const out = {};
     for (const key of new Set([...Object.keys(a), ...Object.keys(t)])) {
@@ -50,6 +81,13 @@ function mergeProps(b, a, t) {
 export function diffOverrides(a, b) {
   const out = [];
   for (const bucket of new Set([...BUCKETS, ...Object.keys(obj(a)), ...Object.keys(obj(b))])) {
+    if (isFB(bucket)) {
+      for (const fmt of new Set([...Object.keys(obj(obj(a)[bucket])), ...Object.keys(obj(obj(b)[bucket]))])) {
+        const x = entries(a, bucket, fmt), y = entries(b, bucket, fmt);
+        for (const key of new Set([...Object.keys(x), ...Object.keys(y)])) if (!same(x[key], y[key])) out.push({ bucket, format: fmt, key, from: x[key], to: y[key] });
+      }
+      continue;
+    }
     const x = obj(obj(a)[bucket]), y = obj(obj(b)[bucket]);
     for (const key of new Set([...Object.keys(x), ...Object.keys(y)])) if (!same(x[key], y[key])) out.push({ bucket, key, from: x[key], to: y[key] });
   }
@@ -110,4 +148,4 @@ export function numbered(list) {
 export const nextN = (list) => { const l = Array.isArray(list) ? list : [];
   return l.reduce((m, c) => Math.max(m, Number.isInteger(c?.n) ? c.n : 0), 0) + l.filter((c) => c && !Number.isInteger(c.n)).length + 1; };
 
-if (typeof window !== "undefined") window.ScrublineMerge = Object.freeze({ mergeOverrides, diffOverrides, mergeComments, numbered, nextN, BUCKETS, STATUSES });
+if (typeof window !== "undefined") window.ScrublineMerge = Object.freeze({ mergeOverrides, diffOverrides, mergeComments, numbered, nextN, getEdit, setEdit, BUCKETS, FORMAT_BUCKETS, STATUSES });

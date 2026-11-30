@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "./mcp-stdio.mjs";
 import { createStudio, findProjects, isProject } from "./studio.mjs";
 import * as G from "./git.mjs";
+import { setEdit } from "./merge-core.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VERSION = JSON.parse(fs.readFileSync(path.join(HERE, "..", "package.json"), "utf8")).version;
@@ -119,6 +120,7 @@ const METHOD = [
   "5. Each unit: scrubline_unit_start, edit its files, run `npx hyperframes lint` in the project, check with scrubline_frame, then scrubline_unit_done with a reply on its comment. That commits only this unit's files and, in github mode, pushes at once. If it can't be done, scrubline_unit_failed: the others carry on.",
   "6. Never hold finished work for a final checkpoint: commit each unit the moment it's done. scrubline_checkpoint is for leftovers only.",
   "Building a new video: first commit a quick skeleton (every scene mounted in index.html with placeholder titles and timings) as its own unit, so the timeline shows the whole structure at once; then fill it scene by scene, one unit and one commit each.",
+  "Reviewers' hand edits (scrubline_overrides: text, styles, timing, and per format the layout: moved, resized, rotated and hidden items) are theirs: read them before you change an element, and never undo one unless a comment asks. To make one permanent, move it into the scene HTML and delete the override (scrubline_set_override with no value) in the same commit.",
   "Only the session's scrubline/* branch and the project's folder are ever written. Keep element ids stable; keep the project deterministic (no Math.random, Date.now or network at render time).",
 ].join("\n");
 const server = createServer({ name: "scrubline", version: VERSION, instructions: METHOD });
@@ -502,20 +504,37 @@ server.tool("scrubline_reply", {
 
 server.tool("scrubline_overrides", {
   title: "Studio edits",
-  description: "Text, colour and brand-token edits the user made in the studio (overrides.json). They show live in the studio and the generators apply them at build time. Fold them into the source when you next edit, or leave them as overrides.",
+  description: "The hand edits reviewers made in the studio (overrides.json): text, styles, brand tokens, timing and length, audio, and, per format (the format id first), layout moves/resizes/rotations (transform), text boxes (box), hidden items (hidden), on-screen time (trim) and scene lengths (scenes). They show live in the studio, and tools/overrides.py (bake, generators) applies them to renders. Read them before you change an element: never undo a reviewer's hand edit unless a comment asks. To make one permanent, move it into the scene HTML and delete the override in the same commit.",
   annotations: { readOnlyHint: true },
 }, async () => { need(); await syncIn(); return text(await call("overrides")); });
 
 server.tool("scrubline_set_override", {
   title: "Set a studio edit",
-  description: "Set or clear one override. kind=text: element id -> new text. kind=color: element id -> CSS colour. kind=style: element id -> JSON of style properties to set (null clears one), strings in CSS units: {\"fontFamily\":\"\\\"Instrument Serif\\\"\",\"fontSize\":\"96px\",\"fontWeight\":\"700\",\"fontStyle\":\"italic\",\"letterSpacing\":\"2px\",\"lineHeight\":\"110px\",\"textAlign\":\"center\",\"textTransform\":\"uppercase\",\"color\":\"#fff\",\"x\":\"12px\",\"y\":\"-40px\",\"scale\":\"1.2\",\"rotate\":\"5deg\"} (x/y/scale/rotate are offsets on top of the element's animation); omit value to clear them all. kind=token: CSS custom property (e.g. --brand-accent) -> value. kind=timing: '<scene>:<element id>' -> seconds to shift every animation of that layer (negative = earlier). kind=length: '<scene>:<element id>' -> the layer's new length in seconds (its animations scale to fit). kind=audio: the music's path (e.g. assets/audio/music.mp3) or '<scene>:<audio id>' -> JSON like {\"gainDb\":-3,\"fadeOut\":0.6,\"muted\":false,\"offset\":0}. Omit value to clear. The studio updates live; re-run the generator to bake it into renders.",
-  properties: { kind: { type: "string", enum: ["text", "color", "style", "token", "timing", "length", "audio"] }, key: { type: "string" }, value: { type: "string" } },
+  description: "Set or clear one override. kind=text: element id -> new text. kind=color: element id -> CSS colour. kind=style: element id -> JSON of style properties to set (null clears one), strings in CSS units: {\"fontFamily\":\"\\\"Instrument Serif\\\"\",\"fontSize\":\"96px\",\"fontWeight\":\"700\",\"fontStyle\":\"italic\",\"letterSpacing\":\"2px\",\"lineHeight\":\"110px\",\"textAlign\":\"center\",\"textTransform\":\"uppercase\",\"color\":\"#fff\"}; omit value to clear them all. Per format (pass format, default the first): kind=transform: '<scene>:<element id>' -> JSON {\"x\":0,\"y\":-48,\"scale\":0.85,\"rotate\":0} (video pixels, degrees; scaleX/scaleY instead of scale), a fixed offset for the element's whole life in the scene on top of its animation. kind=hidden: '<scene>:<element id>' -> \"true\" hides it for the whole scene (omit value to show it again). kind=token: CSS custom property (e.g. --brand-accent) -> value. kind=timing: '<scene>:<element id>' -> seconds to shift every animation of that layer (negative = earlier). kind=length: '<scene>:<element id>' -> the layer's new length in seconds (its animations scale to fit). kind=audio: the music's path (e.g. assets/audio/music.mp3) or '<scene>:<audio id>' -> JSON like {\"gainDb\":-3,\"fadeOut\":0.6,\"muted\":false,\"offset\":0}. Omit value to clear. The studio updates live; re-run the generator to bake it into renders.",
+  properties: { kind: { type: "string", enum: ["text", "color", "style", "token", "timing", "length", "audio", "transform", "hidden"] }, key: { type: "string" }, value: { type: "string" },
+                format: { type: "string", description: "For transform and hidden: the format id from scrubline_project (default: the first)" } },
   required: ["kind", "key"],
-}, async ({ kind, key, value }) => {
+}, async ({ kind, key, value, format }) => {
   need(); await syncIn(true);
   const o = await call("overrides");
+  if (["transform", "hidden"].includes(kind)) {
+    const p = await call("project"), f = format ? p.formats.find((x) => x.id === format) : p.formats[0];
+    if (!f) throw new Error(`no format ${format}; formats: ${p.formats.map((x) => x.id).join(", ")}`);
+    if (!/^[\w-]+:[^:\s]+$/.test(key)) throw new Error("key must be '<scene>:<element id>'");
+    const clear = value == null || value === "";
+    if (kind === "hidden") setEdit(o, { bucket: "hidden", format: f.id, key }, clear || value === "false" ? undefined : true);
+    else {
+      let v; if (!clear) { try { v = JSON.parse(value); } catch { throw new Error('transform value must be JSON, e.g. {"x":0,"y":-48,"scale":0.85}'); }
+        if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("transform value must be an object");
+        for (const [k, x] of Object.entries(v)) if (!["x", "y", "scale", "scaleX", "scaleY", "rotate"].includes(k) || typeof x !== "number" || !isFinite(x)) throw new Error(`bad transform property ${k}: use numbers for x, y, scale (or scaleX, scaleY), rotate`); }
+      setEdit(o, { bucket: "transform", format: f.id, key }, clear ? undefined : v);
+    }
+    await call("overrides", { method: "PUT", body: JSON.stringify(o) });
+    await publish(OVERRIDES_FILE(), `Scrubline: ${clear ? "clear" : "set"} ${kind} override ${f.id} ${key}`);
+    return text(o);
+  }
   const bucket = kind === "text" ? (o.text ||= {}) : kind === "token" ? (o.tokens ||= {}) : kind === "timing" ? (o.timing ||= {}) : kind === "length" ? (o.duration ||= {}) : kind === "audio" ? (o.audio ||= {}) : (o.styles ||= {});
-  const STYLE_KEYS = ["color", "fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "lineHeight", "textAlign", "textTransform", "x", "y", "scale", "rotate"];
+  const STYLE_KEYS = ["color", "fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "lineHeight", "textAlign", "textTransform"];
   if (kind === "color" && (value == null || value === "")) { const v = { ...(bucket[key] || {}) }; delete v.color; if (Object.keys(v).length) bucket[key] = v; else delete bucket[key]; }
   else if (kind === "style" && value != null && value !== "") {
     let v; try { v = JSON.parse(value); } catch { throw new Error('style value must be JSON, e.g. {"fontSize":"96px","y":"-40px"}'); }

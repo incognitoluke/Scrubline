@@ -142,6 +142,7 @@
 .i-replace{--i:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><path d='M4 9h13l-3-3M20 15H7l3 3'/></svg>")}
 .i-external{--i:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><path d='M14 5h5v5M19 5l-8 8M17 14v5H5V7h5'/></svg>")}
 .i-clock{--i:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'><circle cx='12' cy='12' r='8'/><path d='M12 7.5V12l3 2'/></svg>")}
+.i-unlock{--i:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6'><rect x='5' y='11' width='14' height='9'/><path d='M8 11V8a4 4 0 0 1 7.6-1.7'/></svg>")}
 .i-lock{--i:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6'><rect x='5' y='11' width='14' height='9'/><path d='M8 11V8a4 4 0 0 1 8 0v3'/></svg>")}
 .i-eye{--i:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6'><path d='M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z'/><circle cx='12' cy='12' r='3'/></svg>")}
 .i-claude{--i:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'><path d='M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9'/></svg>")}
@@ -882,3 +883,28 @@ span.scrubline-prop__r { cursor: default; }
 .scrubline-edits li > .scrubline-prop__r { margin-left: auto; flex: none; }
 body.is-scrubbing, body.is-scrubbing * { cursor: ew-resize !important; user-select: none !important; }
 .scrubline-frame.is-moving, .scrubline-frame.is-moving * { cursor: move !important; }
+
+/* ── Canvas: the selection box, its handles and readouts, drawn over the film (never inside a scene) ── */
+.scrubline-canvas { position: absolute; inset: 0; pointer-events: none; z-index: 3; overflow: visible; }
+.cv-box { position: absolute; outline: 1.5px solid var(--sl-select); outline-offset: 0; box-sizing: border-box; }
+.cv-box.is-hidden { outline-style: dashed; outline-color: var(--sl-text-tertiary); }
+.cv-ghost { position: absolute; outline: 1px dashed rgba(255,255,255,.55); box-shadow: 0 0 0 1px rgba(0,0,0,.35); pointer-events: none; }
+.cv-h { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; background: var(--sl-p-sage-0); border: 1.5px solid var(--sl-select); border-radius: 2px; pointer-events: auto; touch-action: none; }
+.cv-h--nw { left: 0; top: 0; cursor: nwse-resize; } .cv-h--se { left: 100%; top: 100%; cursor: nwse-resize; }
+.cv-h--ne { left: 100%; top: 0; cursor: nesw-resize; } .cv-h--sw { left: 0; top: 100%; cursor: nesw-resize; }
+.cv-h--n { left: 50%; top: 0; cursor: ns-resize; } .cv-h--s { left: 50%; top: 100%; cursor: ns-resize; }
+.cv-h--e { left: 100%; top: 50%; cursor: ew-resize; } .cv-h--w { left: 0; top: 50%; cursor: ew-resize; }
+.cv-h--edge { border-radius: 50%; }
+.cv-rot { position: absolute; left: 50%; top: -28px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--sl-select); pointer-events: auto; cursor: grab; touch-action: none; }
+.cv-rot::after { content: ""; position: absolute; left: 5px; top: 12px; width: 1.5px; height: 16px; background: var(--sl-select); }
+.cv-label { position: absolute; transform: translate(-50%, -100%); padding: 3px 6px; border-radius: 2px; background: var(--sl-select); color: var(--sl-p-ink-975); font: 500 11px/1 var(--sl-font-mono); white-space: nowrap; pointer-events: none; }
+.cv-label.is-readout { background: var(--sl-p-ink-975); color: var(--sl-p-sage-25); }
+.cv-guide { position: absolute; background: #ff4fd8; pointer-events: none; }
+.cv-guide--v { top: 0; bottom: 0; width: 1px; } .cv-guide--h { left: 0; right: 0; height: 1px; }
+.scrubline-frame.is-moving { cursor: move; }
+.scrubline-hiddenrow { display: flex; align-items: center; gap: 8px; grid-template-columns: none; }
+.sl-tbar.is-hidden { background: repeating-linear-gradient(135deg, var(--sl-surface-3) 0 4px, transparent 4px 8px) !important; border: 1px dashed var(--sl-text-tertiary); opacity: .8; }
+.scrubline-hchip { position: absolute; top: 50%; transform: translateY(-50%); display: inline-flex; gap: 6px; align-items: center; padding: 0 6px; height: 18px; border-radius: 2px;
+  background: var(--sl-surface-3); color: var(--sl-text-secondary); font: 500 10px/1 var(--sl-font-mono); white-space: nowrap; z-index: 2; }
+.scrubline-hchip button { font: inherit; color: var(--sl-text-primary); text-decoration: underline; background: none; border: 0; padding: 0; cursor: pointer; }
+@media (max-width: 600px) { .cv-h--edge { display: none; } }

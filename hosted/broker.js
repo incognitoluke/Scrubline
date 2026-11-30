@@ -182,9 +182,9 @@
   if (LOCAL && +qs.get("maxwait")) SAVE.maxMs = +qs.get("maxwait") * 1000;
   const M = () => window.ScrublineMerge;
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  const ck = (c) => c.bucket + "\u0000" + c.key;
-  const getK = (o, c) => (o && o[c.bucket] ? o[c.bucket][c.key] : undefined);
-  const setK = (o, c, v) => { o[c.bucket] ||= {}; if (v === undefined) delete o[c.bucket][c.key]; else o[c.bucket][c.key] = v; };
+  const ck = (c) => c.bucket + "\u0000" + (c.format != null ? c.format + "\u0000" : "") + c.key;
+  const getK = (o, c) => M().getEdit(o || {}, c);                         // per-format buckets (transform, hidden, …) included
+  const setK = (o, c, v) => M().setEdit(o, c, v);
   const DK = () => `scrubline.draft.${OWNER}/${NAME}\u0000${BRANCH}\u0000${PROJECT}`;
   let draft = null, saving = false, saveError = null, saveTimer = null;
   G.served = null;                                                         // { sha, value }: overrides.json as last handed to the studio
@@ -196,7 +196,7 @@
   function rebase(tip) {
     if (!draft || (tip.sha && tip.sha === draft.baseSha && same(tip.value, draft.base))) return;
     const { merged, conflicts } = M().mergeOverrides(draft.base, draft.mine, tip.value);
-    for (const c of conflicts) { setK(merged, c, c.ours); draft.conflicts[ck(c)] = { bucket: c.bucket, key: c.key }; delete draft.resolve[ck(c)]; }
+    for (const c of conflicts) { setK(merged, c, c.ours); draft.conflicts[ck(c)] = { bucket: c.bucket, ...(c.format != null ? { format: c.format } : {}), key: c.key }; delete draft.resolve[ck(c)]; }
     draft.base = tip.value; draft.baseSha = tip.sha; draft.mine = merged;
   }
   /** The value to commit: the user's edits, with "keep theirs" choices applied. */
@@ -205,10 +205,10 @@
     for (const c of Object.values(draft.conflicts)) if (draft.resolve[ck(c)] === "theirs") setK(v, c, getK(draft.base, c));
     return v;
   }
-  const LABEL = { text: "text", styles: "style", tokens: "token", timing: "timing", duration: "length", audio: "audio" };
+  const LABEL = { text: "text", styles: "style", tokens: "token", timing: "timing", duration: "length", audio: "audio", transform: "layout", box: "text box", hidden: "hidden", trim: "trim", scenes: "scene" };
   const colourOnly = (v) => v === undefined || (v && typeof v === "object" && Object.keys(v).every((k) => k === "color"));
-  const label = (c) => `${c.bucket === "styles" && colourOnly(c.from) && colourOnly(c.to) ? "color" : LABEL[c.bucket] || c.bucket} ${c.key}`;
-  const show = (v) => v === undefined ? "(none)" : typeof v === "number" ? `${v > 0 ? "+" : ""}${v} s` : typeof v === "string" ? JSON.stringify(v) : v && v.color && Object.keys(v).length === 1 ? v.color : JSON.stringify(v);
+  const label = (c) => `${c.bucket === "styles" && colourOnly(c.from) && colourOnly(c.to) ? "color" : LABEL[c.bucket] || c.bucket} ${c.format != null ? c.format + " " : ""}${c.key}`;
+  const show = (v) => v === undefined ? "(none)" : v === true ? "hidden" : typeof v === "number" ? `${v > 0 ? "+" : ""}${v} s` : typeof v === "string" ? JSON.stringify(v) : v && v.color && Object.keys(v).length === 1 ? v.color : JSON.stringify(v);
   function commitMessage(changes) {
     const parts = changes.map(label);
     return `Scrubline studio: ${changes.length} edit${changes.length === 1 ? "" : "s"} (${parts.slice(0, 6).join("; ")}${parts.length > 6 ? "; …" : ""})\n\n`
@@ -241,6 +241,9 @@
           G.served = { sha: j.content?.sha || null, value };
           if (JSON.stringify(draft.mine) === snapshot) draft = null;          // edits made while saving stay pending, on the new base
           else { draft.base = value; draft.baseSha = G.served.sha; draft.conflicts = {}; draft.resolve = {}; draft.firstAt = draft.lastAt; }
+          // a "keep theirs" made the commit differ from what the studio shows: show it the commit now (as a new head), so
+          // its next edit doesn't send the value the person just chose to drop
+          if (!same(value, JSON.parse(snapshot)) && j.commit?.sha && /^[0-9a-f]{40}$/.test(j.commit.sha)) { G.head = j.commit.sha; tell({ event: "head", sha: j.commit.sha }); }
           storeDraft(); hideConflicts(); return "saved";
         }
         if (r.status === 403 || r.status === 404) { needsInstall(true); throw err(`GitHub refused the save (${r.status}): your sign-in can't write to ${OWNER}/${NAME}.`, r.status); }
@@ -250,7 +253,8 @@
     } catch (e) { saveError = String(e.message || e); G.offline = e instanceof TypeError || navigator.onLine === false; return "error"; }
     finally { saving = false; renderSave(); renderLive(); schedule(); }
   }
-  const SAY = { text: (k) => `Text of ${k}`, styles: (k) => `Style of ${k}`, tokens: (k) => `Brand colour ${k}`, timing: (k) => `Timing of ${k}`, duration: (k) => `Length of ${k}`, audio: (k) => `Sound of ${k}` };
+  const SAY = { text: (k) => `Text of ${k}`, styles: (k) => `Style of ${k}`, tokens: (k) => `Brand colour ${k}`, timing: (k) => `Timing of ${k}`, duration: (k) => `Length of ${k}`, audio: (k) => `Sound of ${k}`,
+    transform: (k) => `Position, size or rotation of ${k}`, box: (k) => `Text box of ${k}`, hidden: (k) => `Hiding ${k}`, trim: (k) => `On-screen time of ${k}`, scenes: (k) => `Scene ${k}` };
   const colourOf = (v) => (typeof v === "string" && /^#[0-9a-f]{3,8}$/i.test(v) ? v : v && typeof v === "object" && typeof v.color === "string" && /^#[0-9a-f]{3,8}$/i.test(v.color) ? v.color : null);
   /** 6.7: both sides changed the same things; nothing is saved until the person picks, for each one, what to keep. */
   function showConflicts(list) {
@@ -260,7 +264,7 @@
       <div class="b-dialog__head"><span class="b-status b-status--conflict">${svg("fork")}${list.length} to decide</span><h2 id="b-cf-h">Someone else changed the same things</h2>
         <p>While your edits were waiting to save, ${list.length === 1 ? "one of the same things was" : list.length + " of the same things were"} changed on GitHub (by Claude or another reviewer). Pick what to keep for each. Nothing is saved until you choose.</p></div>
       <div class="b-dialog__body">${list.map((c, i) => { const mine = getK(draft.mine, c), theirs = getK(draft.base, c), cm = colourOf(mine), ct = colourOf(theirs);
-        return `<fieldset class="b-cf"><legend>${esc((SAY[c.bucket] || ((k) => k))(""))}<code>${esc(c.key)}</code></legend><div class="${cm || ct ? "b-cf-2" : "b-cf-1"}">
+        return `<fieldset class="b-cf"><legend>${esc((SAY[c.bucket] || ((k) => k))(""))}<code>${esc(c.key)}</code>${c.format != null ? ` <span>· ${esc(c.format)}</span>` : ""}</legend><div class="${cm || ct ? "b-cf-2" : "b-cf-1"}">
           <label class="b-choice is-on"><input type="radio" name="b-cf-${i}" value="mine" checked><b>Keep mine <span>· you, ${mins} min ago</span></b><span class="b-choice__val">${cm ? `<i class="b-swatch" data-c="${esc(cm)}"></i>` : ""}${esc(show(mine))}</span></label>
           <label class="b-choice"><input type="radio" name="b-cf-${i}" value="theirs"><b>Keep theirs <span>· on GitHub now</span></b><span class="b-choice__val">${ct ? `<i class="b-swatch" data-c="${esc(ct)}"></i>` : ""}${esc(show(theirs))}</span></label></div></fieldset>`; }).join("")}</div>
       <div class="b-dialog__foot"><span>${others ? `Your ${others} other edit${others === 1 ? "" : "s"} save${others === 1 ? "s" : ""} as ${others === 1 ? "it is" : "they are"}.` : ""}</span><button class="b-btn" type="button" id="b-cf-later">Decide later</button><button class="b-btn b-primary" type="button" id="b-cf-save">Save with these choices</button></div></div>`;
@@ -328,6 +332,33 @@
       }
     }
     if (JSON.stringify(out).length > 200_000) throw err("Overrides too large.", 413);
+    // layout and timeline edits, per format: { <format>: { "scene:id": … } }; hidden is a list per format
+    const NUMS = { transform: { x: [-1e5, 1e5], y: [-1e5, 1e5], scale: [0.001, 1000], scaleX: [0.001, 1000], scaleY: [0.001, 1000], rotate: [-3600, 3600] },
+                   box: { width: [1, 1e5], fontScale: [0.01, 100] }, trim: { in: [0, 3600], out: [0, 3600], fade: [0, 10] }, scenes: { duration: [0.1, 3600] } };
+    for (const k of ["transform", "box", "hidden", "trim", "scenes"]) {
+      const b = v[k]; if (b == null) continue;
+      if (typeof b !== "object" || Array.isArray(b)) throw err("Bad overrides." + k, 400);
+      const fo = {};
+      for (const [fmt, val] of Object.entries(b)) {
+        str(fmt, 100, "format");
+        if (k === "hidden") { if (!Array.isArray(val)) throw err("Bad hidden list.", 400); const l = val.map((x) => str(x, 200, "hidden item")); if (l.length) fo[fmt] = [...new Set(l)].sort(); continue; }
+        if (!val || typeof val !== "object" || Array.isArray(val)) throw err("Bad " + k + ".", 400);
+        const m = {};
+        for (const [key, e] of Object.entries(val)) {
+          str(key, 200, k + " key"); if (!e || typeof e !== "object" || Array.isArray(e)) throw err("Bad " + k + " edit.", 400);
+          const one = {};
+          for (const [p, x] of Object.entries(e)) {
+            if (k === "scenes" && p === "removed") { if (typeof x !== "boolean") throw err("Bad scene edit.", 400); one.removed = x; continue; }
+            if (k === "scenes" && p === "holdExit") { if (typeof x !== "boolean") throw err("Bad scene edit.", 400); one.holdExit = x; continue; }
+            if (k === "scenes" && p === "keepExit") { if (typeof x !== "boolean") throw err("Bad scene edit.", 400); one.keepExit = x; continue; }
+            const r = NUMS[k][p]; if (!r) throw err(`Bad ${k} edit: ${p}`, 400); one[p] = num(x, k + " " + p, r[0], r[1]);
+          }
+          m[key] = one;
+        }
+        if (Object.keys(m).length) fo[fmt] = m;
+      }
+      if (Object.keys(fo).length) out[k] = fo;
+    }
     for (const k of ["duration", "audio"]) if (!Object.keys(out[k]).length) delete out[k];          // newer buckets: only when used
     return out;
   }

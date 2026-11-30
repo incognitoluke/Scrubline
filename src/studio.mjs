@@ -212,7 +212,7 @@ export async function createStudio({ project, repo = null, base = null, host = "
       if (p === "/api/assets") return send(res, 200, assets());
       if (p === "/api/overrides" && req.method === "GET") return send(res, 200, readJSON(OVERRIDES, { text: {}, styles: {}, tokens: {}, timing: {} }));
       if (p === "/api/overrides" && req.method === "PUT") { const v = await body(req); const o = { text: v.text || {}, styles: v.styles || {}, tokens: v.tokens || {}, timing: v.timing || {} };
-        for (const k of ["duration", "audio"]) if (v[k] && typeof v[k] === "object" && Object.keys(v[k]).length) o[k] = v[k];   // newer buckets: only when used
+        for (const k of ["duration", "audio", "transform", "box", "hidden", "trim", "scenes"]) if (v[k] && typeof v[k] === "object" && !Array.isArray(v[k]) && Object.keys(v[k]).length) o[k] = v[k];   // newer buckets: only when used
         writeJSON(OVERRIDES, o); return send(res, 200, { ok: true }); }
       if (p === "/api/comments" && req.method === "GET") return send(res, 200, readJSON(COMMENTS, []));
       if (p === "/api/work" && req.method === "GET") return send(res, 200, readJSON(WORK, null));   // Claude's work units (written by the MCP server)

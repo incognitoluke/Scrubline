@@ -7,6 +7,7 @@ Video made as code (HTML, CSS and GSAP timelines, rendered with [Hyperframes](ht
 - **The real film, live.** Scrubline runs the project's actual scenes (fonts, video, 3D, everything), so every frame matches the render. Play, scrub, step by frame or by beat.
 - **Layers.** One track per scene, and under it every animated element, built from that scene's own GSAP timeline.
 - **Retime by dragging.** Drag a layer's bars to move all of its animations; moves snap to quarter-beats.
+- **Edit on the frame.** Move, resize and rotate images, video, SVG, text and whole cards on the picture, with handles, snapping and live readouts; hide what shouldn't be there. Layout edits are per format, so 16:9 and 9:16 stay independent, and the element's own animation still plays from its new place.
 - **An editor's inspector.** Select a layer and edit it in collapsible groups, like effect controls: multi-line text; font (the project's own fonts first), weight, italic, caps, size, tracking, leading, alignment and fill; position X/Y, scale and rotation on top of its animation (or drag it in the picture); start and length. Drag a property's label to scrub its number. Brand colours for the whole film. Comments stay in their own tab.
 - **Comments pinned to a time and a place.** Click the frame, type what should change. Claude reads them, looks at the exact frame, fixes the source and replies.
 - **Live reload.** When Claude (or you) changes project files, the studio follows, keeping the playhead.
@@ -142,7 +143,12 @@ Or register it without the env vars and let Claude start sessions with `scrublin
 | \ | hide or show the timeline (the transport stays) |
 | Drag a panel's edge | resize it (double-click the edge to reset; drag past its minimum to hide it). Focus an edge to step it with the arrow keys. Sizes are remembered in this browser |
 | ? | the list of shortcuts |
-| Click the frame | select the layer under the cursor |
+| Click the frame | select what's under the cursor (Alt-click: the next thing stacked under it); Esc deselects |
+| Drag on the frame | move the selection; its handles resize it (corners keep the ratio, Shift frees it, Alt resizes from the centre) and rotate it (Shift: 15° steps, double-click resets). It snaps to the frame's edges and centre, the safe margins and other elements; Cmd/Ctrl turns snapping off |
+| ← → ↑ ↓ on the frame | nudge the selection 1 px (Shift: 10 px) |
+| Delete | hide the selection for the whole scene (Undo in the toast; Restore on its bar) |
+| R | reset the selection's move, size and rotation |
+| Cmd/Ctrl + Z, Shift + Cmd/Ctrl + Z | undo and redo your studio edits |
 | C, or **+ Comment** | comment mode: click where something should change |
 | Double-click a scene | zoom the timeline to it; **Fit** shows the whole film |
 
@@ -179,7 +185,18 @@ Or register it without the env vars and let Claude start sessions with `scrublin
 
 `timing` keys are `scene:elementId`; values are seconds. Each one shifts every tween whose target is that element or sits inside it. For renders, the bake step adds a small script that applies the shift when the scene registers its timeline. The studio sets `window.__scrublineLive` so that script stands aside, and nothing moves twice.
 
-`duration` (same keys) is a layer's new length in seconds, from dragging the ends of its bar: its tweens keep their order and play faster or slower to fit. `audio` holds the film's sound edits, keyed by the music's path (the root `<audio>`) or `scene:audioId`: `gainDb` (−24…+6), `fadeIn` and `fadeOut` (seconds), `muted` (in the film) and `offset` (seconds; the beat grid moves with the music). The bake step writes them to the `<audio>` element's `data-volume`, `data-fade-in`, `data-fade-out` and `data-start`. The lane's M and S buttons and the studio volume are listening aids only and are never saved. Both buckets are only written when used.
+Layout edits are kept **per format** (the format id first, as `scrubline_project` lists it), so a move in 16:9 never moves anything in 9:16. Keys are `scene:elementId`:
+
+```json
+{
+  "transform": { "landscape": { "title:title-star": { "x": 0, "y": -48, "scale": 0.85, "rotate": 0 } } },
+  "hidden":    { "landscape": ["features:feat-card-bolt"] }
+}
+```
+
+`transform` moves (`x`, `y`, video pixels), scales (`scale`, or `scaleX` and `scaleY`) and rotates (`rotate`, degrees) an element about its centre, as a fixed offset for its whole life in the scene. It's applied on a `<div data-scrubline-wrap>` around the element, not on the element: GSAP writes the CSS `translate`, `rotate` and `scale` properties of the elements it animates, so they can't carry an edit, while the wrapper is never animated, so the element's own animation still plays, from its new place. `hidden` hides items for the whole scene (`visibility: hidden`, so neighbours don't move; their sound is muted). The studio and the bake step run the same code for both: a small runtime at the top of `public/app.js`, which `tools/overrides.py` inlines into the baked scene files.
+
+`duration` (same keys as `timing`) is a layer's new length in seconds, from dragging the ends of its bar: its tweens keep their order and play faster or slower to fit. `audio` holds the film's sound edits, keyed by the music's path (the root `<audio>`) or `scene:audioId`: `gainDb` (−24…+6), `fadeIn` and `fadeOut` (seconds), `muted` (in the film) and `offset` (seconds; the beat grid moves with the music). The bake step writes them to the `<audio>` element's `data-volume`, `data-fade-in`, `data-fade-out` and `data-start`. The lane's M and S buttons and the studio volume are listening aids only and are never saved. Both buckets are only written when used.
 
 ### Comments
 
@@ -209,7 +226,7 @@ Concurrent edits merge by id; when both sides changed a status, resolved beats f
 | `scrubline_comments` | open (or all) comments: timecode, scene, element, point, text, replies (`claim: true` marks them all "Claude is on it" at once; with units, each is claimed when its unit starts) |
 | `scrubline_frame` | one frame as a PNG, exactly as the studio shows it |
 | `scrubline_reply` | reply on a comment, saying what changed; it becomes **Fixed · check it** for the reviewer to resolve (`status: "open"` to ask a question instead, `resolve: true` to close it) |
-| `scrubline_overrides` / `scrubline_set_override` | read or set text, colour, token and timing edits |
+| `scrubline_overrides` / `scrubline_set_override` | read or set the studio's hand edits: text, colour and style, token, timing, length and audio, and per format (`format`) layout (`transform`) and hidden items (`hidden`) |
 
 ### REST API
 
@@ -235,6 +252,8 @@ More formats: any first-level folder with its own root `index.html` (for example
 python3 tools/bake.py examples/northstar-launch        # → examples/northstar-launch/dist/
 cd examples/northstar-launch/dist && npx hyperframes render
 ```
+
+The bake applies every edit, each format's layout edits to that format's files. `npm run test:render` checks it: it renders the sample with Hyperframes, with and without a set of edits, and compares each frame with the studio's.
 
 ## Hosted demo (no server)
 
@@ -273,7 +292,9 @@ examples/northstar-launch/   sample project
 ## Limits (v0.1)
 
 - Text edits replace the first text run of an element. Elements with mixed markup need an id on the inner node.
-- Colour edits set `color` only.
+- Layout edits are fixed offsets for an element's whole life in a scene, not keyframes. The rotation pivot is the centre of the element's resting box, without its animation.
+- Elements without an id, SVG shapes inside an `<svg>`, and scripted values (3D cameras, counters) can't be edited on the frame.
+- A layout edit wraps the element in a `<div>`. A scene whose own CSS or script depends on the element being a direct child of its parent (`.row > .card`, `:first-child`) may need an id on a wrapper of its own.
 - A tween that animates several layers at once moves with whichever one you drag.
 - Scripted values (3D cameras, counters) show as one layer and can't be dragged yet.
 - One person at a time; the last write wins. Comments are a JSON file in the project, so they're versioned with it.
@@ -286,7 +307,7 @@ examples/northstar-launch/   sample project
 
 1. Map comments to pull-request review threads (a round's pull request already comes from **Approve and close this round**).
 2. Trim and stretch layers, and retime individual tweens.
-3. More property edits (position, scale, size), and swapping assets from the assets panel.
+3. Swapping assets from the assets panel.
 4. A render queue with progress, and side-by-side comparison of two renders.
 5. Several people at once, with presence and threaded comments.
 

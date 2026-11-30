@@ -113,9 +113,15 @@ try {
       };
       const pg = await browser.newPage(); await pg.goto(open.studio_link);
       await pg.waitForFunction(() => window.scrubline?.state?.layers?.length > 0, null, { timeout: 60000 });
+      // a layout edit is per format: set in 16:9 (through MCP), it wraps the star there and leaves 9:16 alone
+      await call("scrubline_set_override", { kind: "transform", format: "landscape", key: "title:title-star", value: JSON.stringify({ x: 200, y: -40, scale: 0.75, rotate: 20 }) });
+      await pg.waitForFunction(() => /rotate\(20deg\)/.test(document.querySelector("[data-scrubline-wrap] > #title-star")?.parentElement.style.transform || ""), null, { timeout: 15000 });
       const v = await switchTo(pg, "vertical");
+      assert.ok(await pg.evaluate(() => !document.querySelector("[data-scrubline-wrap]") && !!document.getElementById("title-star")), "the 16:9 layout edit moved nothing in 9:16");
       assert.equal(v.size, "1080x1920"); assert.ok(Math.abs(v.t - 2.5) < 0.01); assert.match(new URL(v.url).pathname, /^\/studio\/$/);
       assert.equal((await switchTo(pg, "landscape")).size, "1920x1080");
+      assert.ok(await pg.evaluate(() => !!document.querySelector("[data-scrubline-wrap] > #title-star")), "and it's back in 16:9");
+      await call("scrubline_set_override", { kind: "transform", format: "landscape", key: "title:title-star" });
       // the static demo: format links are #hash links there
       const demo = path.join(tmp, "demo");
       execFileSync("python3", [path.join(here, "..", "tools", "stage_demo.py"), path.join(repo, "video"), demo], { stdio: "ignore" });
@@ -127,7 +133,7 @@ try {
       const dv = await switchTo(dp, "vertical");
       assert.equal(dv.size, "1080x1920"); assert.equal(new URL(dv.url).hash, "#vertical"); assert.ok(Math.abs(dv.t - 2.5) < 0.01);
       web.close();
-      console.log("formats: local studio 16:9 → 9:16 → 16:9 ✓ (playhead kept) · static demo #vertical ✓");
+      console.log("formats: local studio 16:9 → 9:16 → 16:9 ✓ (playhead kept) · a 16:9 layout edit leaves 9:16 untouched ✓ · static demo #vertical ✓");
     } finally { await browser.close(); }
   }
 
