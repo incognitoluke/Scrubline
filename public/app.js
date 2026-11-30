@@ -196,6 +196,9 @@
     S.v1 = S.fmt.duration;
     S.overrides = normOv(AT ? await fetch("overrides.json").then((r) => (r.ok ? r.json() : {})).catch(() => ({})) : await api("overrides"));
     S.comments = AT ? [] : await api("comments");
+    // size the picture now, before the film's own scripts and styles load (they can take seconds): it never spills out meanwhile
+    stage.style.width = S.fmt.width + "px"; stage.style.height = S.fmt.height + "px";
+    fit(); new ResizeObserver(fit).observe(view);
     const n = S.fmt.scenes.length, steps = () => S.fmt.scenes.map((m) => !!m.done);
     loading(`Loading scenes · 0 of ${n}`, steps(), "");
     const doc = new DOMParser().parseFromString(await (await fetch(S.fmt.base + "index.html")).text(), "text/html");
@@ -210,8 +213,7 @@
     window.__timelines = window.__timelines || {};
     const css = [...doc.querySelectorAll("style")].map((s) => s.textContent).join("\n").replace(/html,\s*body\s*\{[^}]*\}/g, "");
     const st = document.createElement("style"); st.textContent = css; const ui = document.querySelector('link[data-scrubline-ui]'); ui ? ui.before(st) : document.head.prepend(st);
-    stage.style.width = S.fmt.width + "px"; stage.style.height = S.fmt.height + "px";
-    fit(); new ResizeObserver(fit).observe(view);
+    fit();                                                                   // again, with the film's styles in
     const au = doc.querySelector("audio");
     if (au) {
       const src = au.getAttribute("src");

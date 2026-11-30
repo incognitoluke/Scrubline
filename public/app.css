@@ -507,7 +507,10 @@ html, body { height: 100%; margin: 0; background: var(--sl-bg-canvas); color: va
 /* centre */
 .scrubline-viewacts { margin-left: auto; display: flex; gap: 6px; align-items: center; }
 .sl-viewbar .sl-seg:empty { display: none; }
-.scrubline-frame { width: auto; max-width: none; aspect-ratio: auto; overflow: hidden; }
+.scrubline-frame { width: 0; height: 0; max-width: none; aspect-ratio: auto; overflow: hidden; }   /* fit() sizes it (inline) as soon as the format is known */
+/* the film's own stylesheet loads after ours and may style #stage (often 1920×1080, position: relative): the studio keeps its stage absolute and inside the frame */
+#scrubline-frame > #stage { position: absolute !important; left: 0 !important; top: 0 !important; margin: 0 !important; transform-origin: 0 0 !important; }
+.sl-studio__view { overflow: hidden; }   /* nothing in the picture area ever draws over the timeline */
 #stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; overflow: hidden; }
 .scrubline-mount { position: absolute; inset: 0; }
 .scrubline-mount[hidden] { display: none; }
