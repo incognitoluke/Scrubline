@@ -1,0 +1,25 @@
+name: Export benchmark
+on:
+  push:
+    branches: [bench/export-actions]
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Install ffmpeg and Chrome
+        run: |
+          t0=$(date +%s)
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          npx --yes hyperframes@0.9.104 browser ensure
+          echo "setup_s=$(( $(date +%s) - t0 ))" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Export the sample
+        run: |
+          t0=$(date +%s)
+          node tools/export.mjs --project examples/northstar-launch --out sample.mp4 | grep -v '"render"' | tail -5
+          echo "sample_s=$(( $(date +%s) - t0 ))" | tee -a "$GITHUB_STEP_SUMMARY"
+          ffprobe -v error -show_entries format=duration:stream=codec_name,width,height,r_frame_rate -of compact sample.mp4 | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: { name: sample, path: sample.mp4 }
