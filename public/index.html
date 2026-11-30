@@ -43,6 +43,8 @@
     </div>
     <div class="sl-panel__body" id="scrubline-left"><div class="scrubline-skel"><i class="sl-skel scrubline-w70"></i><div class="scrubline-skelgrid"><i class="sl-skel"></i><i class="sl-skel"></i><i class="sl-skel"></i><i class="sl-skel"></i></div><i class="sl-skel scrubline-w50"></i></div></div>
   </aside>
+  <!-- Panel edges: drag to resize, double-click to reset, arrows to step, Enter to collapse (app.js "panels") -->
+  <div class="scrubline-split scrubline-split--left" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize assets panel" aria-controls="scrubline-pane-left" data-panel="left"></div>
 
   <!-- Centre: the picture -->
   <main class="sl-studio__view" id="scrubline-view" aria-label="Picture">
@@ -70,6 +72,7 @@
     </div>
   </main>
 
+  <div class="scrubline-split scrubline-split--deck" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Resize timeline" aria-controls="scrubline-pane-deck" data-panel="deck"></div>
   <!-- Bottom: transport + timeline -->
   <section class="sl-studio__deck" id="scrubline-pane-deck" aria-label="Timeline">
     <div class="sl-transport">
@@ -101,6 +104,7 @@
     </div>
   </section>
 
+  <div class="scrubline-split scrubline-split--right" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize comments panel" aria-controls="scrubline-pane-right" data-panel="right"></div>
   <!-- Right: comments / edit -->
   <aside class="sl-panel sl-studio__right" id="scrubline-pane-right" aria-label="Comments and edits">
     <button class="scrubline-rail" type="button" data-panel="right" aria-label="Expand comments panel" title="Expand comments panel (])" aria-expanded="false" aria-controls="scrubline-pane-right"><span class="sl-i sm i-panel-r" aria-hidden="true"></span><span class="scrubline-rail__label">Comments</span><span class="sl-count sl-count--open" id="scrubline-rail-open-n"></span></button>
@@ -116,11 +120,6 @@
       <section id="scrubline-insp" class="scrubline-pane" hidden></section>
     </div>
   </aside>
-
-  <!-- Panel edges: drag to resize, double-click to reset, arrows to step, Enter to collapse (app.js "panels") -->
-  <div class="scrubline-split scrubline-split--left" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize assets panel" aria-controls="scrubline-pane-left" data-panel="left"></div>
-  <div class="scrubline-split scrubline-split--right" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize comments panel" aria-controls="scrubline-pane-right" data-panel="right"></div>
-  <div class="scrubline-split scrubline-split--deck" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Resize timeline" aria-controls="scrubline-pane-deck" data-panel="deck"></div>
 
   <!-- Details drawer (builders: git terms live only here) -->
   <div class="sl-drawer" id="scrubline-details" role="dialog" aria-label="Details for builders" hidden>

@@ -799,5 +799,6 @@ body.frame-mode .scrubline-pins, body.frame-mode .scrubline-toasts { display: no
   .scrubline-rail { flex-direction: row; flex: none; height: 40px; padding: 0 16px; }
   .scrubline-rail__label { writing-mode: horizontal-tb; }
   .sl-studio.is-deck-off .sl-studio__deck { min-height: 0; height: auto; }
+  .sl-studio { align-content: start; }      /* shorter than the window (panels hidden): no stretched empty rows */
 }
 @media (prefers-reduced-motion: reduce) { .sl-studio.is-settled, .sl-studio.is-settled .sl-tl, .scrubline-split::after, .scrubline-rail { transition: none !important; } }

@@ -115,6 +115,9 @@ Or register it without the env vars and let Claude start sessions with `scrublin
 | F | fit the whole film in the timeline |
 | M | mute the studio's sound (not the film) |
 | P | full-screen preview, with a mini timeline and notes |
+| [ / ] | hide or show the assets / comments panel (it leaves a slim rail) |
+| \ | hide or show the timeline (the transport stays) |
+| Drag a panel's edge | resize it (double-click the edge to reset; drag past its minimum to hide it). Focus an edge to step it with the arrow keys. Sizes are remembered in this browser |
 | ? | the list of shortcuts |
 | Click the frame | select the layer under the cursor |
 | C, or **+ Comment** | comment mode: click where something should change |
