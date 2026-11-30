@@ -147,7 +147,7 @@ try {
     const A = new URL(p.broker).host, B = new URL(p.scenes).host;
     const hdr = (host) => vercel.headers.find((h) => h.has?.[0]?.value === host)?.headers.find((x) => x.key === "Content-Security-Policy")?.value || "";
     assert.match(hdr(A), /frame-ancestors 'none'/); assert.match(hdr(A), new RegExp(`frame-src ${p.scenes}(;|$)`)); assert.match(hdr(A), /script-src 'self';/);
-    assert.match(hdr(B), new RegExp(`frame-ancestors ${p.broker}(;|$)`));
+    assert.match(hdr(B), new RegExp(`frame-ancestors 'self' ${p.broker}(;|$)`));      // 'self': the before / after frame inside the studio
     assert.ok(vercel.redirects.some((r) => r.has?.[0]?.value === B && r.destination.startsWith(p.broker)), `${B} sends everything but /scenes/ to ${p.broker}`);
     assert.ok(vercel.redirects.some((r) => r.has?.[0]?.value === A && r.destination.startsWith(p.scenes)), `${A} never serves /scenes/`);
   }
@@ -159,7 +159,7 @@ try {
   assert.equal((await head(srv.scenes + "/broker.js")).status, 307);
   for (const p of ["/scenes/", "/scenes"]) assert.notEqual((await head(srv.scenes + p)).status, 307, `${p} stays on the scenes host (no redirect loop)`);
   assert.equal((await head(srv.scenes + "/api/github/token")).status, 307, "the sign-in function only on the broker host");
-  assert.match((await head(srv.scenes + "/scenes/")).csp, new RegExp(`frame-ancestors ${srv.broker}`));
+  assert.match((await head(srv.scenes + "/scenes/")).csp, new RegExp(`frame-ancestors 'self' ${srv.broker}`));
   console.log("1 config: vercel.json ↔ origins.json ↔ function ✓ · each host serves only its own pages ✓ · CSP and headers ✓");
 
   // ------------------------------------------------------------------ 2. Claude opens the session
@@ -860,6 +860,13 @@ try {
     assert.match(await sf.textContent("#scrubline-gitp"), /scrubline\/review-film/);
     await shot(pg, "4-6-details-light");
     await pg.click("#b-theme");
+    // 6.5 before / after: the round before, in a nested frame on the scenes origin, fed through this page
+    await sf.evaluate(() => document.getElementById("scrubline-details-close").click());
+    await sf.click("#scrubline-compare-btn");
+    await until("the before frame is up", () => sf.evaluate(() => { const f = document.querySelector(".scrubline-cmp iframe"); try { return !!(f && f.contentWindow.__scrublineReady && f.contentWindow.scrubline.state.layers.length); } catch { return false; } }), 60000);
+    const at = await sf.evaluate(() => new URL(document.querySelector(".scrubline-cmp iframe").src).searchParams.get("at"));
+    assert.match(at, /^[0-9a-f]{40}$/); assert.notEqual(at, run(bare, "rev-parse", `refs/heads/${BRANCH}`), "the before side is an older commit");
+    await shot(pg, "6-5-compare");
     await c14.close();
     console.log("14 system states: couldn't save + Retry ✓ · App can't write → watch only, Comment locked ✓ · theme and Details from the bar ✓");
   }
