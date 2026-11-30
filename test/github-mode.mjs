@@ -884,10 +884,19 @@ try {
     // 6.5 before / after: the round before, in a nested frame on the scenes origin, fed through this page
     await sf.evaluate(() => document.getElementById("scrubline-details-close").click());
     await sf.click("#scrubline-compare-btn");
-    await until("the before frame is up", () => sf.evaluate(() => { const f = document.querySelector(".scrubline-cmp iframe"); try { return !!(f && f.contentWindow.__scrublineReady && f.contentWindow.scrubline.state.layers.length); } catch { return false; } }), 60000);
-    const at = await sf.evaluate(() => new URL(document.querySelector(".scrubline-cmp iframe").src).searchParams.get("at"));
+    await until("the before frame is up", () => sf.evaluate(() => { const f = document.querySelector(".scrubline-cmp2 iframe"); try { return !!(f && f.contentWindow.__scrublineReady && f.contentWindow.scrubline.state.layers.length); } catch { return false; } }), 60000);
+    const at = await sf.evaluate(() => new URL(document.querySelector(".scrubline-cmp2 iframe").src).searchParams.get("at"));
     assert.match(at, /^[0-9a-f]{40}$/); assert.notEqual(at, run(bare, "rev-parse", `refs/heads/${BRANCH}`), "the before side is an older commit");
+    // side by side (the new design): Before and After captions, the live picture inside "After", one clock, Esc closes
+    assert.deepEqual(await sf.$$eval(".scrubline-cmp2 figcaption .t-mono-label", (els) => els.map((e) => e.textContent)), ["Before", "After"]);
+    assert.ok(await sf.evaluate(() => !!document.querySelector("#scrubline-cmp-slot > #scrubline-frame")), "the live picture is the After side");
+    assert.ok(await sf.evaluate(() => { const a = document.querySelector("#scrubline-cmp-before").getBoundingClientRect(), b = document.getElementById("scrubline-frame").getBoundingClientRect();
+      return Math.abs(a.width - b.width) < 2 && Math.abs(a.height - b.height) < 2 && a.right <= b.left; }), "two full frames of the same size, before on the left");
+    await sf.evaluate(() => window.scrubline.seek(3.3));
+    await until("both sides on the same time", () => sf.evaluate(() => Math.abs(document.querySelector(".scrubline-cmp2 iframe").contentWindow.scrubline.state.cur - 3.3) < 0.01 && /00:03\.30/.test(document.getElementById("scrubline-cmp-tc").textContent)));
     await shot(pg, "6-5-compare");
+    await sf.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await until("compare closed, the picture back on the stage", () => sf.evaluate(() => !document.querySelector(".scrubline-cmp2") && document.getElementById("scrubline-frame").parentElement.id === "scrubline-stagewrap"));
     await c14.close();
     console.log("14 system states: couldn't save + Retry ✓ · App can't write → watch only, Comment locked ✓ · theme and Details from the bar ✓");
   }

@@ -158,9 +158,14 @@
   function fit() {
     if (FRAME_MODE) { S.k = 1; frame.style.width = S.fmt.width + "px"; frame.style.height = S.fmt.height + "px"; stage.style.transform = "none"; return; }
     const r = view.getBoundingClientRect(), padX = S.full ? 0 : 48, padY = S.full ? 0 : 28;
+    if (S.cmp && !S.full) {                                                  // two frames side by side, full frame each, captions above, a bar below
+      const narrow = r.width < 640;                                          // a narrow view stacks them (before above after)
+      const w = narrow ? r.width - 32 : (r.width - 48 - 16) / 2, h = narrow ? (r.height - 28 - 2 * 28 - 12 - 44) / 2 : r.height - 28 - 28 - 8 - 12 - 44;
+      S.k = Math.max(0.05, Math.min(w / S.fmt.width, h / S.fmt.height));
+    } else
     S.k = Math.max(0.05, Math.min((r.width - padX) / S.fmt.width, (r.height - padY) / S.fmt.height));
     frame.style.width = S.fmt.width * S.k + "px"; frame.style.height = S.fmt.height * S.k + "px"; stage.style.transform = `scale(${S.k})`;
-    if (S.cmp && S.cmp.frame) S.cmp.frame.style.transform = `scale(${S.k})`;
+    if (S.cmp && S.cmp.frame) { S.cmp.frame.style.transform = `scale(${S.k})`; const bx = S.cmp.frame.parentElement; bx.style.width = S.fmt.width * S.k + "px"; bx.style.height = S.fmt.height * S.k + "px"; }
     renderPins(); drawSel();
   }
 
@@ -335,6 +340,7 @@
     if (S.playing && audio.src) { if (S.cur < off) { if (!audio.paused) audio.pause(); } else if (audio.paused && !audio.ended) { try { audio.currentTime = S.cur - off; } catch {} audio.play().catch(() => {}); } }
     applyGain();
     if (S.cmp && S.cmp.win) try { S.cmp.win.scrubline.seek(S.cur); } catch {}
+    if (S.cmp) { const tc = $("scrubline-cmp-tc"); if (tc) tc.textContent = fmtTC(S.cur); }
     if (FRAME_MODE) return;
     ss.set("scrubline.t", S.cur.toFixed(3));
     $("scrubline-tc").textContent = fmtTC(S.cur);
@@ -724,7 +730,9 @@
     box.querySelectorAll("[data-reply-cancel]").forEach((b) => b.addEventListener("click", () => { S.replying = null; renderComments(); }));
     box.querySelectorAll("[data-reply-send]").forEach((b) => b.addEventListener("click", () => sendReply(b.dataset.replySend)));
     const rt = $("scrubline-reply-text"); if (rt) rt.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) sendReply(S.replying); if (e.key === "Escape") { S.replying = null; renderComments(); } });
-    box.querySelectorAll("[data-compare]").forEach((b) => b.addEventListener("click", () => { const c = S.comments.find((y) => y.id === b.dataset.compare), bf = beforeFor(c); if (c && bf) { openThread(c); startCompare(bf.ref, bf.label); } }));
+    box.querySelectorAll("[data-compare]").forEach((b) => b.addEventListener("click", () => { const c = S.comments.find((y) => y.id === b.dataset.compare), bf = beforeFor(c); if (c && bf) { openThread(c);
+      const rep = (c.replies || []).filter((r) => isClaude(r.author)).at(-1), ch = rep && Array.isArray(rep.change) ? rep.change.filter((x) => typeof x === "string") : [];
+      startCompare(bf.ref, bf.label, { context: `${isClaude(c.author) ? "Claude" : c.author || "A"}’s comment #${nOf(c)} was on this`, change: ch.join("; ") }); } }));
     if (S.full) renderFull();
   }
   async function sendReply(id) {
@@ -957,36 +965,62 @@
   function openDetails() { detailsFrom = document.activeElement; $("scrubline-details").hidden = false; $("scrubline-details-close").focus(); }
   function closeDetails() { $("scrubline-details").hidden = true; if (detailsFrom && detailsFrom.focus) detailsFrom.focus(); }
 
-  // ------------------------------------------------------------ before / after: an older commit in frame mode on top, wiped
+  // ------------------------------------------------------------ before / after (6.5): side by side, full frame each, one clock.
+  // "After" is the live picture itself (pins, playback and scrubbing keep working); "Before" is the older version in
+  // frame mode in an iframe of the same size, seeked with every frame of the master clock (see seek()).
   const compareAvailable = () => !STATIC && !!S.git;
-  function startCompare(before, label) {
+  /** before: a commit sha (or base branch); label: its name ("Round 2"); ctx: { context, change } for the captions. */
+  function startCompare(before, label, ctx = {}) {
     if (!before || !compareAvailable()) return;
-    stopCompare();
-    const box = document.createElement("div"); box.className = "scrubline-cmp";
-    const clip = document.createElement("div"); clip.className = "scrubline-cmp-clip";
-    const f = document.createElement("iframe"); f.title = "Before: " + label; f.setAttribute("aria-hidden", "true"); f.tabIndex = -1;
+    stopCompare(); closeCompose(); setCommenting(false);
+    const cr = currentRound(), head = S.git && S.git.head;
+    const afterName = cr ? `${cr.name} · latest` : "Latest";
+    const afterWho = head ? `${byClaude(head) ? "Claude" : esc(head.author || "")}${head.date ? ", " + esc(ago(head.date)) : ""}` : "";
+    const change = ctx.change || (cr && cr.what) || "";
+    const box = document.createElement("div"); box.className = "scrubline-cmp2"; box.setAttribute("aria-label", "Before and after, side by side");
+    box.innerHTML = `<div class="scrubline-cmp2__pair">
+        <figure class="scrubline-cmp2__fig"><figcaption><span class="t-mono-label c-2">Before</span><b class="t-body-s-strong">${esc(label)}</b>${ctx.context ? `<span class="t-caption c-3">${esc(ctx.context)}</span>` : ""}</figcaption>
+          <div class="sl-frame scrubline-cmp2__box" id="scrubline-cmp-before"><span class="scrubline-cmp2__note t-mono-label">Loading ${esc(label)}…</span></div></figure>
+        <figure class="scrubline-cmp2__fig is-after"><figcaption><span class="t-mono-label scrubline-cmp2__after">After</span><b class="t-body-s-strong">${esc(afterName)}</b>${afterWho ? `<span class="t-caption c-3">${afterWho}</span>` : ""}</figcaption>
+          <div class="scrubline-cmp2__slot" id="scrubline-cmp-slot"></div></figure>
+      </div>
+      <div class="scrubline-cmp2__bar">
+        <span class="t-caption c-2 scrubline-cmp2__sync">${icon("i-link")}Both play and scrub together · <span id="scrubline-cmp-tc">${fmtTC(S.cur)}</span></span>
+        ${change ? `<span class="t-caption c-2 scrubline-cmp2__what">What changed: <b class="c-1">${esc(change)}</b></span>` : ""}
+        <span class="scrubline-cmp2__acts"><span class="scrubline-menuwrap"><button class="sl-btn sl-btn--sm sl-btn--quiet" type="button" id="scrubline-cmp-with" aria-haspopup="true" aria-expanded="false">Compare with ${esc(label === "Main version" ? "the main version" : label.replace(/^Round/, "round"))}${icon("i-down")}</button>
+          <div class="sl-menu scrubline-cmp2__menu" id="scrubline-cmp-menu" role="menu" hidden></div></span>
+          <button class="sl-btn sl-btn--sm" type="button" id="scrubline-cmp-close">${icon("i-x")}Close compare <span class="sl-kbd">Esc</span></button></span>
+      </div>`;
+    const f = document.createElement("iframe"); f.title = "Before: " + label; f.tabIndex = -1;
     const u = new URL(location.href); u.search = ""; u.hash = "";
     for (const k of ["broker"]) if (qs.get(k)) u.searchParams.set(k, qs.get(k));
     u.searchParams.set("frame", "1"); u.searchParams.set("at", before); u.searchParams.set("format", S.fmt.id); u.searchParams.set("t", S.cur.toFixed(3));
-    f.src = u.href; f.style.width = S.fmt.width + "px"; f.style.height = S.fmt.height + "px"; f.style.transform = `scale(${S.k})`;
-    clip.appendChild(f); box.appendChild(clip);
-    const cr = currentRound();
-    box.insertAdjacentHTML("beforeend", `<span class="sl-chip sl-chip--solid scrubline-cmp-l">BEFORE · ${esc(label.toUpperCase())}</span><span class="sl-chip sl-chip--solid scrubline-cmp-r">AFTER · ${esc(cr ? "ROUND " + cr.n : "NOW")}</span>
-      <button type="button" class="scrubline-cmp-h" role="slider" aria-label="Drag to compare: before on the left, after on the right" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">${icon("i-fit")}</button>
-      <span class="scrubline-cmp-note sl-chip sl-chip--solid">Loading ${esc(label)}…</span>`);
-    frame.appendChild(box);
-    S.cmp = { box, clip, frame: f, at: 0.5, win: null, label };
-    const hd = box.querySelector(".scrubline-cmp-h"), note = box.querySelector(".scrubline-cmp-note");
-    const set = (p) => { S.cmp.at = clamp(p, 0.02, 0.98); clip.style.width = S.cmp.at * 100 + "%"; hd.style.left = S.cmp.at * 100 + "%"; hd.setAttribute("aria-valuenow", Math.round(S.cmp.at * 100)); };
-    set(0.5);
+    f.src = u.href; f.style.width = S.fmt.width + "px"; f.style.height = S.fmt.height + "px";
+    view.appendChild(box);
+    const bx = box.querySelector("#scrubline-cmp-before"); bx.appendChild(f);
+    box.querySelector("#scrubline-cmp-slot").appendChild(frame);              // the live picture becomes "After"
+    root.classList.add("is-comparing");
+    S.cmp = { box, frame: f, win: null, label, before };
+    const note = box.querySelector(".scrubline-cmp2__note");
     f.addEventListener("load", () => { const cmp = S.cmp; const poll = setInterval(() => { try { if (!S.cmp || S.cmp !== cmp) return clearInterval(poll); if (f.contentWindow.__scrublineReady) { clearInterval(poll); cmp.win = f.contentWindow; note.hidden = true; f.contentWindow.scrubline.seek(S.cur); } } catch { clearInterval(poll); note.textContent = "Couldn't load " + label; } }, 150); setTimeout(() => clearInterval(poll), 90000); });
-    hd.addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); hd.setPointerCapture(e.pointerId); const mv = (ev) => { const r = frame.getBoundingClientRect(); set((ev.clientX - r.left) / r.width); }; hd.addEventListener("pointermove", mv); hd.addEventListener("pointerup", () => hd.removeEventListener("pointermove", mv), { once: true }); });
-    hd.addEventListener("keydown", (e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); e.stopPropagation(); set(S.cmp.at + (e.key === "ArrowRight" ? 0.05 : -0.05)); } });
-    hd.addEventListener("click", (e) => e.stopPropagation());
+    // "Compare with …": the other versions (checkpoints before the latest, and the main version locally)
+    const menu = box.querySelector("#scrubline-cmp-menu"), withBtn = box.querySelector("#scrubline-cmp-with");
+    const opts = rounds(S.git).filter((r) => r.cp && r.sha && r.sha !== (head && head.sha)).map((r) => ({ ref: r.sha, label: r.name, what: r.what }));
+    if (!HOSTED() && S.git.base) opts.unshift({ ref: S.git.base, label: "Main version", what: "" });
+    menu.innerHTML = opts.length ? opts.map((o, i) => `<button type="button" role="menuitemradio" aria-checked="${o.ref === before}" data-i="${i}"><b>${esc(o.label)}</b>${o.what ? `<span class="t-caption c-3">${esc(o.what)}</span>` : ""}</button>`).join("") : `<p class="t-caption c-3">No other versions yet.</p>`;
+    withBtn.addEventListener("click", (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; withBtn.setAttribute("aria-expanded", String(!menu.hidden)); });
+    menu.addEventListener("click", (e) => { const b = e.target.closest("[data-i]"); if (!b) return; const o = opts[+b.dataset.i]; startCompare(o.ref, o.label, o.ref === before ? ctx : {}); });
+    document.addEventListener("click", S.cmp.away = (e) => { if (!e.target.closest(".scrubline-cmp2__acts")) { menu.hidden = true; withBtn.setAttribute("aria-expanded", "false"); } });
+    box.querySelector("#scrubline-cmp-close").addEventListener("click", stopCompare);
     const b = $("scrubline-compare-btn"); b.hidden = false; b.setAttribute("aria-pressed", "true"); b.innerHTML = `${icon("i-split")}Comparing with ${esc(label)}`;
-    hd.focus();
+    fit(); setTimeout(fit, 30);
   }
-  function stopCompare() { if (!S.cmp) return; S.cmp.box.remove(); S.cmp = null; syncCompareBtn(); }
+  function stopCompare() {
+    if (!S.cmp) return;
+    document.removeEventListener("click", S.cmp.away);
+    view.prepend(frame);                                                     // the live picture goes back to the stage
+    S.cmp.box.remove(); S.cmp = null; root.classList.remove("is-comparing"); syncCompareBtn(); fit();
+  }
   function syncCompareBtn() {
     const b = $("scrubline-compare-btn"); if (S.cmp) return;
     b.hidden = !(compareAvailable() && rounds(S.git).some((r) => r.cp)); b.setAttribute("aria-pressed", "false"); b.innerHTML = `${icon("i-split")}Compare`;
