@@ -43,7 +43,7 @@
 
   const H = { hello: null, loaded: null, seen: null, paths: new Map() };
   const UI = new Set(["theme", "details", "versions", "access", "preview"]), uiQueue = [];
-  const toStudio = (m) => { const ev = { event: m.event }; for (const k of ["theme", "round", "comment", "edit", "why", "login"]) if (k in m && (m[k] === null || ["string", "number", "boolean"].includes(typeof m[k]))) ev[k] = m[k];
+  const toStudio = (m) => { const ev = { event: m.event }; for (const k of ["theme", "round", "comment", "edit", "finish", "why", "login"]) if (k in m && (m[k] === null || ["string", "number", "boolean"].includes(typeof m[k]))) ev[k] = m[k];
     window.scrublineHost ? window.scrublineHost(ev) : uiQueue.push(ev); };
   listeners.add((m) => { if (UI.has(m.event)) toStudio(m); });
   const inProject = (f) => (H.hello.project ? H.hello.project + "/" + f : f);
@@ -172,6 +172,7 @@
     window.SCRUBLINE_API = api; window.SCRUBLINE_LIVE = live;
     window.scrublineHosted = { owner: H.hello.owner, name: H.hello.name, branch: H.hello.branch, project: H.hello.project, sha: () => H.loaded };
     window.scrublineHosted.share = () => rpc("share").catch(() => {});
+    window.scrublineHosted.finish = () => rpc("round.finish");               // opens the broker's own "Approve and close" dialog
     const s = document.createElement("script"); s.src = HERE + "app.js";
     s.onload = () => { if (NESTED) return; toStudio({ event: "theme", theme: H.hello.theme }); if (H.hello.access) toStudio({ event: "access", ...H.hello.access }); for (const ev of uiQueue.splice(0)) window.scrublineHost(ev); };
     document.body.appendChild(s);

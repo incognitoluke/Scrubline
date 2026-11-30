@@ -35,6 +35,11 @@
 //  15. the studio's panels: a side panel collapses to a rail and comes back, the timeline to its transport (by its key);
 //      dragging an edge resizes (the picture refits, the timeline re-renders); a drag past the minimum snaps it shut;
 //      the keyboard steps a focused edge; the sizes are remembered across a reload; a double-click resets
+//  16. review rounds: the open round is preselected (last change, open notes, who); a new round is named for its purpose,
+//      after a one-line "there's already an open round"; two reviewers land on the same round; "Clean up merged rounds"
+//      deletes only fully merged scrubline/* branches (never claude/* or main; one that gets a commit meanwhile is kept);
+//      older rounds tucked away on the repository page; "Approve and close this round": a pull request merged on GitHub,
+//      then closed; a round that doesn't merge cleanly is kept; Merge now through the merge API (no pull-request access)
 //
 //   npm run test:github  [-- screenshot.png]      (SCRUBLINE_SHOTS=<dir> also saves the dashboard's and sign-in views)
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -104,7 +109,8 @@ for (const [k, v] of [["user.email", "claude@example.com"], ["user.name", "Claud
 run(film, "switch", "-q", "-c", "claude/session");
 
 // fake GitHub; the hosted studio built with a GitHub App configured; the local "Vercel"
-const gh = await fakeGitHub({ owner: "example", repos: { film: bare, empty: emptyBare, lab: labBare, ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((i) => ["demo-" + i, emptyBare])) } });
+const REPOS = { film: bare, empty: emptyBare, lab: labBare, ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((i) => ["demo-" + i, emptyBare])) };   // section 16 adds "rounds" later
+const gh = await fakeGitHub({ owner: "example", repos: REPOS });
 const site = path.join(tmp, "site");
 execFileSync(process.execPath, [path.join(ROOT, "tools", "stage_hosted.mjs"), site], { env: { ...process.env, GITHUB_APP_CLIENT_ID: CLIENT.id, GITHUB_APP_SLUG: CLIENT.slug } });
 const srv = await hostedServer({ site, github: { api: gh.url, raw: gh.raw }, env: {
@@ -459,30 +465,41 @@ try {
     assert.equal(await p9.textContent(".d-vid .d-where b"), "Only in the main version.");
     assert.equal(await p9.textContent("#d-repo-sub"), "1 video, found in 1 place");
     await shot(p9, "3-project");
-    // 3.2 where the notes go: a new review round (recommended), the session branches in plain words (escaped), the main version
+    // 3.2 where the notes go: the open review round (Claude's session, scrubline/review-film, has notes on video/) is
+    // preselected and recommended; a new round, Claude's working copies and the main version are under "More options"
     const a4 = apiCalls().length;
     await p9.click(".d-vid .d-choose");
     await p9.waitForSelector("#d-open");
     console.log(`  round view ${apiCalls().length - a4} API calls`);
     const titles = await p9.locator(".d-choice b").allTextContents(), techs = await p9.locator(".d-choice .t-mono").allTextContents();
-    assert.equal(titles[0], "Start a new review round"); assert.equal(techs[0], "new branch scrubline/video from main");
+    assert.equal(titles[0], "Continue review round"); assert.equal(techs[0], "scrubline/review-film");
+    assert.equal(await p9.locator('input[name="d-branch"]:checked').getAttribute("value"), "scrubline/review-film", "the open round is preselected");
+    assert.match(await p9.textContent(".d-choice:has(input[value='scrubline/review-film'])"), /Recommended/);
+    assert.match(await p9.textContent(".d-choice:has(input[value='scrubline/review-film'])"), /Last change .*\d+ open notes? from /);
+    assert.ok(!(await p9.isVisible(".d-choice:has(input[value='__review__'])")), "a new round is under More options");
+    await p9.click("#d-more summary");
+    assert.equal(await p9.textContent(".d-choice:has(input[value='__review__']) .t-mono"), "new branch scrubline/video from main");
+    assert.ok(!(await p9.textContent(".d-choice:has(input[value='__review__'])")).includes("Recommended"));
     assert.equal(titles.at(-1), "Main version"); assert.equal(techs.at(-1), "main");
-    assert.ok(techs.includes("scrubline/review-film") && techs.includes("claude/<b>x</b>"), "session branches: " + techs.join(" | "));
+    assert.ok(techs.includes("claude/<b>x</b>"), "session branches: " + techs.join(" | "));
     assert.equal(titles[techs.indexOf("claude/<b>x</b>")], "Claude’s working copy");
     assert.ok(!(await p9.innerHTML("#d-open")).includes("<b>x</b>"), "a branch name is text, not markup");
-    assert.equal(await p9.locator('input[name="d-branch"]:checked').getAttribute("value"), "__review__");
-    assert.match(await p9.textContent(".d-choice:has(input[value='scrubline/review-film'])"), /Updated/);
     await shot(p9, "3-round");
-    // 3.3 the main version asks first; "Start a review round instead" goes back to the round
+    // 3.3 the main version asks first; "Continue the review round instead" goes back to the open round
     await p9.click(".d-choice:has(input[value='main'])"); await p9.click("#d-open-go");
     await p9.waitForSelector(".sl-dialog[role=alertdialog]");
     assert.equal(await p9.textContent("#d-mw-h"), "Edit the main version directly?");
     assert.match(await p9.textContent(".sl-dialog"), /committed to main in example\/film/);
     await shot(p9, "3-mainwarn");
     await p9.click("#d-mw-review");
-    assert.ok(!(await p9.isVisible(".sl-dialog"))); assert.equal(await p9.locator('input[name="d-branch"]:checked').getAttribute("value"), "__review__");
-    // open: creates scrubline/video from main and opens the studio on it
-    await p9.click("#d-open-go");
+    assert.ok(!(await p9.isVisible(".sl-dialog"))); assert.equal(await p9.locator('input[name="d-branch"]:checked').getAttribute("value"), "scrubline/review-film");
+    // a new round anyway: it says there's an open one first; then it creates scrubline/video from main and opens the studio on it
+    await p9.click(".d-choice:has(input[value='__review__'])"); await p9.click("#d-open-go");
+    await p9.waitForSelector("#d-another-p");
+    assert.match(await p9.textContent("#d-another-p"), /^There’s already an open round from .+ with (\d+ open notes?|no notes yet)\. Continue that one instead\?$/);
+    assert.ok(!gh.requests.slice(-3).some((r) => r.method === "POST"), "nothing is created before the answer");
+    await shot(p9, "3-another");
+    await p9.click("#d-another-new");
     await p9.waitForURL((u) => u.searchParams.get("branch") === "scrubline/video", { timeout: 20000 });
     assert.equal(run(bare, "rev-parse", "refs/heads/scrubline/video"), mainSha, "the review round starts at main");
     assert.ok(gh.requests.some((r) => r.method === "POST" && r.path.endsWith("/git/refs") && r.status === 201));
@@ -558,8 +575,13 @@ try {
     assert.ok(gh.requests.some((r) => r.path.startsWith("/user/repos")));
     await q.click(".d-footer .d-openname"); await q.fill("#d-other-input", "example/film"); await q.click("#d-other button");
     await q.waitForSelector(".d-vid"); await q.click(".d-vid .d-choose"); await q.waitForSelector("#d-open");
-    assert.equal(await q.textContent(".d-choice:has(input[value='scrubline/video']) b"), "Continue review round");
-    assert.equal(await q.textContent(".d-choice .t-mono"), "new branch scrubline/video-2 from main", "a new round gets the next free name");
+    assert.equal(await q.textContent(".d-choice b"), "Continue review round", "an open round is continued by default");
+    assert.equal(await q.textContent(".d-choice:has(input[value='scrubline/video']) b"), "Review round", "the other open round is listed");
+    await q.click("#d-more summary");
+    const today = new Date().toISOString().slice(0, 10);
+    assert.equal(await q.textContent("#d-newname"), `scrubline/video-${today}`, "a new round without a purpose is named by the date, not -2");
+    await q.fill("#d-purpose", "Legal pass!"); assert.equal(await q.textContent("#d-newname"), "scrubline/video-legal-pass", "a purpose names the round");
+    assert.equal(await q.locator('input[name="d-branch"]:checked').getAttribute("value"), "__review__", "typing a purpose picks the new round");
     const posts = gh.requests.filter((r) => r.method === "POST").length;
     await q.click(".d-choice:has(input[value='scrubline/video'])"); await q.click("#d-open-go");
     await q.waitForURL((u) => u.searchParams.get("branch") === "scrubline/video", { timeout: 20000 }); await loaded(q);
@@ -807,6 +829,9 @@ try {
     await p12.click('.d-proj:has(code:text-is("video/")) a.d-place:has-text("claude/video-abc")');
     await p12.waitForSelector("#d-open");
     assert.match(await p12.textContent(".d-choice"), /Start a new review round[\s\S]*new branch scrubline\/video from claude\/video-abc/);
+    assert.equal(await p12.locator('input[name="d-branch"]:checked').getAttribute("value"), "__review__", "no open round: a new one is the default");
+    assert.match(await p12.textContent(".d-choice:has(input[value='__review__'])"), /Recommended/);
+    assert.ok(!(await p12.locator("#d-more").count()), "and nothing is tucked under More options");
     assert.ok(!(await p12.locator('input[value="main"]').count()), "the main version doesn't have the video, so it isn't offered");
     await p12.click('.d-choice:has(input[value="claude/video-abc"])'); await p12.click("#d-open-go");
     await p12.waitForSelector(".sl-dialog[role=alertdialog]");
@@ -1002,6 +1027,126 @@ try {
     console.log("15 panels: collapse to a rail and back ✓ · the timeline to its transport (\\) ✓ · drag resizes, the picture refits, the timeline re-renders ✓ · keys ✓ · remembered across a reload ✓");
   }
 
+
+  // ------------------------------------------------------------------ 16. review rounds: continue by default, a new round on purpose, finish, clean up
+  {
+    // a repository whose video has a history of rounds: two numbered ones merged long ago (as on incognitoluke/Scrubline),
+    // one with notes (2 open, from sam and priya), one untouched for two months, one that can't merge, a merged round for
+    // another folder, and a merged Claude working copy (never a round, never deleted)
+    const seedR = path.join(tmp, "rounds-seed"), bareR = path.join(tmp, "rounds.git");
+    const ago = (days) => new Date(Date.now() - days * 864e5).toISOString();
+    const at = (iso) => ({ ...process.env, GIT_AUTHOR_DATE: iso, GIT_COMMITTER_DATE: iso });
+    const commitR = (msg, iso) => execFileSync("git", ["-c", "user.email=d@x", "-c", "user.name=D", "commit", "-q", "-m", msg], { cwd: seedR, env: at(iso) });
+    const write = (f, v) => { fs.mkdirSync(path.dirname(path.join(seedR, f)), { recursive: true }); fs.writeFileSync(path.join(seedR, f), v); run(seedR, "add", "-A"); };
+    fs.cpSync(path.join(ROOT, "examples", "northstar-launch"), path.join(seedR, "video"), { recursive: true });
+    run(tmp, "init", "-q", "-b", "main", seedR); run(seedR, "add", "-A"); commitR("The film", ago(12));
+    for (const b of ["scrubline/video-2", "scrubline/video-3", "scrubline/elsewhere-merged", "claude/merged"]) run(seedR, "branch", b);
+    const note = (id, n, author, status, text) => ({ id, n, t: 2 + n, format: "landscape", scene: null, x: 400 + 50 * n, y: 300, target: null, text, author, status, created: ago(0.2), replies: [] });
+    run(seedR, "switch", "-q", "-c", "scrubline/video-client-cut");
+    write("video/.scrubline/comments.json", JSON.stringify([note("c1", 1, "sam", "open", "Logo bigger"), note("c2", 2, "priya", "open", "Warmer grade"), note("c3", 3, "sam", "resolved", "Typo")], null, 2) + "\n");
+    commitR("Scrubline: comment at 4.00s", ago(0.1));
+    run(seedR, "switch", "-q", "-c", "scrubline/video-spring", "main"); write("video/SPRING.md", "spring idea\n"); commitR("Spring idea", ago(60));
+    run(seedR, "switch", "-q", "-c", "scrubline/video-conflict", "main"); write("video/NOTES.md", "the round's notes\n"); commitR("Round notes", ago(1));
+    run(seedR, "switch", "-q", "main"); write("video/NOTES.md", "main's notes\n"); commitR("Notes on main", ago(11));   // main moves on: -2, -3 and the others are merged
+    run(tmp, "clone", "-q", "--bare", "--no-local", seedR, bareR);
+    for (const l of run(seedR, "for-each-ref", "--format=%(refname:short)", "refs/heads").split("\n")) run(bareR, "branch", "-f", l, run(seedR, "rev-parse", l));
+    REPOS.rounds = bareR;
+    const refs = () => run(bareR, "for-each-ref", "--format=%(refname:short)", "refs/heads").split("\n").sort();
+    const shaR = (b) => run(bareR, "rev-parse", "refs/heads/" + b);
+    const DASHR = `${srv.broker}/?` + TEST("").slice(1);
+    const PICK = DASHR + "#repo=example/rounds&project=video";
+    const signed = async (name) => { const c = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+      await c.addInitScript(([b, t]) => { if (location.origin === b) try { localStorage.setItem("scrubline.auth", JSON.stringify({ kind: "pat", access: t })); } catch {} }, [srv.broker, "github_pat_" + name]); return c; };
+    const checked = (pg) => pg.locator('input[name="d-branch"]:checked').getAttribute("value");
+
+    // 1. the open round is preselected and recommended, with its last change, open notes and who wrote them
+    const c16 = await signed("rounds"); const r = await studio(c16, PICK);
+    await r.waitForSelector("#d-open");
+    assert.equal(await checked(r), "scrubline/video-client-cut", "the open round is preselected");
+    const rec = await r.textContent(".d-choice:has(input[value='scrubline/video-client-cut'])");
+    assert.match(rec, /^\s*Continue review round/); assert.match(rec, /Recommended/); assert.match(rec, /Last change .*“Scrubline: comment at 4\.00s”/); assert.match(rec, /2 open notes from sam, priya\./);
+    assert.match(await r.textContent(".d-choice:has(input[value='scrubline/video-conflict'])"), /^\s*Review round/, "another open round is listed too");
+    assert.ok(!(await r.isVisible(".d-choice:has(input[value='__review__'])")), "a new round is under More options");
+    assert.equal((await r.textContent("#d-older summary")).trim(), "3 older rounds", "-2, -3 (merged) and spring (two months) are tucked away");
+    assert.ok(!(await r.isVisible(".d-choice:has(input[value='scrubline/video-2'])")));
+    if (process.env.SCRUBLINE_SHOTS) { await r.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, "16-picker-after.png"), fullPage: true });
+      await r.click("#d-more summary"); await r.click("#d-older summary"); await r.fill("#d-purpose", "Legal pass"); await r.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, "16-picker-after-open.png"), fullPage: true }); await r.reload(); await r.waitForSelector("#d-open"); }
+    // (with no open round, "Start a new review round" is the default: section 12, the lab repo)
+    // 2. a new round on purpose: named for its purpose, and it says first that there's an open round
+    await r.click("#d-more summary"); await r.fill("#d-purpose", "Legal pass");
+    assert.equal(await r.textContent("#d-newname"), "scrubline/video-legal-pass");
+    const posts0 = gh.requests.filter((x) => x.method === "POST").length;
+    await r.click("#d-open-go"); await r.waitForSelector("#d-another-p");
+    assert.match(await r.textContent("#d-another-p"), /^There’s already an open round from .+ with 2 open notes\. Continue that one instead\?$/);
+    assert.equal(gh.requests.filter((x) => x.method === "POST").length, posts0, "nothing created before the answer");
+    await r.click("#d-another-new");
+    await r.waitForURL((u) => u.searchParams.get("branch") === "scrubline/video-legal-pass", { timeout: 20000 });
+    assert.equal(shaR("scrubline/video-legal-pass"), shaR("main"), "the new round starts where the video is");
+    // 3. two reviewers opening the same video land on the same round
+    const [ca, cb] = [await signed("ann"), await signed("bob")];
+    const [ra, rb] = [await studio(ca, PICK), await studio(cb, PICK)];
+    await Promise.all([ra.waitForSelector("#d-open"), rb.waitForSelector("#d-open")]);
+    assert.equal(await checked(ra), await checked(rb)); assert.equal(await checked(ra), "scrubline/video-client-cut");
+    await Promise.all([ra.click("#d-open-go"), rb.click("#d-open-go")]);
+    await Promise.all([ra, rb].map((pg) => pg.waitForURL((u) => u.searchParams.get("branch") === "scrubline/video-client-cut", { timeout: 20000 })));
+    await ca.close(); await cb.close();
+    // 4. clean up: exactly the fully merged scrubline/* branches; one that gets a commit meanwhile is kept
+    await r.goto(PICK); await r.waitForSelector("#d-open"); await r.click("#d-older summary"); await r.click("#d-cleanup");
+    await r.waitForSelector("#d-clean-list");
+    assert.deepEqual((await r.locator("#d-clean-list .t-mono").allTextContents()).sort(), ["scrubline/elsewhere-merged", "scrubline/video-2", "scrubline/video-3"]);
+    if (process.env.SCRUBLINE_SHOTS) await r.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, "16-cleanup.png") });
+    { const w = path.join(tmp, "race"); run(tmp, "clone", "-q", bareR, w); run(w, "switch", "-q", "scrubline/video-3"); fs.writeFileSync(path.join(w, "video", "LATE.md"), "late\n");
+      run(w, "add", "-A"); execFileSync("git", ["-c", "user.email=d@x", "-c", "user.name=D", "commit", "-qm", "A late note"], { cwd: w }); run(w, "push", "-q", "origin", "scrubline/video-3"); }
+    await r.click("#d-clean-go"); await r.waitForSelector("#d-clean-done");
+    assert.match(await r.textContent("#d-clean-list"), /scrubline\/video-3\s*kept: it has changes that aren’t merged/);
+    assert.deepEqual(refs(), ["claude/merged", "main", "scrubline/video-3", "scrubline/video-client-cut", "scrubline/video-conflict", "scrubline/video-legal-pass", "scrubline/video-spring"],
+      "only the fully merged rounds were deleted: never claude/*, never main, never a round with unmerged commits");
+    assert.ok(gh.requests.filter((x) => x.method === "DELETE").every((x) => /\/git\/refs\/heads\/scrubline\//.test(decodeURIComponent(x.path))));
+    await r.click("#d-clean-done");
+    // the repository page: older rounds behind "N older rounds", and the clean-up for writers
+    await r.goto(DASHR + "#repo=example/rounds"); await r.waitForSelector(".d-vid"); await r.click("#d-scan-more");
+    await until("the older rounds tucked away", async () => /^\d+ older rounds?$/.test(((await r.textContent(".d-olderplaces summary").catch(() => "")) || "").trim()));
+    assert.ok(!(await r.isVisible(".d-place:has-text('scrubline/video-spring')")), "a round untouched for two months is behind the disclosure");
+    // 5. finish a round from the studio: ask for approval (a pull request), merged on GitHub, then the round is closed
+    const sLink = (b) => TEST(`${srv.broker}/?repo=example/rounds&branch=${encodeURIComponent(b)}&project=video`);
+    await r.goto(sLink("scrubline/video-client-cut")); let sf = await loaded(r);
+    await sf.click("#scrubline-tab-versions"); await sf.waitForSelector("[data-finish]");
+    assert.match(await sf.textContent(".scrubline-finish"), /Done reviewing\?/);
+    await sf.click("[data-finish]"); await r.waitForSelector("#b-fin-go");
+    assert.match(await r.textContent("#b-finish"), /1 change in this round .* isn’t in the main version yet/);
+    if (process.env.SCRUBLINE_SHOTS) await r.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, "16-finish.png") });
+    await r.check('#b-finish input[value="ask"]'); assert.equal(await r.textContent("#b-fin-go"), "Ask for approval");
+    await r.click("#b-fin-go"); await r.waitForSelector("#b-fin-h:has-text('Approval asked')");
+    assert.equal(gh.pulls.length, 1); assert.deepEqual([gh.pulls[0].head, gh.pulls[0].base, gh.pulls[0].state], ["scrubline/video-client-cut", "main", "open"]);
+    assert.ok(refs().includes("scrubline/video-client-cut"), "asking for approval doesn't close the round");
+    await r.click("#b-finish [data-cancel]");
+    const merged = await fetch(`${gh.url}/repos/example/rounds/pulls/1/merge`, { method: "PUT", headers: { Authorization: "Bearer test-token" }, body: "{}" });
+    assert.equal(merged.status, 200, "merged on GitHub");
+    await sf.click("[data-finish]"); await r.waitForSelector(".b-closed");            // merged: the round closes when the dialog opens
+    assert.ok(!refs().includes("scrubline/video-client-cut"), "the merged round's branch is deleted");
+    assert.ok(run(bareR, "ls-tree", "-r", "--name-only", "main").split("\n").includes("video/.scrubline/comments.json"), "its notes are in main");
+    // 6. merge now on a round that doesn't merge cleanly: nothing changes, the round stays
+    const main6 = shaR("main");
+    await r.goto(sLink("scrubline/video-conflict")); sf = await loaded(r);
+    await sf.click("#scrubline-tab-versions"); await sf.click("[data-finish]"); await r.waitForSelector("#b-fin-go"); await r.click("#b-fin-go");
+    await r.waitForSelector("#b-fin-h:has-text('doesn’t merge cleanly')");
+    assert.equal(shaR("main"), main6, "main unchanged"); assert.ok(refs().includes("scrubline/video-conflict"), "an unmerged round is never deleted");
+    await r.click("#b-finish [data-cancel]");
+    // 7. merge now, from the Details drawer, on an App without pull-request access (GitHub's merge API): merged and closed
+    { const w = path.join(tmp, "legal"); run(tmp, "clone", "-q", bareR, w); run(w, "switch", "-q", "scrubline/video-legal-pass"); fs.writeFileSync(path.join(w, "video", "LEGAL.md"), "approved claims\n");
+      run(w, "add", "-A"); execFileSync("git", ["-c", "user.email=d@x", "-c", "user.name=D", "commit", "-qm", "Legal pass"], { cwd: w }); run(w, "push", "-q", "origin", "scrubline/video-legal-pass"); }
+    gh.setNoPulls(true);
+    await r.goto(sLink("scrubline/video-legal-pass")); sf = await loaded(r);
+    await r.click("#b-details"); await sf.waitForSelector("#scrubline-gitp [data-finish]");
+    assert.match(await sf.textContent("#scrubline-gitp .scrubline-finish"), /DELETE \/git\/refs\/heads\//);
+    await sf.click("#scrubline-gitp [data-finish]"); await r.waitForSelector("#b-fin-go");
+    await r.click("#b-fin-go"); await r.waitForSelector(".b-closed");
+    gh.setNoPulls(false);
+    assert.ok(!refs().includes("scrubline/video-legal-pass")); assert.ok(run(bareR, "ls-tree", "-r", "--name-only", "main").split("\n").includes("video/LEGAL.md"));
+    assert.ok(gh.requests.some((x) => x.method === "POST" && x.path.endsWith("/merges") && x.status === 201), "merged through the merge API");
+    await c16.close();
+    console.log("16 rounds: open round preselected (notes, who) ✓ · new round named for its purpose, after the one-line warning ✓ · two reviewers, one round ✓ · clean-up: only merged scrubline/* (a late commit kept) ✓ · older rounds tucked away ✓ · finish: pull request, merged on GitHub, closed ✓ · conflict kept ✓ · merge now via the merge API, closed ✓");
+  }
   assert.deepEqual(errors, [], "no page errors");
   const bad = await client.callTool({ name: "scrubline_open", arguments: { repo: (() => { const d = path.join(tmp, "lonely"); fs.cpSync(path.join(ROOT, "examples", "northstar-launch"), d, { recursive: true }); run(d, "init", "-q"); return d; })(), mode: "github" } });
   assert.ok(bad.isError && /GitHub/.test(bad.content[0].text));

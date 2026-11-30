@@ -215,6 +215,47 @@ export async function installMergeDriver(root, project, driverPath) {
   if (add.length) fs.appendFileSync(f, (have && !have.endsWith("\n") ? "\n" : "") + add.join("\n") + "\n");
 }
 
+// ---- review rounds: the scrubline/* branches for one project (docs/github-mode.md, "Review rounds"). Read-only.
+
+export const ROUND_STALE_DAYS = 30;
+/** The round name the dashboard gives a new round: scrubline/<project>-<slug of the purpose>, else -<date>. */
+export function roundName(prefix, purpose, taken = [], today = new Date().toISOString().slice(0, 10)) {
+  const p = String(purpose || "").trim() ? slug(purpose) : "";
+  let name = p ? `${prefix}-${p}` : taken.includes(prefix) ? `${prefix}-${today}` : prefix;
+  if (taken.includes(name) && p) name = `${name}-${today}`;
+  return name;
+}
+
+/**
+ * The project's review rounds in this clone: scrubline/* branches named for it (`prefix`, or `prefix-…`) or with commits
+ * in its folder (`scope`). Each: { name, ahead, behind, last: { date, subject, author }, status } where status is
+ * "finished" (fully merged into `base`: nothing ahead, and `base` has moved past it), "stale" (no change for 30 days),
+ * or "open". Local branches win over origin's of the same name. Nothing is fetched or written.
+ */
+export async function reviewRounds(root, { base, scope, prefix }) {
+  const baseRef = (await git(root, ["rev-parse", "--verify", "--quiet", "refs/heads/" + base], { allowFail: true })) ? "refs/heads/" + base
+    : (await git(root, ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/" + base], { allowFail: true })) ? "refs/remotes/origin/" + base : null;
+  if (!baseRef) return [];
+  const out = await git(root, ["for-each-ref", "--format=%(refname)%00%(committerdate:iso-strict)%00%(subject)%00%(authorname)",
+    "refs/heads/scrubline/", "refs/remotes/origin/scrubline/"], { allowFail: true });
+  const seen = new Map();
+  for (const line of (out || "").split("\n").filter(Boolean)) {
+    const [ref, date, subject, author] = line.split("\0");
+    const name = ref.replace(/^refs\/(heads|remotes\/origin)\//, "");
+    if (!seen.has(name)) seen.set(name, { name, ref, last: { date, subject, author } });
+  }
+  const rounds = [];
+  for (const r of seen.values()) {
+    const [ahead, behind] = await Promise.all([`${baseRef}..${r.ref}`, `${r.ref}..${baseRef}`].map(async (x) => +(await git(root, ["rev-list", "--count", x], { allowFail: true }) || 0)));
+    const named = r.name === prefix || r.name.startsWith(prefix + "-");
+    const touches = ahead > 0 && (!scope || scope === "." || !!(await git(root, ["diff", "--name-only", `${baseRef}...${r.ref}`, "--", scope], { allowFail: true })));
+    if (!named && !touches) continue;
+    const old = Date.now() - new Date(r.last.date) > ROUND_STALE_DAYS * 86400000;
+    rounds.push({ name: r.name, ahead, behind, last: r.last, status: ahead === 0 && behind > 0 ? "finished" : old ? "stale" : "open" });
+  }
+  return rounds.sort((a, b) => String(b.last.date).localeCompare(String(a.last.date)));
+}
+
 /** Changes in the working tree outside `scope` (a folder): Scrubline leaves those alone. */
 export async function changedOutside(root, scope) {
   if (!scope || scope === ".") return [];

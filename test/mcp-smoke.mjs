@@ -56,7 +56,26 @@ try {
     assert.ok(r.isError && /only edits its own branches/.test(r.content[0].text), `branch ${bad} is refused`);
   }
   assert.equal(sh("branch", "--show-current"), "main", "a refused open doesn't touch the working tree");
-  const open = json(await call("scrubline_open", { repo, open_browser: false }));
+  // review rounds that already exist: a numbered one that's been merged, one with a purpose and commits in the video,
+  // one untouched for two months, and one that's about another folder
+  const commitOn = (b, file, msg, date) => { sh("switch", "-q", "-c", b, "main"); fs.writeFileSync(path.join(repo, file), msg + "\n"); sh("add", "-A");
+    execFileSync("git", ["commit", "-qm", msg], { cwd: repo, env: { ...process.env, ...(date ? { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : {}) } }); sh("switch", "-q", "main"); };
+  sh("branch", "scrubline/video-2");                                     // at main, then main moves on: fully merged
+  fs.writeFileSync(path.join(repo, "app", "NOTES.md"), "release notes\n"); sh("add", "-A"); sh("commit", "-qm", "Product work on main");
+  commitOn("scrubline/video-client-cut", "video/NOTES.md", "Client cut notes");
+  commitOn("scrubline/video-spring", "video/SPRING.md", "Spring idea", "2026-01-02T12:00:00Z");
+  commitOn("scrubline/app-docs", "app/DOCS.md", "Not the video");
+  const branchesBefore = sh("for-each-ref", "--format=%(refname)", "refs/heads").split("\n");
+  let open = json(await call("scrubline_open", { repo, open_browser: false }));
+  assert.equal(open.branch.name, "scrubline/video", "it resumes scrubline/<project>, never a numbered or new round");
+  assert.deepEqual(sh("for-each-ref", "--format=%(refname)", "refs/heads").split("\n").filter((b) => !branchesBefore.includes(b)), ["refs/heads/scrubline/video"], "only scrubline/video was made");
+  assert.deepEqual(open.other_review_rounds.other_open.map((r) => r.branch), ["scrubline/video-client-cut"], "the other open round is reported");
+  const st0 = json(await call("scrubline_status"));
+  assert.deepEqual(st0.review_rounds.other_open.map((r) => r.branch), ["scrubline/video-client-cut"]);
+  assert.equal(st0.review_rounds.finished_or_old, 2, "scrubline/video-2 (merged) and scrubline/video-spring (two months old) are counted, not listed");
+  open = json(await call("scrubline_open", { repo, open_browser: false }));   // opening again resumes the same round (a new studio link)
+  assert.equal(open.branch.name, "scrubline/video", "opening again resumes the same round");
+  console.log("rounds: resumes scrubline/video ✓ · no numbered round ✓ · status lists the other open round, counts merged and old ones ✓");
   assert.equal(open.mode, "local");
   console.log("open:", open.branch.name, "from", open.branch.from, "·", open.project_in_repo, "·", open.studio_link.replace(/k=.*/, "k=…"));
   assert.equal(open.branch.name, "scrubline/video"); assert.equal(open.branch.from, "main");

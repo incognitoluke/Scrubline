@@ -85,13 +85,15 @@ come from the broker's own link, never from a message. Anything not in this tabl
 | `comment.update { id, status?, reply? }` | resolve / reopen / reply; `status` is `open`, `fixed` or `resolved`, and a status change clears Claude's `claim` |
 | `overrides.put { value }` | the studio's whole `overrides.json` (shape and sizes validated, including `duration` and `audio`): **held** as a draft, not committed; see "Studio edits" |
 | `share` | no arguments: the broker copies its own studio link (the studio's "Copy link") |
+| `round.finish` | no arguments: opens the broker's own **Approve and close this round** dialog (signed in, with write access, on a `scrubline/*` branch). The merge and the delete only happen after a click in that dialog, on the broker origin; see "Review rounds" |
 
 Writes go only to `<project>/.scrubline/comments.json` and `<project>/overrides.json` on the pinned branch, through the
 contents API (`PUT` with the blob sha; on `409`/`422` it re-reads, re-applies and retries). Comments commit at once (at
 most 20 a minute); studio edits are batched (below). The broker pushes events into the frame: `{ event: "head", sha }`
 when the branch moves, `{ event: "live", on }`, and the bar's: `theme` (`light` / `dark`), `details` and
-`versions { round }` (open the drawer or the Versions tab), and `access { comment, edit, why, login }` (what this sign-in
-may do: signed out or when the App can't write, the studio's Comment is locked with the reason and there's no Edit tab).
+`versions { round }` (open the drawer or the Versions tab), and `access { comment, edit, finish, why, login }` (what this sign-in
+may do: signed out or when the App can't write, the studio's Comment is locked with the reason and there's no Edit tab; `finish`
+shows **Approve and close this round**).
 `hosted/scenes.js` passes only those names and primitive fields on to the studio.
 
 **Before / after.** The studio shows an older commit beside the current one by loading itself in frame mode in a
@@ -233,8 +235,8 @@ the scenes origin and the postMessage API are unchanged).
 | `#install` | add repositories, in plain words (what GitHub will ask, what Scrubline can and can't do), then **Continue on GitHub** (`github.com/apps/<slug>/installations/new`, same tab; Home is saved as the way back) | 0 |
 | `#` (signed in) | a greeting, search, "Continue where you left off" (recent sessions), and **Your videos**: the 4 most recently pushed repositories are looked inside and their videos listed (title from `meta.json` or the folder, length, formats, the main version, open notes on it); the others are listed to open. Loading, error (Try again, and again automatically after 2 minutes), nothing-to-review and no-results states | 3 for the list: `/user`, `/user/installations`, one `/user/installations/{id}/repositories` page per installation per 100 repos (a pasted token: `/user/repos`, up to 3 pages), then 3 per repository looked inside (the repo, its head, the tree; cached, so going back costs nothing) |
 | `#repo=o/n` | that repo's videos, grouped by folder, with length, formats, scenes and files, and the places (branches) each is in, in plain words (see "Projects on other branches") | 3 for the main version: the repo, its head, the tree. Each candidate's `index.html` (and `meta.json`, format folders' `index.html`, `.scrubline/comments.json`) comes from raw (public) or the contents API (private, 1 each). Other branches: below |
-| `#repo=o/n&project=p[&branch=b]` | "Where should your notes go?": **Start a new review round** `scrubline/<project-slug>` (or `-2`, `-3`… when that exists; recommended), **Continue review round** for the existing one, other review rounds and Claude's working copies with their last push time, `b` itself, and the **Main version** only if the video is on it. Writing straight to the main version (or to `b`, unless it's a review round) asks first, in a dialog. A link to a branch or project that isn't there says so ("We can't find this video"), with details for builders | the branch list and the activity feed (shared with the repo view, cached), + 1 for `b`'s head, + 1 for its tree if it wasn't read already |
-| Open | creates the review round from the head of the branch the project was found on, `b` (or the default branch) (`POST /repos/{o}/{r}/git/refs`; `422` "already exists" means reuse it), then goes to `?repo=&branch=&project=`, the studio as before | 0–1 |
+| `#repo=o/n&project=p[&branch=b]` | "Where should your notes go?" (see "Review rounds"): with an open round for the video, **Continue review round** (the most recently changed, preselected and recommended, with its last change, open notes and who wrote them), then the other open rounds; **More options** holds **Start a new review round** (with "What's this round for?"), Claude's working copies, `b` itself and the **Main version** (only if the video is on it). With no open round, **Start a new review round** is first and preselected. Finished and old rounds are behind "N older rounds", with **Clean up merged rounds** for writers. Writing straight to the main version (or to `b`, unless it's a review round) asks first, in a dialog. A link to a branch or project that isn't there says so ("We can't find this video"), with details for builders | the branch list and the activity feed (shared with the repo view, cached), + 1 for `b`'s head, + 1 for its tree if it wasn't read already, + 1 compare per `scrubline/*` branch (the newest 20; cached per pair of heads), + the open round's comments file (raw for a public repo, 1 call for a private one) |
+| Open | a new round is created from the head of the branch the project was found on, `b` (or the default branch) (`POST /repos/{o}/{r}/git/refs`; `422` "already exists" means reuse it), after the one-line "There's already an open round…" question when one is open; then `?repo=&branch=&project=`, the studio as before | 0–1 |
 
 Words: a `scrubline/*` branch is a *review round*, `claude/*` is *Claude's working copy*, the default branch is the
 *main version*; the branch name stays beside them as mono text for builders. Thumbnails are neutral art: the broker
@@ -294,9 +296,52 @@ Measured against the fake GitHub (public repo; signed in adds 1 for `/user`):
   `hosted/art/` on the broker origin.
 - Phones: one column, 44 px tap targets, no hover-only controls.
 
-**GitHub App permissions:** nothing beyond *Contents: Read and write* and *Metadata: Read-only*. Listing installations
-and their repositories with a user token needs no extra permission (and Metadata covers the repositories), and creating
-a branch is a Contents write.
+### Review rounds
+
+A `scrubline/*` branch is a review round. The picker used to recommend a new round every time and named it
+`scrubline/<project>-2`, `-3`…, so several reviewers ended up on separate branches and nothing ever closed them
+(incognitoluke/Scrubline has `scrubline/northstar-launch`, `-2` and `-3` for one project).
+
+- **Which rounds are a video's.** `scrubline/<project-slug>` and `scrubline/<project-slug>-…`, plus any `scrubline/*`
+  branch whose changes touch the video's folder. Each is compared with the default branch (`compare/<default>...<round>`):
+  **finished** when nothing is ahead and the default branch has moved past it (fully merged), **old** when its last change
+  is more than 30 days ago, otherwise **open**. A round nobody has written to yet (nothing ahead, nothing behind) is open.
+- **Continue by default.** With an open round, the picker preselects the most recently changed one (**Continue review
+  round**, Recommended), with its last change, how many notes are open and who wrote them (from its
+  `.scrubline/comments.json`). Two reviewers opening the same video land on the same branch.
+- **A new round is deliberate.** While a round is open, **Start a new review round** is under **More options**, with
+  "What's this round for?" (optional). The name is `scrubline/<project-slug>-<slug of the purpose>`
+  (`scrubline/launch-film-client-cut`); without one, `scrubline/<project-slug>` while that's free, else
+  `scrubline/<project-slug>-<YYYY-MM-DD>`; a name already taken gets the date added. Never `-2`, `-3`. Before creating
+  it, one line says what's open: "There's already an open round from 2 hours ago with 3 open notes. Continue that one
+  instead?" With no open round, **Start a new review round** is the default, as before.
+- **Finishing a round** (studio, writers on a `scrubline/*` branch): **Approve and close this round** in the Versions tab
+  (plain words) and the Details drawer (the git terms). The studio only asks the broker to open its dialog (`round.finish`);
+  everything else happens on the broker origin after a click there:
+  - **Merge now** (default): a pull request from the round into the default branch (or the open one), merged at once
+    (`PUT /pulls/{n}/merge`, a merge commit). Without access to pull requests (`403`), GitHub's merge API instead
+    (`POST /merges`, the same merge commit). A round that doesn't merge cleanly (`405`/`409`) changes nothing and stays.
+  - **Ask for approval**: the pull request only. When the dialog next opens and that pull request is merged, the round is
+    closed then; **Clean up merged rounds** also catches it.
+  - **Closing** deletes the branch (`DELETE /git/refs/heads/<round>`) only after a fresh compare shows nothing ahead: a
+    round with unmerged commits is never deleted. Unsaved studio edits are committed first. The studio then says the
+    round is closed, and it drops out of "Continue where you left off".
+- **Old rounds.** In the picker and on a repository's page, finished and old rounds are behind "N older rounds". For
+  writers, **Clean up merged rounds** lists exactly which `scrubline/*` branches it will delete (all finished), asks, and
+  checks each one again just before its `DELETE` (a round that got a commit meanwhile is kept and says why). It never
+  touches `claude/*` or the default branch.
+- **Existing repos.** `-2`/`-3` branches are rounds like any other: listed, and offered for clean-up once merged. Nothing
+  is migrated or deleted automatically.
+- **Claude's side.** `scrubline_open` resumes `scrubline/<project>` and never invents a numbered or new round; when the
+  user asks for one, the skills use the same naming. `scrubline_open` (when there are any) and `scrubline_status` report
+  the project's other open rounds (`G.reviewRounds` in `src/git.mjs`, from the clone's refs: local mode reads its own
+  branches, github mode fetches `refs/heads/scrubline/*` first), and the count of finished or old ones.
+
+**GitHub App permissions:** *Contents: Read and write*, *Metadata: Read-only*, and, for **Ask for approval**, *Pull
+requests: Read and write*. Listing installations and their repositories with a user token needs no extra permission (and
+Metadata covers the repositories); creating and deleting a branch, merging a pull request and `POST /merges` are Contents
+writes; opening and listing pull requests need *Pull requests*. Without it, **Merge now** still works (through the merge
+API) and **Ask for approval** says what's missing.
 
 ### Claude's side (`src/mcp.mjs`)
 
@@ -306,7 +351,8 @@ passed must start with `scrubline/`; the default branch and every other branch a
 project's folder, and a clone Scrubline makes itself checks out only that folder (README, "What Scrubline touches"). It
 registers the JSON merge driver (`src/merge-json.mjs`, in `.git/config` and `.git/info/attributes` only), pushes, and
 returns the broker link. Reads sync the branch first (`git fetch` + `merge --autostash`, keeping uncommitted work);
-replies and overrides are committed and pushed on their own; `scrubline_checkpoint` pushes by default.
+replies and overrides are committed and pushed on their own; `scrubline_checkpoint` pushes by default. It resumes the
+project's review round and reports its other open rounds (see "Review rounds").
 
 ### Configuration
 
@@ -353,7 +399,13 @@ ignored, so a crafted link can't point the token at another server.
   comment committing pending edits first, the save on leaving (keepalive), a draft surviving a reload when that save
   fails (and never on the scenes origin), a remote change merged live with no conflict, a two-key conflict settled
   per key and committed, edits on removed elements flagged and removed, and the 10-minute cap committing mid-edit.
-  `SCRUBLINE_SHOTS=<dir>` saves the dashboard's views as screenshots.
+  And review rounds (section 16): the open round preselected with its notes and who wrote them (with none, a new round
+  is the default: section 12), a new round named for its purpose after the one-line warning, two reviewers landing on
+  the same round, **Clean up merged rounds** deleting only fully merged `scrubline/*` branches (one that gets a commit
+  meanwhile is kept), older rounds tucked away on the repository page, and **Approve and close this round**: a pull
+  request merged on GitHub then closed, a conflict kept, and Merge now through the merge API. `npm run smoke` checks
+  that `scrubline_open` resumes `scrubline/<project>` among existing `-2`/purpose/old rounds and creates nothing else,
+  and what `scrubline_status` reports. `SCRUBLINE_SHOTS=<dir>` saves the dashboard's views as screenshots.
 
 ## Later
 

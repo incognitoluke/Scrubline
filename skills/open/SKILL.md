@@ -32,7 +32,12 @@ There are two modes (`scrubline_open` picks one; pass `mode` only if the user as
    - The session branch is always Scrubline's own: `scrubline/<project>` (or a `branch` you pass, which must start with
      `scrubline/`). Scrubline refuses `main`, the default branch and any other branch, and only commits the project's
      folder, so the rest of the repository (which may hold sensitive code) is never written to. Opening again resumes.
-   - If the user wants a fresh branch for a new round of work, pass `branch` (e.g. `scrubline/<project>-v2`).
+   - A `scrubline/*` branch is a **review round**. Keep resuming `scrubline/<project>`: never start a new or numbered
+     round on your own. If the result lists `other_review_rounds`, tell the user reviewers may be commenting there, and
+     resume one (`branch`) only if they ask.
+   - Only when the user asks for a new round, name it as the dashboard does: `scrubline/<project>-<short purpose>`
+     (e.g. `scrubline/launch-film-client-cut`), or `scrubline/<project>-<YYYY-MM-DD>` without a purpose. Never `-2`,
+     `-3` or `-v2`.
 4. **Give the user the link** from `studio_link`, exactly as returned, in its own line, with `tell_the_user`:
    - local: it's private, it only opens on this computer and the link is the key, so they shouldn't share it.
    - github: it opens anywhere for people who can read the repo. To comment, get live updates (and for a private
@@ -52,4 +57,8 @@ There are two modes (`scrubline_open` picks one; pass `mode` only if the user as
 - Keep element ids stable. Layers, overrides, comments and retiming are keyed by them.
 - Keep the project deterministic: no `Math.random`, `Date.now` or network at render time. Run
   `npx hyperframes lint` in the project after edits when it's available.
-- If the user loses the link, `scrubline_status` returns it. `scrubline_close` stops the studio; the branch stays.
+- If the user loses the link, `scrubline_status` returns it, with the project's other open review rounds.
+  `scrubline_close` stops the studio; the branch stays.
+- Rounds are finished by a person, not by you: in the hosted studio a writer presses **Approve and close this round**
+  (Versions tab or Details), which merges the round into the version it started from (or opens a pull request) and
+  then deletes the branch. Don't merge, close or delete review rounds yourself.

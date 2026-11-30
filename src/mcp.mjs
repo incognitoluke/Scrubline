@@ -68,6 +68,16 @@ function openBrowser(url) {
   const [cmd, args] = process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
   try { const p = spawn(cmd, args, { stdio: "ignore", detached: true }); p.on("error", () => {}); p.unref(); return true; } catch { return false; }
 }
+/** The project's other review rounds (scrubline/* branches for it), so Claude can say where else comments may be. */
+async function roundsReport(s, { fetch = false } = {}) {
+  if (!s?.repo || !s.base || !s.roundPrefix) return null;
+  if (fetch && s.mode === "github") await G.git(s.repo, ["fetch", "--quiet", "origin", "+refs/heads/scrubline/*:refs/remotes/origin/scrubline/*"], { allowFail: true });
+  const all = await G.reviewRounds(s.repo, { base: s.base, scope: s.scope, prefix: s.roundPrefix }).catch(() => []);
+  const others = all.filter((r) => r.name !== s.branch);
+  const open = others.filter((r) => r.status === "open").map((r) => ({ branch: r.name, last_change: r.last.date, last_commit: r.last.subject, by: r.last.author, ahead_of_base: r.ahead }));
+  return { this: s.branch, other_open: open, finished_or_old: others.length - open.length,
+    ...(open.length ? { note: `Other open review rounds for this project exist; reviewers' comments may be on ${open.map((r) => r.branch).join(", ")}. Say so to the user; resume one only if they ask (scrubline_open with branch).` } : {}) };
+}
 function summary(g) {
   if (!g) return null;
   return { repo: g.name, github: g.github?.url || null, branch: g.branch, base: g.base, head: g.head?.short ? `${g.head.short} ${g.head.subject}` : null,
@@ -84,6 +94,7 @@ server.tool("scrubline_open", {
   title: "Start an editing session",
   description: "Start (or resume) a Scrubline editing session: picks the GitHub repository and the Hyperframes project inside it, switches the working tree to the session branch " +
     "(scrubline/<project>, created from the current branch if needed), and starts the studio. Returns the studio link: give it to the user as is. " +
+    "It resumes the project's review round scrubline/<project>; it never makes a numbered or new round by itself (other open rounds are listed in other_review_rounds). " +
     "Scrubline only writes to its own scrubline/* branch and only commits the project's folder: never the default branch, never other files. " +
     "mode=local: a private studio on this computer (localhost link with the session's secret). " +
     "mode=github (the default in cloud sessions): the branch is pushed and the link opens the hosted studio, which reads the branch from GitHub, so it works in any browser with no checkout; " +
@@ -91,7 +102,7 @@ server.tool("scrubline_open", {
   properties: {
     repo: { type: "string", description: "The project's repository: a local path inside a git checkout (default: the current project directory), or a GitHub repo as owner/name or URL (cloned to ~/.scrubline/repos if needed, with only the project's folder checked out)." },
     project: { type: "string", description: "Folder of the Hyperframes project, relative to the repo root (only needed when the repo has several; the error lists them)." },
-    branch: { type: "string", description: "Branch for this session's changes; it must start with scrubline/. Default: scrubline/<project name>. An existing branch (local or on origin) is resumed." },
+    branch: { type: "string", description: "Branch for this session's changes; it must start with scrubline/. Default: scrubline/<project name> (resumed if it exists). Pass another only when the user asks: an existing round they name, or, for a new round, scrubline/<project>-<short purpose> (e.g. scrubline/launch-film-client-cut), else scrubline/<project>-<YYYY-MM-DD>; never -2, -3." },
     mode: { type: "string", enum: ["local", "github"], description: `local = a localhost studio on this computer; github = the hosted studio, backed by the branch on GitHub. Default here: ${DEFAULT_MODE}${CLOUD ? " (this is a cloud session)" : ""}.` },
     open_browser: { type: "boolean", description: "Also open the link in the user's browser (default true; never in github mode)." },
   },
@@ -99,7 +110,7 @@ server.tool("scrubline_open", {
   if (mode !== "local" && mode !== "github") throw new Error(`mode must be "local" or "github"`);
   if (branch != null) G.checkSessionBranch(branch);                          // only scrubline/* (the rest of the repo is off limits)
   // 1. the repository
-  let dir, cloned = false, root, proj, br = null, remote = null;
+  let dir, cloned = false, root, proj, br = null, remote = null, roundPrefix = null;
   const gh = repo ? G.parseRepoRef(repo) : null;
   if (gh) {
     // A clone Scrubline makes: partial, and only the project's folder is ever checked out (see G.cloneOrFetch).
@@ -119,6 +130,7 @@ server.tool("scrubline_open", {
     }
     if (at === null) throw new Error(project != null ? `No Hyperframes project at ${project} in ${gh.owner}/${gh.name}${seen.length ? ` (found: ${[...new Set(seen)].map((f) => f || ".").join(", ")})` : ""}.` : `No Hyperframes project found in ${gh.owner}/${gh.name} (on ${def} or its scrubline/* and claude/* branches).`);
     const session = G.checkSessionBranch(branch || "scrubline/" + G.slug(rel ? rel.split("/").pop() : gh.name), def);
+    roundPrefix = "scrubline/" + G.slug(rel ? rel.split("/").pop() : gh.name);
     const done = await G.sparseCheckout(root, rel, session, at);
     await G.git(root, ["branch", "-D", def], { allowFail: true });          // Scrubline's own clone keeps no local default branch, only origin's
     br = { branch: session, base: def, created: done.created };
@@ -145,14 +157,16 @@ server.tool("scrubline_open", {
     remote = G.parseGitHub(await G.git(root, ["config", "--get", "remote.origin.url"], { allowFail: true }));
     if (!remote) throw new Error(`GitHub mode needs the repo's origin to be on GitHub (${root} has ${(await G.git(root, ["config", "--get", "remote.origin.url"], { allowFail: true })) || "no origin"}). Use mode "local".`);
   }
-  if (root && !br) br = await G.ensureBranch(root, branch || "scrubline/" + G.slug(path.basename(proj === root ? root : proj)));
+  roundPrefix ||= "scrubline/" + G.slug(path.basename(proj === root ? root : proj));
+  if (root && !br) br = await G.ensureBranch(root, branch || roundPrefix);
   const scope = root ? path.relative(root, proj).split(path.sep).join("/") || "." : null;   // what Scrubline commits: the project's folder only
 
   // 4. the studio (replacing any earlier one)
   if (S?.studio) await S.studio.close();
   const studio = await createStudio({ project: proj, repo: root, base: br?.base || null, port: +(process.env.SCRUBLINE_PORT || 4317), log: (m) => process.stderr.write(m + "\n") });
-  S = { studio, origin: studio.origin, token: studio.token, url: studio.url, repo: root, project: proj, branch: br?.branch || null, base: br?.base || null, scope };
+  S = { studio, origin: studio.origin, token: studio.token, url: studio.url, repo: root, project: proj, branch: br?.branch || null, base: br?.base || null, scope, roundPrefix };
   S.mode = mode;
+  const rounds = await roundsReport(S);
   if (mode === "github") {
     await G.installMergeDriver(root, proj, MERGE_DRIVER);
     const inRepo = path.relative(root, proj).split(path.sep).join("/") || ".";
@@ -170,6 +184,7 @@ server.tool("scrubline_open", {
       project: proj, project_in_repo: inRepo,
       branch: { name: br.branch, from: br.base, created: br.created, pushed: true },
       git: summary(g),
+      ...(rounds?.other_open.length ? { other_review_rounds: rounds } : {}),
       next: "Edit files in the project on this branch, then scrubline_checkpoint (it pushes in github mode): the hosted studio shows a commit once it's pushed, not before. " +
         "scrubline_comments reads the user's comments (it pulls them from GitHub first).",
     });
@@ -186,17 +201,18 @@ server.tool("scrubline_open", {
     project: proj, project_in_repo: root ? path.relative(root, proj) || "." : null,
     branch: br ? { name: br.branch, from: br.base, created: br.created } : "not a git repo: changes are live in the studio but there's no branch to sync",
     git: summary(g),
+    ...(rounds?.other_open.length ? { other_review_rounds: rounds } : {}),
     next: "Edit files in the project on this branch (the studio reloads live). Then scrubline_comments to see what the user asked for, and scrubline_checkpoint to commit a round of changes.",
   });
 });
 
 server.tool("scrubline_status", {
   title: "Session status",
-  description: "The current session: studio link, repo, project, branch, commits on the branch and uncommitted changes. Use it to give the user the link again or check what's not committed yet.",
+  description: "The current session: studio link, repo, project, branch, commits on the branch and uncommitted changes, and the project's other review rounds (open ones by name; finished or untouched for 30 days counted). Use it to give the user the link again, check what's not committed yet, or see whether reviewers are commenting on another round.",
   annotations: { readOnlyHint: true },
 }, async () => {
   const s = need(); await syncIn();
-  return text({ mode: s.mode || "local", studio_link: s.url, repo: s.repo ?? null, project: s.project ?? null, git: summary(await call("git")) });
+  return text({ mode: s.mode || "local", studio_link: s.url, repo: s.repo ?? null, project: s.project ?? null, git: summary(await call("git")), review_rounds: s.external ? null : await roundsReport(s, { fetch: true }) });
 });
 
 server.tool("scrubline_checkpoint", {
