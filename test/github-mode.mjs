@@ -713,6 +713,7 @@ try {
     const sha = (b) => run(labBare, "rev-parse", `refs/heads/${b}`);
     const c12 = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     await c12.addInitScript((b) => { if (location.origin === b) try { localStorage.setItem("scrubline.auth", JSON.stringify({ kind: "pat", access: "github_pat_scan" })); } catch {} }, srv.broker);
+    await c12.route(/\/git\/trees\//, async (r) => { await sleep(120); r.continue(); });   // slow enough to see the scan's progress
     const a0 = apiCalls().length;                                         // before navigating: the broker's /user call counts too
     const p12 = await studio(c12, DASH + "#repo=example/lab");
     // 3.4: the main version has no video: the scan starts on its own ("Looking in i of n places…", Stop), finds video/ in
