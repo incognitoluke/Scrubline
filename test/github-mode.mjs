@@ -530,7 +530,28 @@ try {
       await q.setViewportSize({ width: 1440, height: 900 }); await q.waitForSelector(".mm-landing");
       const h = await q.evaluate(() => document.getElementById("b-main").scrollHeight);
       await q.setViewportSize({ width: 1440, height: h }); await q.waitForTimeout(500); await shot(q, "1-landing-1440");
+      await q.setViewportSize({ width: 1440, height: 900 }); await q.waitForTimeout(2600);   // the load animation: the note lands, its pin, the reply
+      for (const y of [0, 260, 600, 1100]) { await q.evaluate((v) => { document.getElementById("b-main").scrollTop = v; }, y); await q.waitForTimeout(350); await shot(q, "1-landing-scroll-" + y); }
+      await q.evaluate(() => { document.getElementById("b-main").scrollTop = 0; });
       await q.setViewportSize({ width: 1280, height: 720 });
+    }
+    {
+      // the landing's motion runs in this browser: the navbar darkens and shrinks with the scroll, three notes, the band's timecode moves
+      const c9m = await browser.newContext({ viewport: { width: 1440, height: 900 } }); const m = await studio(c9m, DASH); await m.waitForSelector(".mm-landing");
+      const nav = () => m.evaluate(() => { const n = document.querySelector(".mm-hero2__nav"), cs = getComputedStyle(n); return { h: n.getBoundingClientRect().height, top: n.getBoundingClientRect().top, ink: cs.color }; });
+      const n0 = await nav(); assert.equal(Math.round(n0.h), 76, "the navbar starts at 76 px");
+      const op = (sel) => m.evaluate((x) => +getComputedStyle(document.querySelector(x)).opacity, sel);
+      await m.waitForTimeout(400); assert.ok((await op(".mm-memo--b")) < 0.05 && (await op(".mm-memo--c")) < 0.05, "at the top, the second and third notes haven't arrived yet");
+      assert.equal(await m.locator(".mm-memo").count(), 3, "three notes in the hero"); assert.equal(await m.locator(".mm-hero2__fg").count(), 1);
+      await m.evaluate(() => { document.getElementById("b-main").scrollTop = 700; }); await m.waitForTimeout(300);
+      assert.ok((await op(".mm-memo--b")) > 0.95 && (await op(".mm-memo--c")) > 0.95, "scrolled: both notes have arrived");
+      const n1 = await nav(); assert.ok(Math.round(n1.h) === 54 && Math.abs(n1.top) < 1 && n1.ink !== n0.ink, `scrolled: the navbar sticks, shrinks to 54 px and turns light on dark (${JSON.stringify([n0, n1])})`);
+      const tc = () => m.evaluate(() => +getComputedStyle(document.querySelector(".mm-tl__tc")).getPropertyValue("--mm-cs"));   // hundredths of a second
+      await m.evaluate(() => document.querySelector(".mm-tl").scrollIntoView({ block: "end" })); await m.waitForTimeout(200); const t1 = await tc();
+      await m.evaluate(() => document.querySelector(".mm-tl").scrollIntoView({ block: "start" })); await m.waitForTimeout(200); const t2 = await tc();
+      assert.ok(t1 >= 240 && t2 <= 532 && t2 > t1, `the band's playhead timecode follows the scroll (${t1} → ${t2})`);
+      await c9m.close();
+      console.log(`  landing motion: navbar 76 → 54 px and dark on scroll ✓ · 3 notes ✓ · band timecode ${(t1 / 100).toFixed(2)} → ${(t2 / 100).toFixed(2)} s ✓`);
     }
     await q.click("#mm-nav-signin"); await q.waitForSelector("#d-pat"); await q.click("#d-pat summary"); await q.fill("#d-pat-input", "github_pat_dashboard"); await q.click("#d-pat-save");
     await q.waitForSelector("#d-groups .sl-prow");

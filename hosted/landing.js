@@ -10,17 +10,21 @@
   "use strict";
   const GITHUB = "https://github.com/incognitoluke/Scrubline";
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  const LOGO = '<svg class="mm-logo" width="24" height="24" viewBox="0 0 22 22" aria-hidden="true"><path d="M2 15v4M6 13v6M10 15v4M18 15v4" stroke="#141110" stroke-width="1.5"/><path d="M14 4v16" stroke="#B08A12" stroke-width="2"/><path d="M11 2h6l-3 4z" fill="#B08A12"/></svg>';
+  // the navbar's mark: its ink and gold follow the navbar as it darkens on scroll (classes, not attributes: they take CSS variables)
+  const LOGO = '<svg class="mm-nav__mark" viewBox="0 0 22 22" aria-hidden="true"><path class="mm-nav__ink" d="M2 15v4M6 13v6M10 15v4M18 15v4" stroke-width="1.5"/><path class="mm-nav__gold" d="M14 4v16" stroke-width="2"/><path class="mm-nav__goldfill" d="M11 2h6l-3 4z"/></svg>';
   const GH_ICON = '<svg class="mm-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4 1.3-4-2-5.5-2.5M15 21v-3.4c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.3 4.3 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.6 11.6 0 0 0-6.2 0C6.6 2.9 5.6 3.2 5.6 3.2a4.3 4.3 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.2 9.6c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>';
 
   // Dust in the projector beam: [cx, cy, r] in the painting's 1429×1035 space. Each mote's opacity, duration and
   // delay are nth-child rules in landing.css, in this order.
   const MOTES = [[744.5,521.1,1.35],[487.6,594.6,0.5],[841.8,530.3,0.79],[989.2,472.0,2.07],[570.9,567.3,0.82],[1048.9,455.6,1.53],[1089.0,450.3,1.22],[1199.1,449.6,1.19],[1136.4,426.9,2.29],[578.4,573.4,0.55],[1277.5,393.6,2.0],[1243.2,464.9,1.6],[1056.9,501.9,1.94],[453.4,602.1,0.6],[556.5,573.8,0.89],[962.5,510.9,1.82],[778.2,545.1,1.76],[657.0,555.1,1.19],[788.4,528.4,1.77],[1085.0,421.1,2.09],[810.7,515.3,0.75],[633.3,551.5,0.9],[529.6,582.7,0.51],[675.3,546.3,0.96],[881.8,502.9,0.76],[1232.5,390.0,0.86],[956.4,455.5,1.41],[683.9,544.8,0.75],[750.1,522.6,1.55],[1222.3,448.8,1.18],[458.6,599.5,0.69],[1337.0,453.0,2.52],[621.6,555.7,1.19],[1062.5,485.8,0.86],[1156.4,438.7,1.06],[1370.4,379.6,1.59],[554.3,572.5,1.4],[1378.8,407.7,1.51],[1369.7,408.7,1.81],[1229.8,395.6,1.23],[682.2,547.0,0.7],[995.2,506.3,1.3],[937.4,460.4,1.28],[598.1,568.5,1.27],[968.3,503.1,0.84],[1177.8,436.5,1.68],[1023.4,471.7,1.45],[893.5,527.1,1.58],[972.2,513.1,1.86],[501.7,587.9,0.54],[580.8,577.9,1.18],[643.7,572.0,0.97],[587.6,570.0,1.04],[1129.4,405.6,1.62],[1034.4,469.7,0.82],[532.8,580.3,0.53],[839.6,535.1,1.67],[982.9,494.4,0.82],[501.5,597.0,1.07],[495.9,597.1,0.9],[690.4,534.9,1.15],[480.2,593.1,0.75],[914.8,476.6,1.13],[1139.9,449.0,1.07],[1222.9,418.8,1.62],[1096.1,494.2,1.27],[822.6,509.8,0.69],[678.5,539.3,0.65],[704.0,535.4,0.9],[685.9,564.8,1.65]];
 
-  // The band: 2 rows × 48 cells = the sample film's 10.2 s at ~0.21 s a cell. Gold = a note; lit = scene boundaries and beats.
-  const NOTES = new Set([6, 16, 20, 30, 47, 54, 64, 68, 78]);
-  const LIT = new Set([11, 12, 34, 35, 59, 60, 82, 83, 3, 26, 41, 73, 90]);
-  const CELLS = Array.from({ length: 96 }, (_, i) => (NOTES.has(i) ? "note" : LIT.has(i) ? "lit" : ""));
+  // The band: 2 rows × 68 cells = the sample film's 10.2 s at 0.15 s a cell. Gold = a comment (1.2, 3.3, 4.2, 6.2, 9.8 s);
+  // lit = the scene cuts (2.4, 7.2 s) and accents. The strip is wider than its window and drifts under a fixed playhead.
+  const COLS = 68, col = (t) => Math.round(t / 0.15);
+  const NOTES = new Set([1.2, 3.3, 4.2, 6.2, 9.8].flatMap((t) => [col(t), COLS + col(t)]));
+  const LIT = new Set([2.4, 7.2].flatMap((t) => [col(t), COLS + col(t)]).concat([4, 12, 34, 55, 60, COLS + 9, COLS + 31, COLS + 37, COLS + 52, COLS + 58]));
+  const CELLS = Array.from({ length: COLS * 2 }, (_, i) => (NOTES.has(i) ? "note" : LIT.has(i) ? "lit" : ""));
+  const TL_LABELS = ["00:00", "00:02.40", "00:05.10", "00:07.20", "00:10.20"];   // placed by landing.css (.mm-tl__labels > span:nth-child)
 
   const STEPS = [
     { n: "I.", tc: "00:00 → 02.40", h: "Claude builds the cut", t: "From a brief, in your GitHub repository. Real scenes, fonts and music: exactly what renders." },
@@ -51,35 +55,51 @@
   function render(main, opts = {}) {
     const { signIn = () => {}, tokenSignIn = null, sampleLink = null } = opts;
     main.innerHTML = `<div class="mm mm-landing">
+  <!-- Sticky navbar: sand over the painting; as you scroll it darkens to black with light type and shrinks (landing.css) -->
+  <header class="mm-hero2__nav">
+    <div class="mm-wrap mm-navrow">
+      <a class="mm-brand" href="/">${LOGO}<span class="mm-nav__word">Scrubline</span></a>
+      <nav class="mm-navlinks" aria-label="Site">
+        <a class="mm-smallcaps mm-plain mm-navtext" href="#how">How it works</a><a class="mm-smallcaps mm-plain mm-navtext" href="#regulated">Regulated teams</a><a class="mm-smallcaps mm-plain mm-navtext" href="${GITHUB}" rel="noopener noreferrer">Docs</a>
+        <button class="mm-btn mm-btn--nav mm-nav__btn" type="button" id="mm-nav-signin" data-signin>Sign in</button>
+      </nav>
+    </div>
+  </header>
   <section class="mm-hero2" aria-labelledby="mm-hero-h">
     <img class="mm-hero2__art" src="/art/boardroom.jpg" width="1429" height="1035" alt="A mid-century boardroom painted in oils: walnut panelling, orange curtains and blue blinds. Faceless executives in suits sit around a long table and watch the beam of a slide projector cross the room.">
     ${beam()}
     <div class="mm-hero2__top"></div>
     <div class="mm-hero2__bottom"></div>
-    <header class="mm-hero2__nav">
-      <div class="mm-wrap mm-navrow">
-        <a class="mm-brand" href="/">${LOGO}<span>Scrubline</span></a>
-        <nav class="mm-navlinks" aria-label="Site">
-          <a class="mm-smallcaps mm-plain mm-navtext" href="#how">How it works</a><a class="mm-smallcaps mm-plain mm-navtext" href="#regulated">Regulated teams</a><a class="mm-smallcaps mm-plain mm-navtext" href="${GITHUB}" rel="noopener noreferrer">Docs</a>
-          <button class="mm-btn mm-btn--nav" type="button" id="mm-nav-signin" data-signin>Sign in</button>
-        </nav>
-      </div>
-    </header>
-    <h1 id="mm-hero-h" class="mm-hero2__title">Storyboard<br>to Boardroom<span class="mm-dot">.</span></h1>
+    <h1 id="mm-hero-h" class="mm-hero2__title"><span class="mm-line mm-line--a">Storyboard</span><br><span class="mm-line mm-line--b">to Boardroom<span class="mm-dot">.</span></span></h1>
     <aside class="mm-memo" aria-label="Example note">
       <span class="sl-pin is-static" aria-hidden="true">5</span>
       <span class="mm-smallcaps mm-c-burgundy">Note · 0:03.30</span>
       <p class="mm-memo__note">Make the headline bigger. It feels small next to the cards.</p>
       <p class="mm-memo__reply">Claude: raised to 144 px. Check it?</p>
     </aside>
+    <aside class="mm-memo mm-memo--b" aria-label="Example note, resolved">
+      <span class="sl-pin sl-pin--resolved is-static" aria-hidden="true">6</span>
+      <span class="mm-smallcaps mm-c-burgundy">Note · 0:09.80 · Jordan</span>
+      <p class="mm-memo__note">Hold the URL on screen a little longer. It’s gone before you can read it.</p>
+      <p class="mm-memo__reply mm-memo__reply--ok">✓ Resolved by Sam in version 8. Ready for the boardroom.</p>
+    </aside>
+    <aside class="mm-memo mm-memo--c" aria-label="Example note, fixed by Claude">
+      <span class="sl-pin sl-pin--claude is-static" aria-hidden="true">7</span>
+      <span class="mm-smallcaps mm-c-burgundy">Note · 0:06.20 · Priya</span>
+      <p class="mm-memo__note">“Insights on every board” is hard to read. More contrast?</p>
+      <p class="mm-memo__reply">Claude: darkened the chip, 7.1 : 1 now.</p>
+    </aside>
+    <img class="mm-hero2__fg" src="/art/hero-fg.webp" alt="" aria-hidden="true">
   </section>
 
   <section class="mm-band" aria-label="How it works, in one line">
     <div class="mm-wrap mm-band__in">
-      <div class="mm-strip">
-        <div class="mm-cells" aria-hidden="true">${CELLS.map((c) => `<i${c ? ` class="${c}"` : ""}></i>`).join("")}</div>
-        <span class="mm-strip__head" aria-hidden="true"></span>
-        <div class="mm-strip__tc t-mono"><span>00:00</span><span>00:02.40</span><span>00:07.20</span><span>00:10.20</span></div>
+      <div class="mm-tl">
+        <div class="mm-tl__win"><div class="mm-tl__track">
+          <div class="mm-cells" aria-hidden="true">${CELLS.map((c) => `<i${c ? ` class="${c}"` : ""}></i>`).join("")}</div>
+          <div class="mm-tl__labels t-mono" aria-hidden="true">${TL_LABELS.map((t) => `<span>${t}</span>`).join("")}</div>
+        </div></div>
+        <span class="mm-tl__head" aria-hidden="true"><b class="mm-tl__tc"><span class="mm-tl__tcstatic">00:02.40</span></b></span>
       </div>
       <div class="mm-band__row">
         <p class="mm-band__lede">Claude builds the video. Your people watch it in any browser, pin a note to the exact moment and spot, and Claude fixes it and replies. Every round is kept: who asked for what, and what changed.</p>
