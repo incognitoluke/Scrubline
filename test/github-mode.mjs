@@ -372,7 +372,6 @@ try {
     assert.ok(!(await p9.isVisible("#d-pat-input")), "the token field is tucked away");
     assert.ok(await p9.evaluate(() => document.querySelector(".mm-auth__art").complete && document.querySelector(".mm-auth__art").naturalWidth > 0), "the art loads");
     // the redesigned scene: the office painting with its lamp, smoke and ember drawn over it, the form as a letterhead
-    assert.equal(await p9.textContent(".mm-auth__eyebrow .mm-auth__eb"), "Sign in");
     assert.equal(await p9.locator(".mm-auth__fx .mm-smoke").count(), 3); assert.equal(await p9.locator(".mm-auth__fx .mm-ember__core").count(), 1);
     assert.ok(!(await p9.isVisible(".b-bar")), "the sign-in page has no bar: the brand sits on the art");
     assert.equal(apiCalls().length, a0, "the signed-out pages make no GitHub API calls");

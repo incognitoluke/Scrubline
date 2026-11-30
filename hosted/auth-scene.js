@@ -5,12 +5,6 @@
 (() => {
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const MARK = `<svg width="24" height="24" viewBox="0 0 22 22" aria-hidden="true"><path d="M2 15v4M6 13v6M10 15v4M18 15v4" stroke="currentColor" stroke-width="1.5"/><path d="M14 4v16" stroke="#D8AE2C" stroke-width="2"/><path d="M11 2h6l-3 4z" fill="#D8AE2C"/></svg>`;
-  const STATES = {
-    signin: { eyebrow: "Sign in", quote: "Every note lands on a moment, and a spot in the frame." },
-    install: { eyebrow: "One more step", quote: "You choose what Scrubline sees. Nothing else." },
-    signing: { eyebrow: "Back from GitHub", quote: "Lights on. Pulling the reels." },
-    error: { eyebrow: "Start again", quote: "It happens. Start again; it takes a moment." },
-  };
   const FX = `<svg class="mm-auth__fx" viewBox="0 0 1659 882" preserveAspectRatio="xMinYMid slice" aria-hidden="true">
     <defs>
       <radialGradient id="au-lamp"><stop offset="0" stop-color="#FFE9B0" stop-opacity=".95"/><stop offset=".6" stop-color="#F5C766" stop-opacity=".35"/><stop offset="1" stop-color="#F5C766" stop-opacity="0"/></radialGradient>
@@ -30,15 +24,12 @@
   </svg>`;
   /** The whole page for one state; body is the card's content (trusted markup from the caller). */
   window.ScrublineAuthScene = (state, body, { home = "/" } = {}) => {
-    const s = STATES[state] || STATES.signin;
     return `<div class="mm-auth" data-state="${esc(state)}">
       <img class="mm-auth__art" src="/art/office-night.jpg" alt="An oil painting of a mid-century office at night: a man in a green leather armchair by the window, a drafting desk lit by a green banker’s lamp, walnut panelling, a sofa and an abstract painting.">
       ${FX}
       <div class="mm-auth__shade"></div>
       <a class="mm-auth__brand" href="${esc(home)}">${MARK}Scrubline</a>
-      <p class="mm-auth__quote">${esc(s.quote)}</p>
       <main class="mm-auth__card" aria-labelledby="auth-h">
-        <div class="mm-auth__eyebrow"><span class="mm-smallcaps mm-auth__eb">${esc(s.eyebrow)}</span><span class="mm-smallcaps mm-auth__est">Scrubline · Est. 2026</span></div>
         ${body}
       </main>
     </div>`;
