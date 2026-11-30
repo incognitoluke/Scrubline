@@ -334,14 +334,23 @@ try {
     const p9 = await studio(c9, DASH);
     // signed out: the landing, and not a single API call
     const a0 = apiCalls().length;
+    await p9.waitForSelector(".mm-landing #mm-signin");
+    assert.match(await p9.textContent(".mm-hero2__title"), /Storyboard\s*to Boardroom/i);
+    assert.match(await p9.textContent(".mm-band"), /Claude builds the video/);
+    assert.equal(await p9.locator("[data-signin]").count(), 3, "Sign in: the navbar, the band and the footer");
+    assert.match(await p9.getAttribute("#mm-sample", "href"), /^\/\?repo=incognitoluke%2FScrubline&branch=main&project=examples%2Fnorthstar-launch/);
+    await p9.waitForFunction(() => { const i = document.querySelector(".mm-hero2__art"); return i.complete && i.naturalWidth === 1429; }, null, { timeout: 10000 });   // the art loads under the CSP
+    assert.ok(!(await p9.isVisible("#b-refresh")), "nothing to refresh when signed out");
+    assert.ok(await p9.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.getElementById("b-main").scrollWidth <= innerWidth), "no sideways scroll on a phone");
+    await shot(p9, "1-landing");
+    const tap = await p9.locator("#mm-signin").boundingBox();
+    assert.ok(tap.height >= 44 && tap.width >= 300, "a big tap target on a phone");
+    assert.ok((await p9.locator("#mm-nav-signin").boundingBox()).height >= 44, "the navbar's Sign in is a 44px target on a phone");
+    // Sign in opens the sign-in form: GitHub, or a pasted token
+    await p9.click("#mm-signin");
     await p9.waitForSelector("#d-signin");
-    assert.match(await p9.textContent(".d-hero"), /Review code-built videos/);
     assert.equal(await p9.locator(".d-pat summary").textContent(), "Use a token instead");
     assert.equal(apiCalls().length, a0, "the signed-out landing makes no GitHub API calls");
-    assert.ok(!(await p9.isVisible("#b-refresh")), "nothing to refresh when signed out");
-    await shot(p9, "1-landing");
-    const tap = await p9.locator("#d-signin").boundingBox();
-    assert.ok(tap.height >= 44 && tap.width >= 300, "a big tap target on a phone");
     // sign in from the landing: back on the dashboard, with the list
     await p9.click("#d-signin");
     await p9.waitForURL((u) => u.href.startsWith(srv.broker + "/?scenes="), { timeout: 20000 });
@@ -419,7 +428,13 @@ try {
 
     // a pasted token: /user/repos, "owner/name", and the review branch is reused
     const c9b = await browser.newContext(); const q = await studio(c9b, DASH);
-    await q.click(".d-pat summary"); await q.fill("#d-pat-input", "github_pat_dashboard"); await q.click("#d-pat-save");
+    if (process.env.SCRUBLINE_SHOTS) {                                     // the landing, full page, at desktop width
+      await q.setViewportSize({ width: 1440, height: 900 }); await q.waitForSelector(".mm-landing");
+      const h = await q.evaluate(() => document.getElementById("b-main").scrollHeight);
+      await q.setViewportSize({ width: 1440, height: h }); await q.waitForTimeout(500); await shot(q, "1-landing-1440");
+      await q.setViewportSize({ width: 1280, height: 720 });
+    }
+    await q.click("#mm-nav-signin"); await q.click(".d-pat summary"); await q.fill("#d-pat-input", "github_pat_dashboard"); await q.click("#d-pat-save");
     await q.waitForSelector("#d-groups .d-item");
     assert.ok(!gh.requests.slice(-6).some((r) => r.path.startsWith("/user/installations")), "a token lists /user/repos, not installations");
     assert.ok(gh.requests.some((r) => r.path.startsWith("/user/repos")));

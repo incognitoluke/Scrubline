@@ -74,12 +74,17 @@
     });
 
     // ------------------------------------------------------------------ signed out
+    // The landing page (hosted/landing.js, flow 1.1); its sign-in buttons open the sign-in form below.
     function landing() {
+      if (!window.ScrublineLanding) return signInForm();
+      window.ScrublineLanding.render(main, { signIn: () => signInForm(), tokenSignIn: () => signInForm(true), sampleLink: K.studioLink("incognitoluke/Scrubline", "main", "examples/northstar-launch") });
+    }
+    function signInForm(token) {
       html(`<section class="d-hero">
           <h1>Scrubline</h1>
           <p>Review code-built videos (Hyperframes) straight from their GitHub branch: scrub the timeline, pin comments to the frame, and let Claude fix them.</p>
           ${K.C.clientId ? `<button class="b-btn b-primary d-big d-wide" id="d-signin" type="button">Sign in with GitHub</button>` : ""}
-          <details class="d-pat" ${K.C.clientId ? "" : "open"}>
+          <details class="d-pat" ${K.C.clientId && !token ? "" : "open"}>
             <summary>${K.C.clientId ? "Use a token instead" : "Sign in with a GitHub token"}</summary>
             <p class="b-small">A <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">fine-grained token</a>
               with access to the repositories you review and <b>Contents: Read and write</b>. It stays in this browser and is only sent to GitHub.</p>
