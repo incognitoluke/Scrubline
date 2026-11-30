@@ -66,8 +66,25 @@
     </div>
   </header>
   <section class="mm-hero2" aria-labelledby="mm-hero-h">
-    <img class="mm-hero2__art" src="/art/boardroom.jpg" width="1429" height="1035" alt="A mid-century boardroom painted in oils: walnut panelling, orange curtains and blue blinds. Faceless executives in suits sit around a long table and watch the beam of a slide projector cross the room.">
-    ${beam()}
+    <!-- the painting and what is pinned to it (beam, the cut-out, notes 2 and 3) share one box at the painting's own
+         ratio, anchored to the hero's bottom: when the hero is capped to the screen, only the top of the painting is cut -->
+    <div class="mm-hero2__stage">
+      <img class="mm-hero2__art" src="/art/boardroom.jpg" width="1429" height="1035" alt="A mid-century boardroom painted in oils: walnut panelling, orange curtains and blue blinds. Faceless executives in suits sit around a long table and watch the beam of a slide projector cross the room.">
+      ${beam()}
+      <aside class="mm-memo mm-memo--b" aria-label="Example note, resolved">
+        <span class="sl-pin sl-pin--resolved is-static" aria-hidden="true">6</span>
+        <span class="mm-smallcaps mm-c-burgundy">Note · 0:09.80 · Jordan</span>
+        <p class="mm-memo__note">Hold the URL on screen a little longer. It’s gone before you can read it.</p>
+        <p class="mm-memo__reply mm-memo__reply--ok">✓ Resolved by Sam in version 8. Ready for the boardroom.</p>
+      </aside>
+      <aside class="mm-memo mm-memo--c" aria-label="Example note, fixed by Claude">
+        <span class="sl-pin sl-pin--claude is-static" aria-hidden="true">7</span>
+        <span class="mm-smallcaps mm-c-burgundy">Note · 0:06.20 · Priya</span>
+        <p class="mm-memo__note">“Insights on every board” is hard to read. More contrast?</p>
+        <p class="mm-memo__reply">Claude: darkened the chip, 7.1 : 1 now.</p>
+      </aside>
+      <img class="mm-hero2__fg" src="/art/hero-fg.webp" alt="" aria-hidden="true">
+    </div>
     <div class="mm-hero2__top"></div>
     <div class="mm-hero2__bottom"></div>
     <h1 id="mm-hero-h" class="mm-hero2__title"><span class="mm-line mm-line--a">Storyboard</span><br><span class="mm-line mm-line--b">to Boardroom<span class="mm-dot">.</span></span></h1>
@@ -77,19 +94,6 @@
       <p class="mm-memo__note">Make the headline bigger. It feels small next to the cards.</p>
       <p class="mm-memo__reply">Claude: raised to 144 px. Check it?</p>
     </aside>
-    <aside class="mm-memo mm-memo--b" aria-label="Example note, resolved">
-      <span class="sl-pin sl-pin--resolved is-static" aria-hidden="true">6</span>
-      <span class="mm-smallcaps mm-c-burgundy">Note · 0:09.80 · Jordan</span>
-      <p class="mm-memo__note">Hold the URL on screen a little longer. It’s gone before you can read it.</p>
-      <p class="mm-memo__reply mm-memo__reply--ok">✓ Resolved by Sam in version 8. Ready for the boardroom.</p>
-    </aside>
-    <aside class="mm-memo mm-memo--c" aria-label="Example note, fixed by Claude">
-      <span class="sl-pin sl-pin--claude is-static" aria-hidden="true">7</span>
-      <span class="mm-smallcaps mm-c-burgundy">Note · 0:06.20 · Priya</span>
-      <p class="mm-memo__note">“Insights on every board” is hard to read. More contrast?</p>
-      <p class="mm-memo__reply">Claude: darkened the chip, 7.1 : 1 now.</p>
-    </aside>
-    <img class="mm-hero2__fg" src="/art/hero-fg.webp" alt="" aria-hidden="true">
   </section>
 
   <section class="mm-band" aria-label="How it works, in one line">
