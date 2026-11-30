@@ -21,5 +21,11 @@ jobs:
           node tools/export.mjs --project examples/northstar-launch --out sample.mp4 | grep -v '"render"' | tail -5
           echo "sample_s=$(( $(date +%s) - t0 ))" | tee -a "$GITHUB_STEP_SUMMARY"
           ffprobe -v error -show_entries format=duration:stream=codec_name,width,height,r_frame_rate -of compact sample.mp4 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Export the 3D scene (WebGL, 400 cubes, 10 s)
+        run: |
+          t0=$(date +%s)
+          node tools/export.mjs --project examples/webgl-bench --out webgl.mp4 | grep -v '"render"' | tail -5
+          echo "webgl_s=$(( $(date +%s) - t0 ))" | tee -a "$GITHUB_STEP_SUMMARY"
+          ffprobe -v error -show_entries format=duration:stream=codec_name,width,height,r_frame_rate -of compact webgl.mp4 | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
-        with: { name: sample, path: sample.mp4 }
+        with: { name: films, path: "*.mp4" }

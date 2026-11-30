@@ -1,0 +1,45 @@
+<template>
+  <div id="root" data-composition-id="cubes" data-width="1920" data-height="1080" class="scene">
+    <canvas id="cubes-gl" width="1920" height="1080"></canvas>
+  </div>
+  <script>
+    (() => {
+      const c = document.getElementById("cubes-gl"), gl = c.getContext("webgl", { preserveDrawingBuffer: true, antialias: true });
+      const vs = `attribute vec3 p; attribute vec3 n; uniform mat4 m; uniform mat4 v; varying float l; void main(){ vec3 w = mat3(m) * n; l = 0.25 + 0.75 * max(dot(normalize(w), normalize(vec3(0.4,0.8,0.6))), 0.0); gl_Position = v * m * vec4(p,1.0); }`;
+      const fs = `precision mediump float; varying float l; uniform vec3 col; void main(){ gl_FragColor = vec4(col * l, 1.0); }`;
+      const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; };
+      const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(pr); gl.useProgram(pr);
+      const P = [], N = [];
+      const face = (a, b, cc, d, nn) => { for (const q of [a, b, cc, a, cc, d]) { P.push(...q); N.push(...nn); } };
+      const V = (x, y, z) => [x * .5, y * .5, z * .5];
+      face(V(-1,-1,1),V(1,-1,1),V(1,1,1),V(-1,1,1),[0,0,1]); face(V(1,-1,-1),V(-1,-1,-1),V(-1,1,-1),V(1,1,-1),[0,0,-1]);
+      face(V(-1,1,1),V(1,1,1),V(1,1,-1),V(-1,1,-1),[0,1,0]); face(V(-1,-1,-1),V(1,-1,-1),V(1,-1,1),V(-1,-1,1),[0,-1,0]);
+      face(V(1,-1,1),V(1,-1,-1),V(1,1,-1),V(1,1,1),[1,0,0]); face(V(-1,-1,-1),V(-1,-1,1),V(-1,1,1),V(-1,1,-1),[-1,0,0]);
+      const buf = (data, name) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW); const loc = gl.getAttribLocation(pr, name); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0); };
+      buf(P, "p"); buf(N, "n");
+      const um = gl.getUniformLocation(pr, "m"), uv = gl.getUniformLocation(pr, "v"), uc = gl.getUniformLocation(pr, "col");
+      gl.enable(gl.DEPTH_TEST); gl.viewport(0, 0, 1920, 1080);
+      const mul = (a, b) => { const o = new Array(16).fill(0); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) o[j * 4 + i] += a[k * 4 + i] * b[j * 4 + k]; return o; };
+      const persp = (f, asp, n, fr) => { const t = 1 / Math.tan(f / 2); return [t / asp,0,0,0, 0,t,0,0, 0,0,(fr+n)/(n-fr),-1, 0,0,2*fr*n/(n-fr),0]; };
+      const rotY = (a) => [Math.cos(a),0,-Math.sin(a),0, 0,1,0,0, Math.sin(a),0,Math.cos(a),0, 0,0,0,1], rotX = (a) => [1,0,0,0, 0,Math.cos(a),Math.sin(a),0, 0,-Math.sin(a),Math.cos(a),0, 0,0,0,1];
+      const tr = (x, y, z) => [1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1];
+      const st = { t: 0 };
+      const draw = () => {
+        gl.clearColor(0.043, 0.059, 0.102, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        const view = mul(persp(0.9, 1920 / 1080, 0.1, 100), mul(tr(0, 0, -26), mul(rotX(0.35), rotY(st.t * 0.4))));
+        gl.uniformMatrix4fv(uv, false, view);
+        for (let i = 0; i < 20; i++) for (let j = 0; j < 20; j++) {
+          const h = Math.sin(i * 0.5 + st.t * 2) * Math.cos(j * 0.5 + st.t * 1.3) * 2;
+          gl.uniformMatrix4fv(um, false, mul(tr(i - 9.5, h, j - 9.5), mul(rotY(st.t + i * 0.1), rotX(st.t * 0.7 + j * 0.1))));
+          gl.uniform3f(uc, 0.4 + i / 40, 0.5 + h / 8, 0.9 - j / 40);
+          gl.drawArrays(gl.TRIANGLES, 0, 36);
+        }
+      };
+      const tl = gsap.timeline({ paused: true, onUpdate: draw });
+      tl.to(st, { t: 10, duration: 10, ease: "none" }, 0);
+      draw();
+      window.__timelines = window.__timelines || {};
+      window.__timelines["cubes"] = tl;
+    })();
+  </script>
+</template>
