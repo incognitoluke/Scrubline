@@ -120,11 +120,15 @@
         b.setAttribute("aria-label", l); b.title = l; b.setAttribute("aria-expanded", !P.off[p]);
       }
     }
+    // the panels slide (a grid transition): when they settle, lay Compare's before frame over its box again, and undo any
+    // scroll the browser gave the studio meanwhile (old engines without overflow: clip)
+    root.addEventListener("transitionend", (e) => { if (e.target === root || e.target === tl) { root.scrollLeft = root.scrollTop = 0; if (S.fmt) fit(); } });
+    root.addEventListener("scroll", () => { if (root.scrollLeft || root.scrollTop) { root.scrollLeft = root.scrollTop = 0; if (S.fmt) fit(); } });
     function toggle(p, on = P.off[p]) {
       const had = document.activeElement, from = had && had.closest && had.closest("[data-panel]");
       P.off[p] = !on; apply(); save();
       if (from && from.dataset.panel === p && !from.matches(".scrubline-split") && !from.offsetParent) {   // its button went with it: focus the other one
-        const to = [...document.querySelectorAll(`button[data-panel="${p}"]`)].find((b) => b.offsetParent); if (to) to.focus();
+        const to = [...document.querySelectorAll(`button[data-panel="${p}"]`)].find((b) => b.offsetParent); if (to) to.focus({ preventScroll: true });
       }
     }
     function set(p, size) {                                            // below the minimum (less a margin) it snaps shut
