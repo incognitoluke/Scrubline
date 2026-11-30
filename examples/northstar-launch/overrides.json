@@ -3,6 +3,9 @@
   "styles": {
     "feat-w2": {
       "color": "#1a5eff"
+    },
+    "feat-w0": {
+      "color": "#ffb700"
     }
   },
   "tokens": {},
