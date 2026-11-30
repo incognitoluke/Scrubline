@@ -87,6 +87,7 @@ export function numbered(list) {
   return list;
 }
 /** The next display number for a new comment. */
-export const nextN = (list) => (Array.isArray(list) ? list : []).reduce((m, c) => Math.max(m, Number.isInteger(c?.n) ? c.n : 0), 0) + 1;
+export const nextN = (list) => { const l = Array.isArray(list) ? list : [];          // comments from before `n` count 1…k by age, so new ones come after them
+  return l.reduce((m, c) => Math.max(m, Number.isInteger(c?.n) ? c.n : 0), 0) + l.filter((c) => c && !Number.isInteger(c.n)).length + 1; };
 
 if (typeof window !== "undefined") window.ScrublineMerge = Object.freeze({ mergeOverrides, diffOverrides, mergeComments, numbered, nextN, BUCKETS, STATUSES });

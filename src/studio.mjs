@@ -8,6 +8,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as G from "./git.mjs";
 import { nextN, STATUSES } from "./merge-core.js";
@@ -26,6 +27,23 @@ const writeJSON = (f, v) => fs.writeFileSync(f, JSON.stringify(v, null, 2) + "\n
 const send = (res, code, body, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
 const body = (req) => new Promise((ok, bad) => { let s = ""; req.on("data", (c) => (s += c)); req.on("end", () => { try { ok(s ? JSON.parse(s) : {}); } catch (e) { bad(e); } }); });
 const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+
+/** The assets panel's list: files under assets/, frame sequences (dir/f000.jpg, …) as one entry, each with the scenes
+ *  that reference it by path or file name; `all` when the root page or its stylesheets do (fonts, the music, libraries). */
+export function assetList(files, sizeOf, scenes, rootText) {
+  const used = (p, text) => text.includes(p) || text.includes(p.split("/").pop());
+  const out = new Map();
+  for (const p of files) {
+    const seq = p.match(/^(.*\/)f\d{2,}\.(jpg|png|webp)$/), key = seq ? seq[1] : p;
+    const e = out.get(key) || { path: p, size: 0, scenes: new Set(), frames: 0, sequence: !!seq, all: false };
+    e.size += sizeOf(p) || 0; e.frames += 1; if (seq && p < e.path) e.path = p;
+    for (const s of scenes) if (used(p, s.text)) e.scenes.add(s.cid);
+    if (used(p, rootText)) e.all = true;
+    out.set(key, e);
+  }
+  return [...out.values()].map((e) => ({ path: e.path, size: e.size, scenes: [...e.scenes].sort(), ...(e.all ? { all: true } : {}), ...(e.sequence ? { sequence: e.frames } : {}) }))
+    .sort((a, b) => a.path.localeCompare(b.path));
+}
 
 /** Is this folder a Hyperframes project root (an index.html with the main composition)? */
 export const isProject = (dir) => { try { return /data-composition-id="main"/.test(fs.readFileSync(path.join(dir, "index.html"), "utf8")); } catch { return false; } };
@@ -61,13 +79,10 @@ export async function createStudio({ project, repo = null, base = null, host = "
   const session = { repo, base, started: new Date().toISOString() };
 
   // ---- project discovery: every folder (root or one level down) whose index.html is a root composition is a "format"
-  function formats() {
+  function formatsFrom(readText, dirs) {
     const out = [];
-    const cands = [""].concat(fs.readdirSync(PROJECT, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith(".") && d.name !== "node_modules" && d.name !== "dist").map((d) => d.name + "/"));
-    for (const b of cands) {
-      const f = path.join(PROJECT, b, "index.html");
-      if (!fs.existsSync(f)) continue;
-      const h = fs.readFileSync(f, "utf8");
+    for (const b of ["", ...dirs.filter((d) => !d.startsWith(".") && d !== "node_modules" && d !== "dist").map((d) => d + "/")]) {
+      const h = readText(b + "index.html"); if (h == null) continue;
       const m = h.match(/data-composition-id="main"[^>]*?data-duration="([\d.]+)"[^>]*?data-width="(\d+)"[^>]*?data-height="(\d+)"/);
       if (!m) continue;
       const scenes = [...h.matchAll(/data-composition-id="([\w-]+)" data-composition-src="([^"]+)" data-start="([\d.]+)" data-duration="([\d.]+)"/g)]
@@ -77,29 +92,35 @@ export async function createStudio({ project, repo = null, base = null, host = "
     }
     return out;
   }
+  const readLocal = (rel) => { try { return fs.readFileSync(path.join(PROJECT, rel), "utf8"); } catch { return null; } };
+  const formats = () => formatsFrom(readLocal, fs.readdirSync(PROJECT, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name));
 
-  // ---- assets each scene references
+  // ---- the project at an older commit (before / after): files through `git show`, never the working tree
+  const REL = repo ? path.relative(repo, PROJECT).split(path.sep).join("/") : null;
+  const refOk = (r) => typeof r === "string" && /^[\w][\w./-]{0,99}$/.test(r) && !r.includes("..");
+  const gitBuf = (args) => new Promise((ok) => execFile("git", args, { cwd: repo, encoding: "buffer", maxBuffer: 256 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (e, out) => ok(e ? null : out)));
+  const atPath = (ref, rel) => `${ref}:${REL ? REL + "/" : ""}${rel}`;
+  async function formatsAt(ref) {
+    const ls = await gitBuf(["ls-tree", "--name-only", "-d", `${ref}:${REL || ""}`]);
+    const dirs = ls ? ls.toString("utf8").split("\n").filter(Boolean) : [];
+    const texts = new Map();
+    for (const rel of ["index.html", ...dirs.map((d) => d + "/index.html")]) { const b = await gitBuf(["show", atPath(ref, rel)]); if (b) texts.set(rel, b.toString("utf8")); }
+    return formatsFrom((rel) => texts.get(rel) ?? null, dirs);
+  }
+
+  // ---- assets: every file under assets/, with the scenes that use it (a file the root page or its stylesheets use is in every scene)
   function assets() {
-    const used = new Map();
-    for (const fm of formats()) for (const s of fm.scenes) {
-      const f = path.join(PROJECT, fm.base, s.src);
-      if (!fs.existsSync(f)) continue;
-      for (const m of fs.readFileSync(f, "utf8").matchAll(/(assets\/[^"')\s]+\.(?:jpg|jpeg|png|webp|gif|svg|mp4|webm|mov|mp3|wav|glb))/g)) {
-        const k = m[1]; if (!used.has(k)) used.set(k, new Set()); used.get(k).add(s.cid);
-      }
+    const files = [];
+    const walk = (dir) => { let ents = []; try { ents = fs.readdirSync(path.join(PROJECT, dir), { withFileTypes: true }); } catch { return; }
+      for (const d of ents) { const rel = dir + "/" + d.name; if (d.isDirectory()) walk(rel); else if (!/\.md$/i.test(d.name) && !d.name.startsWith(".")) files.push(rel); } };
+    walk("assets");
+    const scenes = [], roots = [];
+    for (const fm of formats()) {
+      const idx = readLocal(fm.base + "index.html") || ""; roots.push(idx);
+      for (const m of idx.matchAll(/href="([^"]+\.css)"/g)) roots.push(readLocal(fm.base + m[1]) || "");
+      for (const s of fm.scenes) scenes.push({ cid: s.cid, text: readLocal(fm.base + s.src) || "" });
     }
-    // frame sequences (dir/f000.jpg, f001.jpg, ...) collapse into one entry showing their first frame
-    const out = new Map();
-    for (const [p, sc] of used) {
-      const seq = p.match(/^(.*\/)f\d{2,}\.(jpg|png|webp)$/);
-      const key = seq ? seq[1] : p;
-      let size = 0; try { size = fs.statSync(path.join(PROJECT, p)).size; } catch {}
-      const e = out.get(key) || { path: p, size: 0, scenes: new Set(), frames: 0, sequence: !!seq };
-      e.size += size; e.frames += 1; sc.forEach((x) => e.scenes.add(x)); if (seq && p < e.path) e.path = p;
-      out.set(key, e);
-    }
-    return [...out.values()].map((e) => ({ path: e.path, size: e.size, scenes: [...e.scenes].sort(), ...(e.sequence ? { sequence: e.frames } : {}) }))
-      .sort((a, b) => a.path.localeCompare(b.path));
+    return assetList(files, (p) => { try { return fs.statSync(path.join(PROJECT, p)).size; } catch { return 0; } }, scenes, roots.join("\n"));
   }
 
   // ---- live reload (server-sent events) + branch state
@@ -170,7 +191,21 @@ export async function createStudio({ project, repo = null, base = null, host = "
       if (!authed(req)) return p.startsWith("/api/") ? send(res, 401, { error: "unauthorized" }) : send(res, 401, DENIED, "text/html; charset=utf-8");
       if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin && !LOOPBACK.has(new URL(req.headers.origin).hostname.replace(/^::1$/, "[::1]")) && hostOk(req)) return send(res, 403, { error: "bad origin" });
       if (p === "/" || p === "/studio") { res.writeHead(302, { Location: "/studio/" + (url.search || "") }); return res.end(); }
+      if (p === "/api/project" && url.searchParams.has("at")) {
+        const at = url.searchParams.get("at"); if (!repo || !refOk(at)) return send(res, 400, { error: "bad ref" });
+        const sha = String(await gitBuf(["rev-parse", "--verify", "--quiet", at + "^{commit}"]) || "").trim();
+        if (!/^[0-9a-f]{40}$/.test(sha)) return send(res, 404, { error: "no commit " + at });
+        return send(res, 200, { name: path.basename(PROJECT), at: sha, formats: await formatsAt(sha) });
+      }
       if (p === "/api/project") return send(res, 200, { name: path.basename(PROJECT), formats: formats() });
+      if (p.startsWith("/at/") && repo) {                                   // the project's files at a commit: the "before" side of before / after
+        const parts = p.slice(4).split("/"), sha = parts.shift(), rel = parts.join("/");
+        if (!/^[0-9a-f]{40}$/.test(sha)) return send(res, 400, { error: "bad ref" });
+        if (!rel || parts.some((x) => x === ".." || x === ".git" || x === "")) return send(res, 400, { error: "bad path" });
+        const buf = await gitBuf(["show", atPath(sha, rel)]);
+        if (!buf) return send(res, 404, { error: "not in " + sha });
+        res.writeHead(200, { "Content-Type": TYPES[path.extname(rel).toLowerCase()] || "application/octet-stream", "Content-Length": buf.length, "Cache-Control": "no-store" }); return res.end(buf);
+      }
       if (p === "/api/session") return send(res, 200, { project: PROJECT, repo, base: session.base, started: session.started, git: !!repo });
       if (p === "/api/git") { if (!repo) return send(res, 200, null); await pollGit(); return send(res, 200, gitState); }
       if (p === "/api/assets") return send(res, 200, assets());

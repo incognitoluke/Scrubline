@@ -11,68 +11,127 @@
        in order, so the studio works with any project and always matches what renders. -->
 </head>
 <body>
-<div class="scrubline" id="scrubline">
-  <header class="scrubline-bar">
-    <span class="scrubline-brand" aria-label="Scrubline">
-      <svg class="scrubline-logo" width="20" height="20" viewBox="0 0 22 22" aria-hidden="true"><path d="M2 15v4M6 13v6M10 15v4M18 15v4" stroke="currentColor" stroke-width="1.5"/><path d="M14 4v16" stroke="#D8AE2C" stroke-width="2"/><path d="M11 2h6l-3 4z" fill="#D8AE2C"/></svg><b>Scrubline</b>
-    </span>
-    <nav class="scrubline-crumbs" aria-label="Where you are"><span class="sep">/</span><span id="scrubline-project">studio</span>
-      <button class="scrubline-git" id="scrubline-git" type="button" hidden title="The branch this session works on"></button></nav>
-    <span class="scrubline-meta" id="scrubline-meta">Loading…</span>
-    <span class="scrubline-spacer"></span>
-    <span class="scrubline-live" id="scrubline-live" title="Reloads when project files change"><i class="scrubline-dot" aria-hidden="true"></i><span>Live</span></span>
-    <span class="scrubline-vr" aria-hidden="true"></span>
-    <button class="scrubline-btn scrubline-quiet scrubline-icon" id="scrubline-theme" type="button" aria-label="Switch to light theme" title="Switch to light theme"><i class="sl-i i-sun" aria-hidden="true"></i></button>
+<div class="sl sl-studio scrubline" id="scrubline">
+
+  <!-- Top bar. In the hosted studio the broker draws this bar above the frame (it owns sign-in, saving and live state). -->
+  <header class="sl-bar" id="scrubline-bar">
+    <span class="sl-mark" aria-label="Scrubline"><svg width="20" height="20" viewBox="0 0 22 22" aria-hidden="true"><path d="M2 15v4M6 13v6M10 15v4M18 15v4" stroke="currentColor" stroke-width="1.5"/><path d="M14 4v16" stroke="#D8AE2C" stroke-width="2"/><path d="M11 2h6l-3 4z" fill="#D8AE2C"/></svg></span>
+    <nav class="sl-bar__crumbs" aria-label="Where you are">
+      <span class="scrubline-projname" id="scrubline-project">Loading…</span>
+      <span class="sep" id="scrubline-round-sep" hidden>/</span>
+      <div class="scrubline-menuwrap"><button class="sl-btn sl-btn--sm" id="scrubline-round" type="button" aria-haspopup="true" aria-expanded="false" hidden></button>
+        <div class="scrubline-menu" id="scrubline-round-menu" role="menu" hidden></div></div>
+    </nav>
+    <div class="sl-bar__spacer"></div>
+    <span class="sl-status sl-status--live" id="scrubline-live" title="Reloads when project files change"><span class="sl-dot" aria-hidden="true"></span><span>Live</span></span>
+    <span class="sl-hr scrubline-vr" aria-hidden="true"></span>
+    <div class="sl-bar__save" id="scrubline-save" role="status"><span class="sl-i i-check" aria-hidden="true"></span><span>All changes saved</span></div>
+    <span class="sl-hr scrubline-vr" aria-hidden="true"></span>
+    <button class="sl-btn sl-btn--quiet sl-btn--icon sl-btn--sm" id="scrubline-theme" type="button" aria-label="Switch to light theme" title="Switch to light theme"><span class="sl-i sm i-sun" aria-hidden="true"></span></button>
+    <button class="sl-btn sl-btn--sm" id="scrubline-details-btn" type="button" hidden><span class="sl-i sm i-code" aria-hidden="true"></span>Details</button>
   </header>
 
-  <aside class="scrubline-assets" aria-label="Assets">
-    <div class="scrubline-panel-h"><span class="scrubline-tabl">Assets</span><label class="scrubline-check"><input type="checkbox" id="scrubline-asset-scene" checked> Used in this scene</label></div>
-    <div class="scrubline-asset-grid" id="scrubline-assets"></div>
+  <!-- Left: assets / versions -->
+  <aside class="sl-panel sl-studio__left" aria-label="Assets and versions">
+    <div class="sl-tabs" role="tablist">
+      <button class="sl-tab" role="tab" id="scrubline-tab-assets" aria-selected="true" type="button">Assets <span class="sl-count" id="scrubline-asset-n">0</span></button>
+      <button class="sl-tab" role="tab" id="scrubline-tab-versions" aria-selected="false" type="button" hidden>Versions</button>
+    </div>
+    <div class="sl-panel__body" id="scrubline-left"><div class="scrubline-skel"><i class="sl-skel scrubline-w70"></i><div class="scrubline-skelgrid"><i class="sl-skel"></i><i class="sl-skel"></i><i class="sl-skel"></i><i class="sl-skel"></i></div><i class="sl-skel scrubline-w50"></i></div></div>
   </aside>
 
-  <main class="scrubline-view" id="scrubline-view">
-    <div class="scrubline-viewbar">
-      <nav class="scrubline-formats" id="scrubline-formats" aria-label="Format"></nav>
-      <button class="scrubline-btn scrubline-sm" id="scrubline-comment-mode" type="button" title="Click the frame to pin a comment (C)"><i class="sl-i sm i-pin" aria-hidden="true"></i>Comment <kbd class="scrubline-kbd">C</kbd></button>
-    </div>
-    <div class="scrubline-stagewrap" id="scrubline-stagewrap">
-      <div class="scrubline-frame" id="scrubline-frame"><div id="stage"></div><div class="scrubline-pins" id="scrubline-pins"></div></div>
-      <div class="scrubline-loading" id="scrubline-loading">Loading scenes…</div>
-      <div class="scrubline-compose" id="scrubline-compose" hidden>
-        <div class="scrubline-compose-where"><i class="sl-i sm i-pin" aria-hidden="true"></i><span class="scrubline-small" id="scrubline-compose-where"></span></div>
-        <label class="scrubline-vh" for="scrubline-compose-text">Comment</label>
-        <textarea id="scrubline-compose-text" rows="3" placeholder="What should change here?"></textarea>
-        <div class="scrubline-row"><span class="scrubline-caption">Pinned to this frame and spot</span><button class="scrubline-btn scrubline-sm scrubline-quiet" id="scrubline-compose-cancel" type="button">Cancel</button><button class="scrubline-btn scrubline-sm scrubline-primary" id="scrubline-compose-send" type="button">Comment</button></div>
+  <!-- Centre: the picture -->
+  <main class="sl-studio__view" id="scrubline-view" aria-label="Picture">
+    <div class="sl-viewbar">
+      <nav class="sl-seg" id="scrubline-formats" aria-label="Format"></nav>
+      <div class="scrubline-viewacts">
+        <button class="sl-btn sl-btn--sm" id="scrubline-comment-mode" type="button" aria-pressed="false" title="Click the frame to pin a comment (C)"><span class="sl-i sm i-pin" aria-hidden="true"></span>Comment <span class="sl-kbd">C</span></button>
+        <button class="sl-btn sl-btn--sm sl-btn--quiet" id="scrubline-compare-btn" type="button" aria-pressed="false" hidden><span class="sl-i sm i-split" aria-hidden="true"></span>Compare</button>
+        <button class="sl-btn sl-btn--sm" id="scrubline-preview-btn" type="button" title="Full-screen preview (P)"><span class="sl-i sm i-eye" aria-hidden="true"></span>Preview <span class="sl-kbd">P</span></button>
       </div>
+    </div>
+    <div class="sl-stagewrap" id="scrubline-stagewrap">
+      <div class="sl-frame scrubline-frame" id="scrubline-frame"><div id="stage"></div><div class="scrubline-pins" id="scrubline-pins"></div></div>
+      <div class="scrubline-loading" id="scrubline-loading" role="status">
+        <div class="scrubline-loadbox"><span class="t-mono-label" id="scrubline-loading-title">Loading scenes</span>
+          <div class="sl-progress" id="scrubline-loading-bar"></div><span class="t-caption" id="scrubline-loading-note"></span></div>
+      </div>
+      <div class="sl-compose scrubline-compose" id="scrubline-compose" role="dialog" aria-label="New comment" hidden>
+        <div class="sl-compose__where" id="scrubline-compose-where"></div>
+        <label class="vh" for="scrubline-compose-text">Comment</label>
+        <textarea id="scrubline-compose-text" class="sl-input sl-textarea" rows="3" placeholder="What should change here?"></textarea>
+        <div class="scrubline-row"><span class="t-caption c-3" id="scrubline-compose-note">Pinned to this frame and spot</span><button class="sl-btn sl-btn--sm sl-btn--quiet scrubline-ml" id="scrubline-compose-cancel" type="button">Cancel</button><button class="sl-btn sl-btn--sm sl-btn--primary" id="scrubline-compose-send" type="button" disabled>Post <span class="sl-kbd scrubline-kbd-bare">⌘↵</span></button></div>
+      </div>
+      <div class="scrubline-toasts" id="scrubline-toasts" aria-live="polite"></div>
     </div>
   </main>
 
-  <aside class="scrubline-side" aria-label="Inspector and comments">
-    <div class="scrubline-tabs" role="tablist"><button role="tab" id="scrubline-tab-insp" aria-selected="true">Inspector</button><button role="tab" id="scrubline-tab-com" aria-selected="false">Comments <b id="scrubline-open-n">0</b></button><button role="tab" id="scrubline-tab-git" aria-selected="false" hidden>Branch <b id="scrubline-git-n" hidden>0</b></button></div>
-    <section id="scrubline-insp" class="scrubline-pane"></section>
-    <section id="scrubline-com" class="scrubline-pane" hidden></section>
-    <section id="scrubline-gitp" class="scrubline-pane" hidden></section>
-  </aside>
-
-  <section class="scrubline-deck" aria-label="Timeline">
-    <div class="scrubline-transport">
-      <button class="scrubline-btn scrubline-quiet scrubline-icon" id="scrubline-prev" type="button" aria-label="Back one beat (Shift+Left)" title="Back one beat (Shift+←)"><i class="sl-i i-beat-back" aria-hidden="true"></i></button>
-      <button class="scrubline-btn scrubline-primary scrubline-play" id="scrubline-play" type="button" aria-label="Play (Space)" title="Play (Space)"><i class="sl-i i-play" aria-hidden="true"></i></button>
-      <button class="scrubline-btn scrubline-quiet scrubline-icon" id="scrubline-next" type="button" aria-label="Forward one beat (Shift+Right)" title="Forward one beat (Shift+→)"><i class="sl-i i-beat-fwd" aria-hidden="true"></i></button>
-      <span class="scrubline-tcw"><b class="scrubline-tc" id="scrubline-tc">00:00.00</b><span class="scrubline-dur" id="scrubline-dur"></span></span><span class="scrubline-small" id="scrubline-beat"></span>
-      <span class="scrubline-spacer"></span>
-      <span class="scrubline-small scrubline-hint">Space play · ←/→ frame · Shift ←/→ beat · double-click a scene to zoom</span>
-      <button class="scrubline-btn scrubline-sm scrubline-quiet" id="scrubline-fit" type="button" title="Show the whole film"><i class="sl-i sm i-fit" aria-hidden="true"></i>Fit</button>
+  <!-- Bottom: transport + timeline -->
+  <section class="sl-studio__deck" aria-label="Timeline">
+    <div class="sl-transport">
+      <button class="sl-btn sl-btn--quiet sl-btn--icon" id="scrubline-prev" type="button" aria-label="Back one beat (Shift+Left)" title="Back one beat (Shift+←)"><span class="sl-i i-beat-back" aria-hidden="true"></span></button>
+      <button class="sl-btn sl-btn--quiet sl-btn--icon" id="scrubline-fprev" type="button" aria-label="Back one frame (Left)" title="Back one frame (←)"><span class="sl-i i-frame-back" aria-hidden="true"></span></button>
+      <button class="sl-btn sl-btn--primary sl-play" id="scrubline-play" type="button" aria-label="Play (Space)" title="Play (Space)"><span class="sl-i i-play" aria-hidden="true"></span></button>
+      <button class="sl-btn sl-btn--quiet sl-btn--icon" id="scrubline-fnext" type="button" aria-label="Forward one frame (Right)" title="Forward one frame (→)"><span class="sl-i i-frame-fwd" aria-hidden="true"></span></button>
+      <button class="sl-btn sl-btn--quiet sl-btn--icon" id="scrubline-next" type="button" aria-label="Forward one beat (Shift+Right)" title="Forward one beat (Shift+→)"><span class="sl-i i-beat-fwd" aria-hidden="true"></span></button>
+      <span class="sl-tc"><b id="scrubline-tc">00:00.00</b><span id="scrubline-dur"></span></span><span class="t-mono-label c-3 scrubline-beat" id="scrubline-beat"></span>
+      <div class="scrubline-tools">
+        <button class="sl-btn sl-btn--sm" id="scrubline-snap" type="button" aria-pressed="true" title="Snap moves to ¼ beat (hold Alt for free timing)"><span class="sl-i sm i-magnet" aria-hidden="true"></span>Snap</button>
+        <div class="sl-seg" aria-label="Zoom"><button class="sl-seg__opt" id="scrubline-zout" type="button" aria-label="Zoom out">−</button><button class="sl-seg__opt" id="scrubline-zoom" type="button" aria-current="true" title="Fit the whole film (F)">Fit</button><button class="sl-seg__opt" id="scrubline-zin" type="button" aria-label="Zoom in">+</button></div>
+        <button class="sl-btn sl-btn--sm sl-btn--quiet" id="scrubline-fit" type="button" title="Show the whole film (F)"><span class="sl-i sm i-fit" aria-hidden="true"></span>Fit</button>
+        <div class="scrubline-vol"><button class="sl-btn sl-btn--quiet sl-btn--icon sl-btn--sm" id="scrubline-mute" type="button" aria-label="Mute studio sound (M)" title="Mute studio sound (M)"><span class="sl-i sm i-volume" aria-hidden="true"></span></button><label class="vh" for="scrubline-vol">Studio volume</label><input id="scrubline-vol" class="sl-range" type="range" min="0" max="100" value="80"></div>
+        <button class="sl-btn sl-btn--sm sl-btn--quiet sl-btn--icon" id="scrubline-keys-btn" type="button" aria-label="Keyboard shortcuts (?)" title="Keyboard shortcuts (?)"><span class="sl-i sm i-key" aria-hidden="true"></span></button>
+      </div>
     </div>
-    <div class="scrubline-tl" id="scrubline-tl">
-      <div class="scrubline-tl-labels" id="scrubline-tl-labels"></div>
-      <div class="scrubline-tl-tracks" id="scrubline-tl-tracks" tabindex="0" aria-label="Timeline, drag to scrub">
-        <div class="scrubline-ruler" id="scrubline-ruler"></div>
+    <div class="sl-tl" id="scrubline-tl">
+      <div class="sl-tl__labels" id="scrubline-tl-labels"></div>
+      <div class="sl-tl__tracks" id="scrubline-tl-tracks" tabindex="0" aria-label="Timeline, drag to scrub">
+        <div class="sl-ruler" id="scrubline-ruler"></div>
         <div class="scrubline-rows" id="scrubline-rows"></div>
-        <div class="scrubline-head" id="scrubline-head"></div>
+        <span class="sl-playhead" id="scrubline-head"></span>
+        <span class="sl-tip" id="scrubline-tip" hidden></span>
       </div>
     </div>
   </section>
+
+  <!-- Right: comments / edit -->
+  <aside class="sl-panel sl-studio__right" aria-label="Comments and edits">
+    <div class="sl-tabs" role="tablist">
+      <button class="sl-tab" role="tab" id="scrubline-tab-com" aria-selected="true" type="button">Comments <span class="sl-count sl-count--open" id="scrubline-open-n">0</span></button>
+      <button class="sl-tab" role="tab" id="scrubline-tab-insp" aria-selected="false" type="button">Edit</button>
+    </div>
+    <div class="sl-panel__body">
+      <section id="scrubline-com" class="scrubline-pane"></section>
+      <section id="scrubline-insp" class="scrubline-pane" hidden></section>
+    </div>
+  </aside>
+
+  <!-- Details drawer (builders: git terms live only here) -->
+  <div class="sl-drawer" id="scrubline-details" role="dialog" aria-label="Details for builders" hidden>
+    <div class="scrubline-drawerhead"><span class="sl-i i-code" aria-hidden="true"></span><b class="t-title-m">Details</b><span class="t-caption c-3">for builders</span><button class="sl-btn sl-btn--quiet sl-btn--icon sl-btn--sm scrubline-ml" id="scrubline-details-close" type="button" aria-label="Close"><span class="sl-i i-x" aria-hidden="true"></span></button></div>
+    <div class="sl-panel__body" id="scrubline-gitp"></div>
+  </div>
+
+  <!-- Keyboard shortcuts -->
+  <div class="sl-scrim" id="scrubline-keys" hidden>
+    <div class="sl-dialog" role="dialog" aria-modal="true" aria-labelledby="scrubline-keys-h">
+      <div class="sl-dialog__head"><h2 id="scrubline-keys-h" class="t-title-l">Keyboard shortcuts</h2></div>
+      <div class="sl-dialog__body"><dl class="sl-kv scrubline-keylist">
+        <dt><span class="sl-kbd">Space</span></dt><dd>Play / pause (the music is the clock)</dd>
+        <dt><span class="sl-kbd">←</span> <span class="sl-kbd">→</span></dt><dd>One frame</dd>
+        <dt><span class="sl-kbd">⇧</span> <span class="sl-kbd">←</span> <span class="sl-kbd">→</span></dt><dd>One beat</dd>
+        <dt><span class="sl-kbd">C</span></dt><dd>Comment mode: click where something should change</dd>
+        <dt><span class="sl-kbd">J</span> <span class="sl-kbd">K</span></dt><dd>Previous / next comment</dd>
+        <dt><span class="sl-kbd">F</span></dt><dd>Fit the whole film in the timeline</dd>
+        <dt><span class="sl-kbd">M</span></dt><dd>Mute studio sound (not the film)</dd>
+        <dt><span class="sl-kbd">P</span></dt><dd>Full-screen preview</dd>
+        <dt><span class="sl-kbd">Alt</span></dt><dd>While dragging a bar: free timing, no snapping</dd>
+        <dt><span class="sl-kbd">Esc</span></dt><dd>Stop commenting, close what's open</dd>
+        <dt><span class="sl-kbd">?</span></dt><dd>This list</dd>
+      </dl></div>
+      <div class="sl-dialog__foot"><button class="sl-btn" id="scrubline-keys-close" type="button">Close</button></div>
+    </div>
+  </div>
 </div>
 <audio id="scrubline-audio" preload="auto"></audio>
 <script src="/studio/app.js"></script>

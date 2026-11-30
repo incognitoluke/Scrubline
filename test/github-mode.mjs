@@ -132,7 +132,7 @@ const scenesFrame = (page) => page.frames().find((f) => f.url().startsWith(srv.s
 async function loaded(page, { gitTab = true } = {}) {
   await until("scenes frame", () => scenesFrame(page), 30000);
   await until("film loaded", () => scenesFrame(page)?.evaluate(() => window.scrubline?.state?.layers?.length > 0 && document.getElementById("scrubline-loading").hidden).catch(() => false), 60000);
-  if (gitTab) await until("branch tab", () => scenesFrame(page).evaluate(() => !document.getElementById("scrubline-tab-git").hidden).catch(() => false), 15000);
+  if (gitTab) await until("branch details", () => scenesFrame(page).evaluate(() => !document.getElementById("scrubline-details-btn").hidden).catch(() => false), 15000);
   return scenesFrame(page);
 }
 
@@ -198,7 +198,8 @@ try {
     await sleep(2500);
     assert.equal(headCalls(), h0, "no polling while not signed in (focus within the 2-minute floor doesn't poll)");
     await page.click("#b-refresh"); await until("refresh polled", () => headCalls() === h0 + 1);
-    // a seek in the public repo's media: just those bytes, from raw
+    // a seek in the public repo's media: just those bytes, from raw (the audio lane's waveform has the whole file cached by now: drop it first)
+    await sf.evaluate(() => caches.delete("scrubline-blobs-v2"));
     const seek = await sf.evaluate(async () => { const r = await fetch("assets/audio/northstar-beat.mp3", { headers: { Range: "bytes=1000-1999" } }); return { status: r.status, cr: r.headers.get("content-range"), len: (await r.arrayBuffer()).byteLength }; });
     assert.deepEqual(seek, { status: 206, cr: `bytes 1000-1999/${fs.statSync(path.join(seed, MP3)).size}`, len: 1000 });
     assert.ok(gh.rawRequests.some((r) => r.path.endsWith("northstar-beat.mp3") && r.range === "bytes=1000-1999" && r.status === 206), "the seek went to raw as a Range request");
@@ -691,12 +692,13 @@ try {
     // edits on elements that no longer exist: flagged in the inspector, removable
     await remote((v) => { v.text["gone-element"] = "x"; v.timing["features:gone-too"] = 0.5; });
     await pg.reload(); sf = await loaded(pg);
-    await until("flagged", () => sf.evaluate(() => /No longer applies · 2/.test(document.getElementById("scrubline-insp").textContent)), 15000);
+    await until("flagged", () => sf.evaluate(() => /2 of your edits no longer apply/.test(document.getElementById("scrubline-insp").textContent)), 15000);
+    await sf.click("#scrubline-tab-insp");                                    // the Edit tab
     await sf.click('[data-drop-key="gone-element"]'); await sf.click('[data-drop-key="features:gone-too"]');
     await until("2 unsaved", async () => /^2 unsaved changes/.test(await status()), 5000);
     t0 = tipOf(); await pg.click("#b-savenow"); await until("saved", () => since(t0) === 1);
     assert.ok(!("gone-element" in fileAtTip().text) && !("features:gone-too" in fileAtTip().timing));
-    assert.ok(!(await sf.evaluate(() => /No longer applies/.test(document.getElementById("scrubline-insp").textContent))));
+    assert.ok(!(await sf.evaluate(() => /no longer appl/.test(document.getElementById("scrubline-insp").textContent))));
     console.log("  edits on removed elements: flagged \"no longer applies\", removed ✓");
 
     // the cap: still editing, but a commit lands at most maxwait after the first pending edit (3 s here; 10 min live)
@@ -785,7 +787,7 @@ try {
     const c13 = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const p13 = await studio(c13, STUDIO); let sf = await loaded(p13);
     const state = () => sf.evaluate(() => { const S = window.scrubline.state; return { url: location.href, fmt: S.fmt.id, w: S.fmt.width, h: S.fmt.height, t: S.cur, layers: S.layers.length,
-      shown: document.querySelectorAll("#scrubline-com .scrubline-comment").length, others: /more on other formats/.test(document.getElementById("scrubline-com").textContent) }; });
+      shown: document.querySelectorAll("#scrubline-com .sl-thread").length, others: /more on other formats/.test(document.getElementById("scrubline-com").textContent) }; });
     const links = await sf.$$eval("#scrubline-formats a", (as) => as.map((a) => ({ id: a.dataset.format, href: a.href, current: a.getAttribute("aria-current") === "true" })));
     assert.deepEqual(links.map((l) => l.id), ["landscape", "vertical"]);
     const v = new URL(links[1].href);
