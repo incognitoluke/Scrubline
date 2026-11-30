@@ -537,7 +537,12 @@ html, body { height: 100%; margin: 0; background: var(--sl-bg-canvas); color: va
 .sl-studio:not(.sl-light) .scrubline-cmp2__after { color: var(--sl-p-burgundy-300); }
 .scrubline-cmp2__box { position: relative; overflow: hidden; max-width: none; width: auto; aspect-ratio: auto; background: #000; }
 .scrubline-cmp2__box iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: #000; }
-.scrubline-cmp2__note { position: absolute; inset: 0; display: grid; place-items: center; color: var(--sl-p-sage-300); z-index: 1; pointer-events: none; }
+/* while the older version loads: the Before frame is already its full size, black, with a spinner and the round's name */
+.scrubline-cmp2 .scrubline-cmp2__box { background: #000; box-shadow: 0 0 0 1px rgba(255,255,255,.06); }
+.scrubline-cmp2__note { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; color: var(--sl-p-sage-300); z-index: 1; pointer-events: none; text-align: center; }
+.scrubline-spin { width: 22px; height: 22px; border-radius: 50%; border: 2px solid rgba(201,209,209,.22); border-top-color: var(--sl-p-sage-25); animation: scrubline-spin .9s linear infinite; }
+@keyframes scrubline-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .scrubline-spin { animation: none; border-top-color: rgba(201,209,209,.22); border-right-color: var(--sl-p-sage-25); } }
 .scrubline-cmp2__slot { display: grid; justify-items: center; }
 .scrubline-cmp2__slot > .scrubline-frame { box-shadow: 0 0 0 2px var(--sl-action-primary); }
 .scrubline-cmp2__bar { display: flex; align-items: center; gap: 12px; padding-top: 8px; border-top: 1px solid var(--sl-line-hair); min-height: 36px; min-width: 0; }

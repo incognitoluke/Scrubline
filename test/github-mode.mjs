@@ -889,7 +889,15 @@ try {
     // 6.5 before / after: the round before, in a nested frame on the scenes origin, fed through this page
     await sf.evaluate(() => document.getElementById("scrubline-details-close").click());
     await sf.click("#scrubline-compare-btn");
+    // while it loads: the Before frame is already the After frame's size, black, with a spinner; the older page is hidden until it has drawn
+    await until("the compare view is laid out", () => sf.evaluate(() => { const a = document.querySelector("#scrubline-cmp-before"), b = document.getElementById("scrubline-frame");
+      if (!a || !b) return false; const r = a.getBoundingClientRect(), q = b.getBoundingClientRect(); return r.width > 50 && Math.abs(r.width - q.width) < 2 && Math.abs(r.height - q.height) < 2; }));
+    if (await sf.evaluate(() => document.querySelector("#scrubline-cmp-before").classList.contains("is-loading"))) {
+      assert.ok(await sf.evaluate(() => document.querySelector("#scrubline-cmp-before iframe").style.visibility === "hidden" && !!document.querySelector("#scrubline-cmp-before .scrubline-spin")), "loading: the older page hidden, a spinner shown");
+      await shot(pg, "6-5-compare-loading");
+    }
     await until("the before frame is up", () => sf.evaluate(() => { const f = document.querySelector(".scrubline-cmp2 iframe"); try { return !!(f && f.contentWindow.__scrublineReady && f.contentWindow.scrubline.state.layers.length); } catch { return false; } }), 60000);
+    await until("the older version shown, the spinner gone", () => sf.evaluate(() => { const bx = document.querySelector("#scrubline-cmp-before"); return !bx.classList.contains("is-loading") && bx.querySelector("iframe").style.visibility === "" && bx.querySelector(".scrubline-cmp2__note").hidden; }));
     const at = await sf.evaluate(() => new URL(document.querySelector(".scrubline-cmp2 iframe").src).searchParams.get("at"));
     assert.match(at, /^[0-9a-f]{40}$/); assert.notEqual(at, run(bare, "rev-parse", `refs/heads/${BRANCH}`), "the before side is an older commit");
     // side by side (the new design): Before and After captions, the live picture inside "After", one clock, Esc closes

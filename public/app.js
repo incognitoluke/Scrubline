@@ -980,7 +980,7 @@
     const box = document.createElement("div"); box.className = "scrubline-cmp2"; box.setAttribute("aria-label", "Before and after, side by side");
     box.innerHTML = `<div class="scrubline-cmp2__pair">
         <figure class="scrubline-cmp2__fig"><figcaption><span class="t-mono-label c-2">Before</span><b class="t-body-s-strong">${esc(label)}</b>${ctx.context ? `<span class="t-caption c-3">${esc(ctx.context)}</span>` : ""}</figcaption>
-          <div class="sl-frame scrubline-cmp2__box" id="scrubline-cmp-before"><span class="scrubline-cmp2__note t-mono-label">Loading ${esc(label)}…</span></div></figure>
+          <div class="sl-frame scrubline-cmp2__box is-loading" id="scrubline-cmp-before" aria-busy="true"><span class="scrubline-cmp2__note" role="status"><i class="scrubline-spin" aria-hidden="true"></i><span class="t-mono-label">Loading ${esc(label)}…</span></span></div></figure>
         <figure class="scrubline-cmp2__fig is-after"><figcaption><span class="t-mono-label scrubline-cmp2__after">After</span><b class="t-body-s-strong">${esc(afterName)}</b>${afterWho ? `<span class="t-caption c-3">${afterWho}</span>` : ""}</figcaption>
           <div class="scrubline-cmp2__slot" id="scrubline-cmp-slot"></div></figure>
       </div>
@@ -995,14 +995,16 @@
     const u = new URL(location.href); u.search = ""; u.hash = "";
     for (const k of ["broker"]) if (qs.get(k)) u.searchParams.set(k, qs.get(k));
     u.searchParams.set("frame", "1"); u.searchParams.set("at", before); u.searchParams.set("format", S.fmt.id); u.searchParams.set("t", S.cur.toFixed(3));
-    f.src = u.href; f.style.width = S.fmt.width + "px"; f.style.height = S.fmt.height + "px";
+    f.src = u.href; f.style.width = S.fmt.width + "px"; f.style.height = S.fmt.height + "px"; f.style.visibility = "hidden";   // shown once it has drawn the frame
     view.appendChild(box);
     const bx = box.querySelector("#scrubline-cmp-before"); bx.appendChild(f);
     box.querySelector("#scrubline-cmp-slot").appendChild(frame);              // the live picture becomes "After"
     root.classList.add("is-comparing");
     S.cmp = { box, frame: f, win: null, label, before };
     const note = box.querySelector(".scrubline-cmp2__note");
-    f.addEventListener("load", () => { const cmp = S.cmp; const poll = setInterval(() => { try { if (!S.cmp || S.cmp !== cmp) return clearInterval(poll); if (f.contentWindow.__scrublineReady) { clearInterval(poll); cmp.win = f.contentWindow; note.hidden = true; f.contentWindow.scrubline.seek(S.cur); } } catch { clearInterval(poll); note.textContent = "Couldn't load " + label; } }, 150); setTimeout(() => clearInterval(poll), 90000); });
+    const failed = () => { bx.classList.remove("is-loading"); bx.removeAttribute("aria-busy"); note.innerHTML = `<span class="t-mono-label">Couldn’t load ${esc(label)}</span>`; };
+    f.addEventListener("load", () => { const cmp = S.cmp; const poll = setInterval(() => { try { if (!S.cmp || S.cmp !== cmp) return clearInterval(poll); if (f.contentWindow.__scrublineReady) { clearInterval(poll); cmp.win = f.contentWindow; f.contentWindow.scrubline.seek(S.cur);
+          requestAnimationFrame(() => requestAnimationFrame(() => { if (S.cmp !== cmp) return; f.style.visibility = ""; note.hidden = true; bx.classList.remove("is-loading"); bx.removeAttribute("aria-busy"); })); } } catch { clearInterval(poll); failed(); } }, 150); setTimeout(() => clearInterval(poll), 90000); });
     // "Compare with …": the other versions (checkpoints before the latest, and the main version locally)
     const menu = box.querySelector("#scrubline-cmp-menu"), withBtn = box.querySelector("#scrubline-cmp-with");
     const opts = rounds(S.git).filter((r) => r.cp && r.sha && r.sha !== (head && head.sha)).map((r) => ({ ref: r.sha, label: r.name, what: r.what }));
