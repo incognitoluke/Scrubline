@@ -23,10 +23,10 @@
   const CELLS = Array.from({ length: 96 }, (_, i) => (NOTES.has(i) ? "note" : LIT.has(i) ? "lit" : ""));
 
   const STEPS = [
-    { n: "I.", tc: "00:00 → 02.40", h: "Claude builds the cut", t: "From a brief, in your GitHub repository. Real scenes, fonts and music: exactly what renders." },
-    { n: "II.", tc: "02.40 → 04.80", h: "You watch and pin notes", t: "Press C, click the frame, type. The note keeps the moment, the spot and what it points at." },
-    { n: "III.", tc: "04.80 → 07.20", h: "Claude fixes and replies", t: "It looks at that exact frame, changes the source and says what changed. Before and after is one click." },
-    { n: "IV.", tc: "07.20 → 10.20", h: "Every round is kept", t: "Each round is a saved version with its notes and fixes. The history is the audit trail." },
+    { n: "I.", h: "Claude builds the cut", t: "From a brief, in your GitHub repository. Real scenes, fonts and music: exactly what renders." },
+    { n: "II.", h: "You watch and pin notes", t: "Press C, click the frame, type. The note keeps the moment, the spot and what it points at." },
+    { n: "III.", h: "Claude fixes and replies", t: "It looks at that exact frame, changes the source and says what changed. Before and after is one click." },
+    { n: "IV.", h: "Every round is kept", t: "Each round is a saved version with its notes and fixes. The history is the audit trail." },
   ];
   const FINE = [
     { h: "No copies", t: "Scrubline reads the film straight from GitHub and writes comments and edits back as new versions there." },
@@ -60,7 +60,7 @@
       <div class="mm-wrap mm-navrow">
         <a class="mm-brand" href="/">${LOGO}<span>Scrubline</span></a>
         <nav class="mm-navlinks" aria-label="Site">
-          <a class="mm-smallcaps mm-plain mm-navtext" href="#how">How it works</a><a class="mm-smallcaps mm-plain mm-navtext" href="#regulated">Regulated teams</a><a class="mm-smallcaps mm-plain mm-navtext" href="${GITHUB}" rel="noopener noreferrer">Docs</a>
+          <a class="mm-smallcaps mm-plain mm-navtext" href="#how">How it works</a><a class="mm-smallcaps mm-plain mm-navtext" href="${GITHUB}" rel="noopener noreferrer">Docs</a>
           <button class="mm-btn mm-btn--nav" type="button" id="mm-nav-signin" data-signin>Sign in</button>
         </nav>
       </div>
@@ -82,62 +82,42 @@
         <div class="mm-strip__tc t-mono"><span>00:00</span><span>00:02.40</span><span>00:07.20</span><span>00:10.20</span></div>
       </div>
       <div class="mm-band__row">
-        <p class="mm-band__lede">Claude builds the video. Your people watch it in any browser, pin a note to the exact moment and spot, and Claude fixes it and replies. Every round is kept: who asked for what, and what changed.</p>
+        <p class="mm-band__lede">Claude builds the video. Your people watch it in any browser, pin a note to the exact moment and spot, and Claude fixes it and replies.</p>
         <div class="mm-ctas"><button class="mm-btn mm-btn--solid" type="button" id="mm-signin" data-signin>${GH_ICON}Sign in with GitHub</button>${sampleLink ? `<a class="mm-btn mm-c-paper" id="mm-sample" href="${esc(sampleLink)}">Open the sample</a>` : ""}</div>
       </div>
-      <p class="mm-smallcaps mm-c-mute">Free for public repositories · Works on a phone · Open source, MIT</p>
     </div>
   </section>
 
   <section class="mm-wrap mm-memosec">
-    <div class="mm-memosec__head">
-      <span class="mm-smallcaps mm-c-burgundy">Memorandum</span>
-      <hr class="mm-rule">
-      <dl class="t-mono mm-memodl"><dt>To</dt><dd>The creative department</dd><dt>From</dt><dd>Scrubline</dd><dt>Re</dt><dd>Notes, and who fixes them</dd></dl>
-      <hr class="mm-rule">
-    </div>
     <div class="mm-memosec__body">
       <h2 class="mm-memosec__h">The client wants the headline bigger. Claude can have it done before the coffee’s cold.</h2>
       <div class="mm-columns">
         <p class="mm-dropcap">Videos built as code are easy for an agent to write and hard for a person to review. Scrubline puts the real film in front of everyone who has a say, in any browser, and turns their notes into work Claude can act on.</p>
         <p>Each note is pinned to a moment and a spot in the frame. Claude looks at that exact frame, changes the source, and tells you what it changed. You check the before and after, and resolve it. Small things you can change yourself: a word, a colour, the brand colours for the whole film, the timing of a card or the level of the music.</p>
-        <p>Nobody hears the word “branch”. It’s a review round. And because it all lives in your GitHub repository, every round is kept, with the record to prove it.</p>
       </div>
     </div>
   </section>
 
   <section id="how" class="mm-wood">
     <div class="mm-wrap mm-wood__in">
-      <div class="mm-wood__head"><h2 class="mm-caps mm-caps--88">A round, <span class="mm-c-ochre">start to finish.</span></h2><p class="mm-smallcaps mm-c-tan">Laid on the sample film’s own timeline</p></div>
+      <div class="mm-wood__head"><h2 class="mm-caps mm-caps--88">A round, <span class="mm-c-ochre">start to finish.</span></h2></div>
       <ol class="mm-steps">${STEPS.map((s) => `
-        <li><span class="mm-steps__n">${s.n}</span><span class="t-mono mm-c-tan">${s.tc}</span><b>${s.h}</b><span class="mm-steps__t">${s.t}</span></li>`).join("")}
+        <li><span class="mm-steps__n">${s.n}</span><b>${s.h}</b><span class="mm-steps__t">${s.t}</span></li>`).join("")}
       </ol>
     </div>
   </section>
 
   <section class="mm-wrap mm-fig">
-    <div class="mm-fig__head"><span class="mm-smallcaps mm-c-burgundy">Fig. 1</span><h2>The studio, after Claude’s reply.</h2><span class="t-body-s mm-fig__note">Dark for judging colour; a light theme is one click away.</span></div>
+    <div class="mm-fig__head"><h2>The studio, after Claude’s reply.</h2></div>
     <div class="mm-fig__frame"><img src="/art/studio-replied.jpg" width="1440" height="900" loading="lazy" alt="The Scrubline studio on the sample film: a numbered note pinned to the frame, the layered timeline below, and the note with Claude’s reply on the right."></div>
   </section>
 
-  <section id="regulated" class="mm-reg">
-    <img class="mm-reg__art" src="/art/halftone.png" width="1200" height="675" alt="" loading="lazy">
-    <div class="mm-wrap mm-reg__in">
-      <div class="mm-reg__body">
-        <span class="mm-smallcaps mm-c-pink">For medical, legal and regulatory review · coming next</span>
-        <h2 class="mm-caps mm-caps--84">Signed off in triplicate. <span class="mm-c-ochre">Without the paper.</span></h2>
-        <p class="mm-reg__lede">Medical, legal and regulatory reviewers comment on the frame and approve or request changes on each round. Every note, fix and decision is tied to a version and a time, and goes out as a review report for your file.</p>
-        <hr class="mm-rule mm-rule--wine">
-        <ul class="mm-reg__list"><li>— Approvals by role on each round; a new round clears them</li><li>— An audit log per comment and per round, read-only</li><li>— A PDF review report, ready for the MLR file</li></ul>
-      </div>
-    </div>
-  </section>
 
   <section class="mm-wrap mm-fine">${FINE.map((f) => `<div><span class="mm-smallcaps mm-c-burgundy">${f.h}</span><p>${f.t}</p></div>`).join("")}</section>
 
   <footer class="mm-band">
     <div class="mm-wrap mm-foot">
-      <span class="mm-foot__name">Scrubline</span><span class="mm-smallcaps mm-c-mute">Works with Hyperframes and Claude Code</span>
+      <span class="mm-foot__name">Scrubline</span>
       <nav class="mm-foot__nav" aria-label="Footer"><a class="mm-smallcaps mm-plain" href="${GITHUB}" rel="noopener noreferrer">GitHub</a><button class="mm-smallcaps mm-plain mm-linkbtn" type="button" data-signin>Sign in</button></nav>
     </div>
   </footer>
