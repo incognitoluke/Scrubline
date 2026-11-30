@@ -4,7 +4,7 @@
 //   node tools/stage_hosted.mjs [OUT_DIR]        (default _site/; vercel.json runs this on every deploy)
 //
 //   OUT/index.html, broker.js, broker.css,     the broker: the link people open; holds the token; runs no project code;
-//       dashboard.js                           with no session link, the dashboard (pick a repo, project and branch)
+//       dashboard.js, dashboard.css            with no session link, the dashboard (pick a repo, project and branch)
 //   OUT/landing.js, landing.css, art/          the signed-out landing page (dashboard.js renders it at /)
 //   OUT/auth/callback.html, callback.js        GitHub sign-in callback (broker origin)
 //   OUT/scenes/index.html, scenes.js, sw.js,   the studio + the project's code, in a sandboxed iframe on the scenes
@@ -30,7 +30,7 @@ const config = `window.SCRUBLINE_HOSTED = Object.freeze(${JSON.stringify({ pairs
 
 // broker origin
 put("index.html", read("hosted", "broker.html"));
-copy("hosted/broker.js", "broker.js"); copy("hosted/dashboard.js", "dashboard.js"); copy("src/merge-core.js", "merge-core.js"); copy("hosted/broker.css", "broker.css"); put("config.js", config);
+copy("hosted/broker.js", "broker.js"); copy("hosted/dashboard.js", "dashboard.js"); copy("src/merge-core.js", "merge-core.js"); copy("hosted/broker.css", "broker.css"); copy("hosted/dashboard.css", "dashboard.css"); put("config.js", config);
 copy("hosted/landing.js", "landing.js"); copy("hosted/landing.css", "landing.css");
 for (const f of fs.readdirSync(path.join(ROOT, "hosted", "art"))) copy("hosted/art/" + f, "art/" + f);
 put("auth/callback.html", read("hosted", "callback.html")); copy("hosted/callback.js", "auth/callback.js");

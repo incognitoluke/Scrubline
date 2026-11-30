@@ -151,7 +151,7 @@ code { font-family: var(--sl-font-mono); }
 .b-main iframe { display: block; width: 100%; height: 100%; border: 0; }
 .b-note { max-width: 560px; margin: 15vh auto; padding: 0 16px; color: var(--sl-text-secondary); font: 400 32px/1.1 var(--sl-font-display); }
 .b-note code { font: 400 14px/1.4 var(--sl-font-mono); color: var(--sl-text-primary); }
-@media (max-width: 640px) { .b-live { display: none; } }
+@media (max-width: 640px) { .b-live { display: none; } .b-repo { display: none; } .b-bar { gap: 8px; } }
 
 /* bar additions: home link, back to the dashboard, avatar */
 .b-back { color: var(--sl-text-secondary); text-decoration: none; font: 500 13px/1 var(--sl-font-ui); white-space: nowrap; }
@@ -161,49 +161,6 @@ code { font-family: var(--sl-font-mono); }
 .b-who { margin: 0; font: 600 15px/1.35 var(--sl-font-ui); }
 .b-signin { display: grid; gap: 10px; }
 
-/* ── Home (the dashboard, no session link): one column, lists with hairlines, big tap targets, works on a phone ── */
-.b-main.d-scroll { overflow-y: auto; -webkit-overflow-scrolling: touch; background: var(--sl-bg-canvas); }
-.d { max-width: 760px; margin: 0 auto; padding: 24px 16px 56px; font: 400 15px/1.5 var(--sl-font-ui); }
-.d h1 { margin: 8vh 0 12px; font: 400 64px/1 var(--sl-font-display); letter-spacing: -0.015em; color: var(--sl-text-primary); }
-.d h2 { margin: 0 0 12px; font: 400 32px/1.1 var(--sl-font-display); letter-spacing: -0.005em; overflow-wrap: anywhere; }
-.d h3 { display: flex; align-items: center; gap: 8px; margin: 20px 0 8px; font: 500 11px/1.3 var(--sl-font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--sl-text-tertiary); }
-.d p { line-height: 1.5; }
-.d code { font: 400 13px/1.4 var(--sl-font-mono); color: var(--sl-text-primary); }
-.d-hero p { color: var(--sl-text-secondary); font-size: 17px; margin: 0 0 24px; max-width: 620px; }
-.d-sec { margin: 32px 0; }
-.d-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.d-big { height: var(--sl-size-tap); min-height: var(--sl-size-tap); padding: 0 18px; font-size: 15px; }
-.d-wide { width: 100%; }
-a.d-add { display: inline-flex; align-items: center; text-decoration: none; }
-.d-pat { margin-top: 20px; border-top: 1px solid var(--sl-line-hair); padding-top: 4px; } .d-pat summary { cursor: pointer; color: var(--sl-text-secondary); padding: 10px 0; font-size: 13px; }
-.d-row { display: flex; gap: 8px; }
-.d input[type="search"], .d input[type="password"], .d-other input { flex: 1; min-width: 0; height: var(--sl-size-tap); padding: 0 14px; font: 400 15px/1 var(--sl-font-ui); color: var(--sl-text-primary);
-  background: var(--sl-surface-1); border: 1px solid var(--sl-line-strong); border-radius: var(--sl-radius-4); }
-.d input[type="password"] { font-family: var(--sl-font-mono); font-size: 13px; }
-.d input::placeholder { color: var(--sl-text-tertiary); }
-.d-search { width: 100%; margin: 4px 0 8px; }
-.d-other { margin-top: 24px; display: grid; gap: 8px; } .d-other label { font: 500 12px/1.3 var(--sl-font-ui); color: var(--sl-text-secondary); }
-/* Lists, not card grids: rows separated by hairlines */
-.d-list { list-style: none; margin: 0; padding: 0; display: grid; border-top: 1px solid var(--sl-line-strong); }
-.d-item { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-height: 52px; padding: 12px 8px; border-bottom: 1px solid var(--sl-line-hair);
-  color: var(--sl-text-primary); text-decoration: none; transition: background var(--sl-motion-fast) var(--sl-motion-ease); }
-.d-item:hover, .d-item:focus-visible { background: var(--sl-surface-1); }
-.d-item b { font-weight: 500; overflow-wrap: anywhere; } .d-item span { color: var(--sl-text-tertiary); font: 400 12px/1.4 var(--sl-font-mono); overflow-wrap: anywhere; }
-.d-item .d-time { margin-left: auto; }
-.d-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border: 1px solid var(--sl-line-hair); border-radius: var(--sl-radius-2); font: 500 11px/1 var(--sl-font-mono) !important; }
-.d-avatar { width: 20px; height: 20px; border-radius: 50%; }
-.d-crumbs { font: 400 13px/1.4 var(--sl-font-ui); color: var(--sl-text-tertiary); margin-bottom: 16px; overflow-wrap: anywhere; } .d-crumbs a { color: var(--sl-text-secondary); }
-.d-choice { display: grid; grid-template-columns: 20px 1fr; gap: 4px 10px; align-items: start; min-height: 52px; padding: 12px; margin-bottom: 8px; border-radius: var(--sl-radius-4);
-  background: var(--sl-surface-1); border: 1px solid var(--sl-line-strong); cursor: pointer; }
-.d-choice:has(input:checked) { border-color: var(--sl-select); box-shadow: inset 0 0 0 1px var(--sl-select); }
-.d-choice input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--sl-select); flex: none; }
-.d-choice b { display: block; font-weight: 500; overflow-wrap: anywhere; } .d-choice span span { color: var(--sl-text-secondary); font-size: 13px; }
-.d-warn { color: var(--sl-text-primary); background: var(--sl-status-open-bg); border: 0; border-left: 0; border-radius: var(--sl-radius-4); padding: 12px 14px; }
-.d-warn::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50% 50% 50% 2px; background: var(--sl-status-open); }
-.d-error { color: var(--sl-status-conflict); } .d-error:empty { display: none; }
-.d-empty { color: var(--sl-text-secondary); }
-#d-open-go { margin-top: 8px; }
-@media (max-width: 640px) { .b-repo { display: none; } .b-bar { gap: 8px; } .d h1 { margin-top: 4vh; font-size: 44px; } .d h2 { font-size: 26px; } }
 
 /* studio edits waiting to be committed (the broker holds them; see "Studio edits" in broker.js):
    unsaved is sage and calm, saved is pine, a failed save is rust */
@@ -219,13 +176,3 @@ a.d-add { display: inline-flex; align-items: center; text-decoration: none; }
 .b-cf code { font: 400 12px/1.4 var(--sl-font-mono); color: var(--sl-text-primary); overflow-wrap: anywhere; }
 @media (max-width: 640px) { .b-save-note { display: none; } }
 
-/* projects found on other branches: chips per branch, wrapping, big enough to tap */
-.d-proj { display: grid; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--sl-line-hair); }
-.d-proj .d-item { border-bottom: 0; }
-.d-where { color: var(--sl-text-secondary) !important; }
-.d-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px; }
-.d-chip { display: inline-flex; flex-direction: column; justify-content: center; min-height: var(--sl-size-tap); padding: 4px 12px; border-radius: var(--sl-radius-4); border: 1px solid var(--sl-line-strong);
-  background: var(--sl-surface-1); color: var(--sl-text-primary); text-decoration: none; max-width: 100%; }
-.d-chip b { font: 500 12px/1.3 var(--sl-font-mono); overflow-wrap: anywhere; } .d-chip span { font-size: 11px; color: var(--sl-text-tertiary); }
-.d-chip:hover, .d-chip:focus-visible { border-color: var(--sl-select); }
-.d-scan:empty { display: none; } .d-scan-actions { flex-wrap: wrap; margin-top: 8px; } .d-scan-actions:empty { display: none; }
