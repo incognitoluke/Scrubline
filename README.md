@@ -17,6 +17,20 @@ Video made as code (HTML, CSS and GSAP timelines, rendered with [Hyperframes](ht
 
 ![Scrubline studio](docs/scrubline-studio.png)
 
+## Quick start for Codex
+
+Add this repository as a marketplace:
+
+```bash
+codex plugin marketplace add incognitoluke/Scrubline
+```
+
+Restart the ChatGPT desktop app and install **Scrubline** from its local marketplace in the Plugins Directory. Open a Codex session in a writable checkout of the target video repository. For example, ask “Use Scrubline to create a 15-second product video in `videos/launch`” or “Open `videos/launch` in Scrubline and review the timeline comments.”
+
+The plugin uses the existing Scrubline MCP server over stdio. Its video skill guides Codex through scaffolding, source edits, preview, review branches and optional MP4 export. The server needs Node 20+ and Git. Scaffolding and rendering with the Hyperframes CLI require Node 22+. Frame capture needs Playwright and Chromium, and MP4 export requires the Hyperframes rendering prerequisites. GitHub mode uses your Git credentials and publishes the review branch for the hosted studio.
+
+For direct MCP registration from a checkout, run `codex mcp add scrubline -- node /absolute/path/to/Scrubline/src/mcp.mjs` and restart the session. Pass the target repository's absolute path explicitly when you open a video.
+
 ## Quick start: the Claude Code plugin
 
 ```
