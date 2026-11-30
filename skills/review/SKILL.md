@@ -5,7 +5,10 @@ description: Work through the open review comments in a Scrubline session. Each 
 
 # Work the Scrubline review comments
 
-Needs a session: if `scrubline_status` says there isn't one, run the `open` skill first.
+Needs a session: if `scrubline_status` says there isn't one, run the `open` skill first. Work on the session's own
+review round. If `scrubline_status` lists other open rounds (`review_rounds.other_open`), mention them: the user's
+comments may be on one of those; switch (`scrubline_open` with that `branch`) only if the user says so. Don't start a
+new round unless asked (then name it `scrubline/<project>-<short purpose>`, as the `open` skill says).
 
 1. `scrubline_comments`: read the open comments (timecode, scene, element under the cursor, the point, the text).
    Reading them marks them "Claude is on it" in the studio, so the reviewer sees you started.

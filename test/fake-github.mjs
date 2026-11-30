@@ -11,6 +11,10 @@
 //   Dashboard: GET /user/installations (App tokens only; a PAT gets 403, as on GitHub), /user/installations/{id}/repositories,
 //   /user/repos, /repos/{o}/{r}/branches, POST /repos/{o}/{r}/git/refs, and /repos/{o}/{r}/activity (one "push" per branch,
 //   at its head commit's date, newest first: what the dashboard orders branches by).
+//   Review rounds: compare has ahead_by and behind_by; DELETE /repos/{o}/{r}/git/refs/heads/{branch}; pull requests
+//   (POST/GET /pulls, GET /pulls/{n}, PUT /pulls/{n}/merge, a real merge commit, or 405 when it doesn't merge cleanly) and
+//   POST /merges. gh.setNoPulls(true): pull-request calls answer 403, as for a GitHub App without "Pull requests" access.
+//   gh.pulls lists the pull requests made.
 //
 // Tokens: "ghu_…" (from the OAuth exchange), "github_pat_…" and "test-token" are accepted, all as the login "reviewer".
 // Rate limit: 60 an hour without a token, 5000 with; a 304 doesn't count when authorized (as on GitHub).
@@ -50,10 +54,25 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
   const oauth = { codes: new Map(), exchanges: [], attempts: [], refreshes: [] };
   const requests = [], rawRequests = [];
   const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept, If-None-Match, X-GitHub-Api-Version",
-                 "Access-Control-Allow-Methods": "GET, PUT, OPTIONS",
+                 "Access-Control-Allow-Methods": "GET, PUT, POST, PATCH, DELETE, OPTIONS",
                  "Access-Control-Expose-Headers": "ETag, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, X-RateLimit-Used" };
   const readBody = (req) => new Promise((ok) => { let s = ""; req.on("data", (c) => (s += c)); req.on("end", () => ok(s)); });
   const blobAt = (ref, file) => { const sha = resolve(ref); return sha && tryGit(["rev-parse", "--verify", "--quiet", `${sha}:${file}`]); };
+  const pulls = [];                                                        // { number, repo, head, base, title, body, state, merged, merged_at, merge_commit_sha }
+  const pullJSON = (pr) => ({ number: pr.number, html_url: `https://github.com/${owner}/${pr.repo}/pull/${pr.number}`, state: pr.state, title: pr.title, body: pr.body,
+    merged: pr.merged, merged_at: pr.merged_at, merge_commit_sha: pr.merge_commit_sha, head: { ref: pr.head, label: `${owner}:${pr.head}` }, base: { ref: pr.base } });
+  /** Merge head into base as GitHub does (a merge commit), or say why not: { sha } | { none: true } | { conflict: true }. */
+  const mergeInto = (base, head, message) => {
+    const a = resolve("refs/heads/" + base), b = resolve("refs/heads/" + head);
+    if (!a || !b) return { missing: true };
+    if (tryGit(["merge-base", "--is-ancestor", b, a]) !== null) return { none: true };
+    const tree = tryGit(["merge-tree", "--write-tree", a, b]);
+    if (tree === null) return { conflict: true };
+    const sha = git(["commit-tree", tree.split("\n")[0], "-p", a, "-p", b, "-m", message],
+      { env: { GIT_AUTHOR_NAME: "reviewer", GIT_AUTHOR_EMAIL: "reviewer@example.com", GIT_COMMITTER_NAME: "GitHub", GIT_COMMITTER_EMAIL: "noreply@github.com" } });
+    if (tryGit(["update-ref", "refs/heads/" + base, sha, a]) === null) return { conflict: true };
+    return { sha };
+  };
 
   // ------------------------------------------------------------------ api.github.com (+ github.com/login/oauth)
   const api = http.createServer(async (req, res) => {
@@ -147,6 +166,51 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
       }
 
       let m;
+      if ((m = p.match(/^\/git\/refs\/heads\/(.+)$/)) && req.method === "DELETE") {
+        if (!authed) return send(401, { message: "Requires authentication" });
+        if (state.refuseWrites) return send(403, { message: "Resource not accessible by integration" });
+        if (!resolve("refs/heads/" + m[1])) return send(422, { message: "Reference does not exist" });
+        git(["update-ref", "-d", "refs/heads/" + m[1]]);
+        return send(204, "");
+      }
+      if (p === "/merges" && req.method === "POST") {
+        if (!authed) return send(401, { message: "Requires authentication" });
+        const v = JSON.parse(await readBody(req)); pin();
+        const r = mergeInto(v.base, v.head, v.commit_message || `Merge ${v.head} into ${v.base}`);
+        if (r.missing) return send(404, { message: "Base or head does not exist" });
+        if (r.none) return send(204, "");
+        if (r.conflict) return send(409, { message: "Merge conflict" });
+        return send(201, commitJSON(r.sha));
+      }
+      if (p === "/pulls" || /^\/pulls\/\d+(\/merge)?$/.test(p)) {
+        if (state.noPulls) return send(403, { message: "Resource not accessible by integration" });
+        if (p === "/pulls" && req.method === "POST") {
+          if (!authed) return send(401, { message: "Requires authentication" });
+          const v = JSON.parse(await readBody(req)); pin();
+          const head = String(v.head || "").replace(/^[^:]+:/, ""), base = String(v.base || "");
+          if (!resolve("refs/heads/" + head) || !resolve("refs/heads/" + base)) return send(422, { message: "Validation Failed", errors: [{ field: "head", code: "invalid" }] });
+          if (pulls.some((x) => x.repo === repoName && x.head === head && x.base === base && x.state === "open")) return send(422, { message: "Validation Failed", errors: [{ message: `A pull request already exists for ${owner}:${head}.` }] });
+          if (!git(["rev-list", `refs/heads/${base}..refs/heads/${head}`])) return send(422, { message: "Validation Failed", errors: [{ message: `No commits between ${base} and ${head}` }] });
+          const pr = { number: pulls.length + 1, repo: repoName, head, base, title: String(v.title || ""), body: String(v.body || ""), state: "open", merged: false, merged_at: null, merge_commit_sha: null };
+          pulls.push(pr);
+          return send(201, pullJSON(pr));
+        }
+        if (p === "/pulls") {
+          const st = url.searchParams.get("state") || "open", head = (url.searchParams.get("head") || "").replace(/^[^:]+:/, ""), base = url.searchParams.get("base");
+          return send(200, pulls.filter((x) => x.repo === repoName && (st === "all" || x.state === st) && (!head || x.head === head) && (!base || x.base === base)).reverse().map(pullJSON));
+        }
+        const pr = pulls.find((x) => x.repo === repoName && x.number === +p.split("/")[2]);
+        if (!pr) return send(404, { message: "Not Found" });
+        if (!p.endsWith("/merge")) return send(200, pullJSON(pr));
+        if (req.method !== "PUT") return send(404, { message: "Not Found" });
+        if (!authed) return send(401, { message: "Requires authentication" });
+        await readBody(req); pin();
+        if (pr.state !== "open") return send(405, { message: "Pull Request is not mergeable" });
+        const r = mergeInto(pr.base, pr.head, `Merge pull request #${pr.number} from ${owner}/${pr.head}`);
+        if (r.conflict || r.missing) return send(405, { message: "Pull Request is not mergeable" });
+        pr.state = "closed"; pr.merged = true; pr.merged_at = new Date().toISOString(); pr.merge_commit_sha = r.sha || resolve("refs/heads/" + pr.base);
+        return send(200, { sha: pr.merge_commit_sha, merged: true, message: "Pull Request successfully merged" });
+      }
       if ((m = p.match(/^\/commits\/(.+)$/))) {
         const sha = resolve(m[1]);
         if (!sha) return send(422, { message: "No commit found for SHA: " + m[1] });
@@ -176,7 +240,8 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
         const status = a === b ? "identical" : base === a ? "ahead" : base === b ? "behind" : "diverged";
         const commits = git(["rev-list", "--reverse", `${a}..${b}`]).split("\n").filter(Boolean).map(commitJSON);
         const files = git(["diff", "--name-only", base, b]).split("\n").filter(Boolean).map((filename) => ({ filename }));
-        return send(200, { status, ahead_by: commits.length, commits, files });
+        const behind = +git(["rev-list", "--count", `${b}..${a}`]);
+        return send(200, { status, ahead_by: commits.length, behind_by: behind, total_commits: commits.length, commits, files });
       }
       if ((m = p.match(/^\/contents\/(.+)$/))) {
         const file = m[1];
@@ -244,7 +309,9 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
     failWrites: (v) => { state.failWrites = !!v; },                         // contents PUTs answer 503 (a save that can't land)
     refuseWrites: (v) => { state.refuseWrites = !!v; },                     // contents PUTs answer 403 (the sign-in can read but the App can't write)
     failReads: (re, status = 503) => { state.failReads = re ? { re, status } : null; },   // API GETs whose path matches answer status (GitHub unreachable); 200: an empty list
-    setNoInstallations: (v) => { state.noInstalls = !!v; },                 // /user/installations lists none (the App is installed nowhere yet)
+    setNoInstallations: (v) => { state.noInstalls = !!v; },
+    setNoPulls: (v) => { state.noPulls = !!v; },                            // pull-request calls answer 403 (an App without "Pull requests")
+    pulls,                 // /user/installations lists none (the App is installed nowhere yet)
     setRemaining: (n, { auth = false } = {}) => { state.remaining[auth ? "auth" : "anon"] = n; },
     close: () => Promise.all([api, raw].map((s) => new Promise((ok) => { s.closeAllConnections?.(); s.close(() => ok()); }))),
   };

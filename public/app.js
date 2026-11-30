@@ -1030,7 +1030,7 @@
     const rs = rounds(S.git).slice().reverse(), cur = rs[0];
     if (S.openRound == null && cur) S.openRound = cur.n;
     const prevOf = (r) => rs.find((y) => y.n === r.n - 1 && y.cp);
-    let h = `<div class="scrubline-vnote"><span class="t-caption c-2">Each review round keeps every version. Nothing is lost.</span></div><ol>`;
+    let h = `<div class="scrubline-vnote"><span class="t-caption c-2">Each review round keeps every version. Nothing is lost.</span></div>${finishBlock("versions")}<ol>`;
     for (const r of rs) {
       const open = S.openRound === r.n, prev = prevOf(r), claude = r.who === "claude";
       const cmpTo = prev ? prev.sha : r.n === 1 && !HOSTED() ? S.git.base : null;
@@ -1043,6 +1043,7 @@
     box.innerHTML = h;
     box.querySelectorAll("[data-round]").forEach((li) => li.addEventListener("click", (e) => { if (e.target.closest("button")) return; S.openRound = S.openRound === +li.dataset.round ? -1 : +li.dataset.round; renderLeft(); }));
     box.querySelectorAll("[data-open-details]").forEach((b) => b.addEventListener("click", openDetails));
+    wireFinish(box);
     box.querySelectorAll("[data-cmp-round]").forEach((b) => b.addEventListener("click", () => { const r = rs.find((y) => y.n === +b.dataset.cmpRound), p = prevOf(r); startCompare(p ? p.sha : S.git.base, p ? p.name : "Main version"); }));
   }
 
@@ -1072,7 +1073,25 @@
       : `<p class="t-body-s c-2">No commits yet. Claude commits each round of changes (a checkpoint), and they appear here.</p>`) + `</div>`;
     const pre = g.project && g.project !== "." ? g.project + "/" : "";
     h += `<div class="sl-section"><span class="sl-eyebrow">Files Scrubline writes</span><p class="t-mono c-2">${esc(pre)}overrides.json<br>${esc(pre)}.scrubline/comments.json</p><p class="t-caption c-3">${g.hosted ? "Unsaved studio edits live in this browser until they’re committed, at most 10 minutes after the first one." : "Studio edits are written to these files at once and committed with Claude's next checkpoint."}</p></div>`;
+    h += finishBlock("details", g);
     $("scrubline-gitp").innerHTML = h;
+    wireFinish($("scrubline-gitp"));
+  }
+  // "Approve and close this round" (hosted, writers, on a scrubline/* branch): the broker shows its own dialog and does
+  // the merge and the delete; this only asks for it. In plain words in Versions; the git terms in Details.
+  function finishBlock(where, g = S.git) {
+    if (!HOSTED() || !S.canFinish || !window.scrublineHosted || !window.scrublineHosted.finish) return "";
+    const btn = `<button class="sl-btn sl-btn--sm sl-btn--primary" type="button" data-finish>${icon("i-check")}Approve and close this round</button>`;
+    if (where === "versions") return `<div class="sl-section scrubline-finish"><p class="t-body-s-strong">Done reviewing?</p><p class="t-caption c-2">Approving puts this round into the main version and closes it. You can merge now or ask someone to approve it.</p>${btn}</div>`;
+    const base = (g && g.base) || "the default branch";
+    return `<div class="sl-section scrubline-finish"><span class="sl-eyebrow">Finish this round</span><p class="t-caption c-2">“Approve and close this round” opens a pull request from <span class="t-mono">${esc((g && g.branch) || "")}</span> into <span class="t-mono">${esc(base)}</span> and merges it (Merge now), or leaves it open for approval. After the merge, the branch is deleted with <span class="t-mono">DELETE /git/refs/heads/…</span>, and only if ${esc(base)} has every commit in it: a round with unmerged commits is never deleted.</p>${btn}</div>`;
+  }
+  function wireFinish(box) {
+    box.querySelectorAll("[data-finish]").forEach((b) => b.addEventListener("click", async () => {
+      b.disabled = true;
+      try { await window.scrublineHosted.finish(); } catch (e) { toast({ icon: "i-alert", title: "Couldn’t finish the round", text: e.message || String(e) }); }
+      finally { b.disabled = false; }
+    }));
   }
   let detailsFrom = null;
   function openDetails() { detailsFrom = document.activeElement; $("scrubline-details").hidden = false; $("scrubline-details-close").focus(); }
@@ -1302,9 +1321,11 @@
     if (m.event === "details") { $("scrubline-details").hidden ? openDetails() : closeDetails(); }
     if (m.event === "versions") { S.leftTab = "versions"; if (Number.isInteger(m.round)) S.openRound = m.round; renderLeft(); }
     if (m.event === "preview") enterFull();
-    if (m.event === "access") { S.canComment = !!m.comment; S.canEdit = !!m.edit; S.cantWhy = typeof m.why === "string" ? m.why.slice(0, 200) : ""; S.me = typeof m.login === "string" ? m.login : S.me; applyAccess(); }
+    if (m.event === "access") { S.canFinish = !!m.finish; S.canComment = !!m.comment; S.canEdit = !!m.edit; S.cantWhy = typeof m.why === "string" ? m.why.slice(0, 200) : ""; S.me = typeof m.login === "string" ? m.login : S.me; applyAccess(); }
   };
   function applyAccess() {
+    if (S.leftTab === "versions") renderLeft();
+    if (S.git) renderGit(S.git);
     const b = $("scrubline-comment-mode");
     b.disabled = !S.canComment; b.innerHTML = S.canComment ? `${icon("i-pin")}Comment <span class="sl-kbd">C</span>` : `${icon("i-lock")}Comment`;
     b.title = S.canComment ? "Click the frame to pin a comment (C)" : S.cantWhy || "Sign in to comment";

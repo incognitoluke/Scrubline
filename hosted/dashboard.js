@@ -57,7 +57,13 @@
       clear() { try { for (const k of Object.keys(sessionStorage)) if (k.startsWith("scrubline.dash.")) sessionStorage.removeItem(k); } catch {} },
       drop(...keys) { try { for (const k of Object.keys(sessionStorage)) if (keys.some((x) => k.startsWith(PFX + x))) sessionStorage.removeItem(k); } catch {} },
     };
-    const cached = async (k, load) => { const hit = cache.get(k); if (hit) return hit; const v = await load(); cache.set(k, v); return v; };
+    const loading = new Map();                                              // one request per key at a time (the round states and a scan both want the branch list)
+    const cached = async (k, load) => {
+      const hit = cache.get(k); if (hit) return hit;
+      if (loading.has(k)) return loading.get(k);
+      const p = (async () => { try { const v = await load(); cache.set(k, v); return v; } finally { loading.delete(k); } })();
+      loading.set(k, p); return p;
+    };
     const R = (full) => { const [o, n] = full.split("/"); return `/repos/${encodeURIComponent(o)}/${encodeURIComponent(n)}`; };
     const ago = (iso) => {
       const s = (Date.now() - new Date(iso)) / 1000;
@@ -194,7 +200,7 @@
         if (!x.ok) throw Object.assign(new Error(`GitHub ${x.status} reading ${r.default_branch}`), { status: x.status });
         const head = (await x.text()).trim();
         if (!/^[0-9a-f]{40}$/.test(head)) throw new Error("GitHub returned an unexpected commit id.");
-        return { full: r.full_name, defaultBranch: r.default_branch, private: !!r.private, head, pushed: r.pushed_at || null };
+        return { full: r.full_name, defaultBranch: r.default_branch, private: !!r.private, head, pushed: r.pushed_at || null, push: r.permissions ? !!r.permissions.push : null };
       });
     }
     async function fileText(info, commit, p) {
@@ -594,6 +600,7 @@
       wireOnBranch(my, info);
       showFound(my, info);
       if (!here.list.length) scan(my, info, scanBudget());                  // nothing in the main version: look elsewhere
+      if (auth.get()) branchList(info).then((br) => allRounds(info, br)).then((rs) => { st.rounds = new Map(rs.map((r) => [r.name, r])); if (my === seq) showFound(my, info); }).catch(() => {});
     }
     const onBranchForm = (open) => `<form class="sl-field" id="d-onbranch"><label for="d-onbranch-input">${open ? "For builders: look in a specific branch" : "Branch name"}</label>
         <div class="d-row"><input id="d-onbranch-input" class="sl-input d-mono" placeholder="claude/…" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="sl-btn" type="submit">Look</button></div>
@@ -643,6 +650,11 @@
         return b.isDefault ? ["Only in the main version.", ""] : [`Only in ${phrase(b.name, D)}.`, "Not in the main version yet."];
       };
       const chip = (g, b) => `<a class="d-place" href="${esc(hash(info.full, g.dir, b.isDefault ? null : b.name))}"><b>${esc(placeName(b.name, D))}${when(b) ? " · " + esc(when(b)) : ""}</b><span>${esc(b.name)}</span></a>`;
+      // finished rounds (fully merged; known once compared, signed in) and rounds untouched for 30 days: behind "N older rounds"
+      const isOld = (b) => { if (!/^scrubline\//.test(b.name)) return false; const r = st.rounds && st.rounds.get(b.name);
+        return r ? r.status !== "open" : !!b.date && Date.now() - new Date(b.date) > STALE_DAYS * 864e5; };
+      const chips = (g) => { const now = g.branches.filter((b) => !isOld(b)), old = g.branches.filter(isOld);
+        return now.map((b) => chip(g, b)).join("") + (old.length ? `<details class="d-olderplaces"><summary class="t-caption">${esc(plural(old.length, "older round"))}</summary><div class="d-places">${old.map((b) => chip(g, b)).join("")}</div></details>` : ""); };
       const truncated = [...st.commits.values()].some((c) => c.truncated);
       $("d-found").innerHTML = list.length
         ? `<ul class="d-vids">${list.map((g) => { const [head, more] = where(g), fm = fmtList(g);
@@ -650,7 +662,7 @@
               <div class="d-vid__body"><div class="d-vid__name"><b class="t-title-l">${esc(vTitle(g, info.full))}</b><code class="t-mono c-3">${esc(g.dir ? g.dir + "/" : "(repository root)")}</code></div>
                 <p class="t-body-s c-2 d-facts">${esc([dur(g.dur), fm.length ? fm.join(" and ") : "", g.scenes ? plural(g.scenes, "scene") : "", g.files ? plural(g.files, "file") : ""].filter(Boolean).join(" · "))}</p>
                 <p class="t-body-s d-where"><b class="t-body-s-strong">${esc(head)}</b> <span class="c-2">${esc(more)}</span></p>
-                <div class="d-places">${g.branches.map((b) => chip(g, b)).join("")}</div></div>
+                <div class="d-places">${chips(g)}</div></div>
               <a class="sl-btn sl-btn--primary d-choose" href="${esc(hash(info.full, g.dir, g.branches[0].isDefault ? null : g.branches[0].name))}">Choose${I("right", "sm")}</a></li>`; }).join("")}</ul>`
           + (truncated ? `<p class="t-caption c-3 d-more-row">This repository is too big for GitHub to list in one go, so a video may have been missed.</p>` : "")
         : st.running
@@ -670,6 +682,11 @@
       }
       progress(my, info);
       if (st.running) return;
+      const merged = st.rounds ? [...st.rounds.values()].filter((r) => r.status === "finished") : [];
+      if (merged.length && canWrite(info)) {                                // 4. for writers: delete the fully merged rounds, after asking
+        const c = document.createElement("button"); c.type = "button"; c.className = "sl-btn sl-btn--quiet"; c.id = "d-cleanup"; c.textContent = `Clean up merged rounds (${merged.length})`;
+        c.addEventListener("click", () => cleanup(info, merged, () => { scans.delete(info.full); render(); })); actions.appendChild(c);
+      }
       const target = list.length ? actions : $("d-none-actions");
       const btn = (text, primary) => { const b = document.createElement("button"); b.type = "button"; b.className = list.length || !primary ? "sl-btn" : "sl-btn sl-btn--primary"; b.textContent = text; b.id = "d-scan-more"; b.addEventListener("click", () => scan(seq, info, scanBudget())); target.appendChild(b); };
       if (left === null) btn("Look in other places", true);
@@ -681,6 +698,107 @@
         actions.appendChild(note);
       }
     }
+
+    // ------------------------------------------------------------------ review rounds (docs/github-mode.md, "Review rounds")
+    // A scrubline/* branch is a review round. One is "for" a video when it's named for it (scrubline/<video>,
+    // scrubline/<video>-…) or changes files in its folder. Compared with the main version (1 call each, cached per pair of
+    // heads): "finished" when it's fully merged (nothing ahead, and the main version has moved past it), "old" when
+    // nothing changed for 30 days, otherwise "open" (a round nobody has written to yet is open too).
+    const STALE_DAYS = 30, ROUND_CAP = 20;
+    const roundPrefix = (project, full) => "scrubline/" + slug(project ? project.split("/").pop() : full.split("/")[1]);
+    const today = () => new Date().toISOString().slice(0, 10);
+    /** A new round's name: scrubline/<video>-<slug of its purpose>, else -<date> (the bare name while it's free). As G.roundName in src/git.mjs. */
+    const newRoundName = (pfx, purpose, taken) => {
+      const p = String(purpose || "").trim() ? slug(purpose) : "";
+      let n = p ? `${pfx}-${p}` : taken.includes(pfx) ? `${pfx}-${today()}` : pfx;
+      if (taken.includes(n) && p) n = `${n}-${today()}`;
+      return n;
+    };
+    async function roundState(info, b, fresh = false) {
+      const load = async () => {
+        const c = await ghJSON(`${R(info.full)}/compare/${enc(info.defaultBranch)}...${enc(b.name)}`);
+        const commits = Array.isArray(c.commits) ? c.commits : [], last = commits[commits.length - 1];
+        return { ahead: typeof c.ahead_by === "number" ? c.ahead_by : commits.length, behind: typeof c.behind_by === "number" ? c.behind_by : 0,
+          files: (Array.isArray(c.files) ? c.files : []).slice(0, 300).map((f) => String(f.filename)),
+          last: last ? { date: last.commit?.committer?.date || last.commit?.author?.date || null, subject: String(last.commit?.message || "").split("\n")[0].slice(0, 140), author: last.commit?.author?.name || last.author?.login || "" } : null };
+      };
+      const k = `round.${info.full}.${info.head}.${b.sha}`;
+      const s = fresh ? await load() : await cached(k, load);
+      if (fresh) cache.set(k, s);
+      const date = (s.last && s.last.date) || b.date || null;
+      const finished = s.ahead === 0 && s.behind > 0;
+      const stale = !finished && !!date && Date.now() - new Date(date) > STALE_DAYS * 864e5;
+      return { name: b.name, sha: b.sha, ...s, date, status: finished ? "finished" : stale ? "stale" : "open" };
+    }
+    /** The newest scrubline/* branches (at most ROUND_CAP), each compared with the main version. */
+    async function allRounds(info, br, fresh = false) {
+      const list = br.filter((b) => /^scrubline\/./.test(b.name) && b.name !== info.defaultBranch).slice(0, ROUND_CAP);
+      return (await Promise.all(list.map((b) => roundState(info, b, fresh).catch(() => null)))).filter(Boolean);
+    }
+    const forVideo = (r, pfx, project) => r.name === pfx || r.name.startsWith(pfx + "-") || (r.ahead > 0 && r.files.some((f) => !project || f.startsWith(project + "/")));
+    /** The notes in a round, for "Continue": how many are still open, and who wrote them. */
+    async function roundNotes(info, r, project) {
+      return cached(`notes.${info.full}.${r.sha}.${project}`, async () => {
+        try {
+          const c = JSON.parse((await fileText(info, r.sha, (project ? project + "/" : "") + ".scrubline/comments.json")) || "[]");
+          if (!Array.isArray(c)) return null;
+          const people = [...new Set(c.map((x) => x && x.author).filter((a) => typeof a === "string" && a && !/^claude$/i.test(a)))];
+          return { open: c.filter((x) => x && x.status !== "resolved").length, total: c.length, people: people.slice(0, 6) };
+        } catch { return null; }
+      });
+    }
+    const whenOf = (r) => (r.date ? ago(r.date) : "");
+    const notesLine = (n) => (!n ? "" : !n.total ? "No notes yet." : `${plural(n.open, "open note")}${n.people.length ? ` from ${n.people.slice(0, 3).join(", ")}${n.people.length > 3 ? ` and ${n.people.length - 3} more` : ""}` : ""}.`);
+    const oldWhy = (r, D) => (r.status === "finished" ? `Approved and closed: everything in it is in ${D === "main" ? "the main version" : D}.` : `Nothing changed for ${Math.round((Date.now() - new Date(r.date)) / 864e5)} days.`);
+    /** A dialog in the page (one at a time), closed with Escape or a click outside. */
+    function dialog(inner, { onClose } = {}) {
+      let box = $("d-dialog");
+      if (!box) { box = document.createElement("div"); box.id = "d-dialog"; main.querySelector(".d").appendChild(box); }
+      const back = document.activeElement;
+      box.hidden = false;
+      box.innerHTML = `<div class="sl-scrim"><div class="sl-dialog" role="alertdialog" aria-modal="true" aria-labelledby="d-dlg-h">${inner}</div></div>`;
+      const close = () => { box.hidden = true; box.replaceChildren(); document.removeEventListener("keydown", key); if (back && back.focus) back.focus(); onClose && onClose(); };
+      const key = (e) => { if (e.key === "Escape") close(); };
+      document.addEventListener("keydown", key);
+      box.querySelector(".sl-scrim").addEventListener("click", (e) => { if (e.target === e.currentTarget) close(); });
+      return { box, close };
+    }
+    /**
+     * 4. "Clean up merged rounds": lists exactly which scrubline/* branches will be deleted (all fully merged), asks,
+     * then checks each one again right before its DELETE (a round that got a new commit meanwhile is kept). Only ever
+     * scrubline/* branches: never claude/*, never the default branch.
+     */
+    function cleanup(info, rounds, done) {
+      const D = info.defaultBranch;
+      const list = rounds.filter((r) => r.status === "finished" && /^scrubline\/./.test(r.name) && r.name !== D);
+      if (!list.length) return;
+      const { box, close } = dialog(`<div class="sl-dialog__head"><h2 id="d-dlg-h" class="t-title-l">Clean up ${plural(list.length, "merged round")}?</h2>
+          <p class="t-body-s c-2">Everything in ${list.length === 1 ? "this round is" : "these rounds is"} already in ${D === "main" ? "the main version" : esc(D)}, so nothing is lost. These branches will be deleted from ${esc(info.full)}:</p></div>
+        <div class="sl-dialog__body"><ul class="d-cleanlist" id="d-clean-list">${list.map((r) => `<li><span class="t-mono">${esc(r.name)}</span><span class="t-caption c-3">merged · last change ${esc(whenOf(r) || "unknown")}</span></li>`).join("")}</ul>
+          <p class="t-caption c-3">Only review rounds (scrubline/…) that are fully merged into ${esc(D)}. Each is checked again just before it’s deleted.</p><p class="sl-help is-error" id="d-clean-msg" role="alert"></p></div>
+        <div class="sl-dialog__foot"><button class="sl-btn" id="d-clean-cancel" type="button">Cancel</button><button class="sl-btn sl-btn--danger" id="d-clean-go" type="button">Delete ${plural(list.length, "round")}</button></div>`);
+      box.querySelector("#d-clean-cancel").addEventListener("click", close);
+      box.querySelector("#d-clean-go").focus();
+      box.querySelector("#d-clean-go").addEventListener("click", async (e) => {
+        e.currentTarget.disabled = true;
+        const out = [];
+        for (const r of list) {
+          try {
+            const c = await ghJSON(`${R(info.full)}/compare/${enc(D)}...${enc(r.name)}`);
+            if ((c.ahead_by ?? (c.commits || []).length) !== 0) { out.push([r.name, "kept: it has changes that aren’t merged"]); continue; }
+            const d = await gh(`${R(info.full)}/git/refs/heads/${enc(r.name)}`, { method: "DELETE" });
+            out.push([r.name, d.ok || d.status === 404 || d.status === 422 ? "deleted" : d.status === 403 ? "GitHub didn’t allow it (403)" : `GitHub ${d.status}`]);
+          } catch (x) { out.push([r.name, x.status === 404 ? "deleted" : x.message]); }
+        }
+        cache.drop(`blist.${info.full}`, `head.${info.full}.`, `round.${info.full}.`); scans.delete(info.full);
+        box.querySelector("#d-clean-list").innerHTML = out.map(([n, s]) => `<li><span class="t-mono">${esc(n)}</span><span class="t-caption ${s === "deleted" ? "c-2" : "d-warn"}">${esc(s)}</span></li>`).join("");
+        const foot = box.querySelector(".sl-dialog__foot");
+        foot.innerHTML = `<button class="sl-btn sl-btn--primary" id="d-clean-done" type="button">Done</button>`;
+        box.querySelector("#d-clean-done").addEventListener("click", () => { close(); done && done(); });
+        box.querySelector("#d-clean-done").focus();
+      });
+    }
+    const canWrite = (info) => !!auth.get() && info.push !== false;
 
     // ------------------------------------------------------------------ 3.2/3.3 where the notes go, then open
     async function projectView(my, full, project, source) {
@@ -696,33 +814,52 @@
       if (my !== seq) return;
       if (!here) return cantOpen(full, project, source, { status: 404, said: `no Hyperframes project in ${project ? project + "/" : "the root"} at ${from.slice(0, 7)}` }, info);
       const D = info.defaultBranch, signedIn = !!auth.get(), fromDefault = source === D;
-      const onDefault = fromDefault || (await projectsAt(info, info.head).catch(() => ({ list: [] }))).list.some((p) => p.dir === project);
+      const [onDefault, rounds] = await Promise.all([
+        fromDefault ? true : projectsAt(info, info.head).then((x) => x.list.some((p) => p.dir === project)).catch(() => false),
+        allRounds(info, br).catch(() => []),
+      ]);
       if (my !== seq) return;
       const names = br.map((b) => b.name), dateOf = (n) => br.find((b) => b.name === n)?.date || null;
-      const review = "scrubline/" + slug(project ? project.split("/").pop() : full.split("/")[1]);
-      const exists = names.includes(review);
-      let fresh = review; for (let i = 2; exists && i < 100 && names.includes(fresh = `${review}-${i}`); i++);
+      const pfx = roundPrefix(project, full);
+      // this video's rounds: open ones (newest first) up front, finished and old ones behind "N older rounds"
+      const mine = rounds.filter((r) => forVideo(r, pfx, project) || r.name === source);
+      const open = mine.filter((r) => r.status === "open").sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+      const older = mine.filter((r) => r.status !== "open");
+      const rec = open[0] || null;
+      const notes = rec ? await roundNotes(info, rec, project).catch(() => null) : null;
+      if (my !== seq) return;
       const title = vTitle(here, full), srcName = placeName(source, D), srcWhen = ago(dateOf(source));
       const tag = (text, cls) => `<span class="sl-status ${cls}">${text}</span>`;
-      const choice = (value, head, desc, tech, t, { checked, disabled } = {}) => `<label class="sl-choice d-choice"><input type="radio" name="d-branch" value="${esc(value)}"${checked ? " checked" : ""}${disabled ? " disabled" : ""}>
-          <span class="d-choice-text"><b class="t-body-s-strong">${head}</b><span class="t-caption c-2">${desc}</span><span class="t-mono c-3">${tech}</span></span>${t || "<span></span>"}</label>`;
+      const choice = (value, head, desc, tech, t, { checked, disabled, extra = "" } = {}) => `<label class="sl-choice d-choice"><input type="radio" name="d-branch" value="${esc(value)}"${checked ? " checked" : ""}${disabled ? " disabled" : ""}>
+          <span class="d-choice-text"><b class="t-body-s-strong">${head}</b><span class="t-caption c-2">${desc}</span><span class="t-mono c-3">${tech}</span>${extra}</span>${t || "<span></span>"}</label>`;
       const updated = (n) => (dateOf(n) ? `Updated ${esc(ago(dateOf(n)))}.` : "");
-      // each place in plain words; the source (the version the link pointed at) is listed even when it's older than the 12 newest
-      const sessions = br.filter((b) => SESSION.test(b.name)).slice(0, 12).map((b) => b.name);
-      if (!fromDefault && !sessions.includes(source)) sessions.push(source);
-      const order = (n) => (n === review ? 0 : n === source ? 1 : /^scrubline\//.test(n) ? 2 : 3);  // this video's round, where it is, other rounds, Claude
-      sessions.sort((a, b) => order(a) - order(b));
-      const placeChoice = (n) => n === review
-        ? choice(n, "Continue review round", `Pick up where it left off. ${updated(n)}`, esc(n), tag("In progress", "sl-status--claude"))
-        : /^scrubline\//.test(n) ? choice(n, "Review round", `${n === source ? "The review round this link points to." : "Another review round."} ${updated(n)}`, esc(n), n === source ? tag("In progress", "sl-status--claude") : "")
-        : /^claude\//.test(n) ? choice(n, "Claude’s working copy", `${n === source ? "Where Claude built this video." : "Where Claude builds videos."} Your notes go straight into Claude’s work. ${updated(n)}`, esc(n), "")
+      const lastChange = (r) => (r.last ? `Last change ${esc(whenOf(r))}: “${esc(r.last.subject)}”.` : r.status === "open" && r.ahead === 0 ? "Nothing in it yet." : updated(r.name));
+      const fresh0 = newRoundName(pfx, "", names);
+      const purposeField = `<span class="d-purpose"><label class="t-caption" for="d-purpose">What’s this round for? <span class="c-3">(optional)</span></label>
+          <input class="sl-input" id="d-purpose" maxlength="60" placeholder="e.g. client cut, legal pass" autocomplete="off" spellcheck="false"${signedIn ? "" : " disabled"}></span>`;
+      const newChoice = (recommended) => choice("__review__", "Start a new review round",
+        signedIn ? `A fresh copy of ${fromDefault ? "the main version" : "this version (" + esc(srcName) + (srcWhen ? ", " + esc(srcWhen) : "") + ")"}, for a separate set of notes.` : "Sign in to start one.",
+        `new branch <span id="d-newname">${esc(fresh0)}</span> from ${esc(source)}`, recommended ? tag("Recommended", "sl-status--resolved") : "", { checked: recommended && signedIn, disabled: !signedIn, extra: purposeField });
+      const roundChoice = (r, i) => i === 0 && r === rec
+        ? choice(r.name, "Continue review round", `${lastChange(r)} ${esc(notesLine(notes))}`.trim(), esc(r.name), tag("Recommended", "sl-status--resolved"), { checked: true })
+        : choice(r.name, "Review round", `Another open round${r.name === source ? " (the one this link points to)" : ""}. ${lastChange(r)}`, esc(r.name), "");
+      const placeChoice = (n) => /^claude\//.test(n)
+        ? choice(n, "Claude’s working copy", `${n === source ? "Where Claude built this video." : "Where Claude builds videos."} Your notes go straight into Claude’s work. ${updated(n)}`, esc(n), "")
         : choice(n, "This version", `Where this video is. Your notes go straight into it. ${updated(n)}`, esc(n), "");
-      const opts = [
-        choice("__review__", "Start a new review round", signedIn ? `A fresh copy of ${fromDefault ? "the main version" : "this version (" + esc(srcName) + (srcWhen ? ", " + esc(srcWhen) : "") + ")"}. Best for a new set of notes.` : "Sign in to start one.",
-          `new branch ${esc(fresh)} from ${esc(source)}`, tag("Recommended", "sl-status--resolved"), { checked: signedIn, disabled: !signedIn }),
-        ...sessions.map(placeChoice),
-        onDefault ? choice(D, "Main version", "The version everyone uses. Changes go live there.", esc(D), tag("Changes go live", "sl-status--open")) : "",
-      ];
+      // other places: Claude's working copies and the version the link points at (not rounds: those are above)
+      const places = br.filter((b) => /^claude\//.test(b.name)).slice(0, 8).map((b) => b.name);
+      if (!fromDefault && !/^scrubline\//.test(source) && !places.includes(source)) places.unshift(source);
+      places.sort((a, b) => (a === source ? -1 : b === source ? 1 : 0));
+      const mainChoice = onDefault ? choice(D, "Main version", "The version everyone uses. Changes go live there.", esc(D), tag("Changes go live", "sl-status--open")) : "";
+      const rest = [...places.map(placeChoice), mainChoice].join("");
+      const olderBlock = older.length ? `<details class="d-more" id="d-older"><summary class="t-body-s-strong">${esc(plural(older.length, "older round"))}</summary>
+          <p class="t-caption c-2">Finished rounds (everything in them is in the main version) and rounds nobody has touched for ${STALE_DAYS} days.</p>
+          ${older.map((r) => choice(r.name, r.status === "finished" ? "Finished round" : "Old round", `${esc(oldWhy(r, D))} ${lastChange(r)}`, esc(r.name), "")).join("")}
+          ${canWrite(info) && rounds.some((r) => r.status === "finished") ? `<button class="sl-btn sl-btn--sm" id="d-cleanup" type="button">Clean up merged rounds</button>` : ""}</details>` : "";
+      const body = rec
+        ? `${open.map(roundChoice).join("")}
+           <details class="d-more" id="d-more"><summary class="t-body-s-strong">More options</summary>${newChoice(false)}${rest}</details>${olderBlock}`
+        : `${newChoice(true)}${rest}${olderBlock}`;
       const direct = new Set([D, ...(fromDefault || /^scrubline\//.test(source) ? [] : [source])]);   // writing to these isn't a review
       const fm = here.formats.filter((f) => f.ratio).map((f) => `${f.ratio}${f.size && !f.name ? ` (${f.size})` : ""}`);
       html(`<div class="d-wrap d-page">${crumbs(full, title)}
@@ -730,8 +867,8 @@
         <div class="d-pick">
           <form id="d-open"><fieldset>
             <legend class="t-title-l">Where should your notes go?</legend>
-            <p class="t-body-s c-2">A review round is a separate copy for one set of notes. Nothing changes in the main version until someone approves it.</p>
-            ${opts.join("")}
+            <p class="t-body-s c-2">${rec ? "There’s a review round in progress. Continue it so everyone’s notes stay together." : "A review round is a separate copy for one set of notes. Nothing changes in the main version until someone approves it."}</p>
+            ${body}
             <p class="sl-help is-error" id="d-open-msg" role="alert"></p>
             <div class="d-row"><button class="sl-btn sl-btn--primary sl-btn--lg" type="submit" id="d-open-go">Open in the studio</button></div>
           </fieldset></form>
@@ -746,39 +883,57 @@
         <div id="d-mainwarn" hidden></div></div>`);
       const pick = () => (main.querySelector('input[name="d-branch"]:checked') || {}).value;
       if (!pick()) { const first = main.querySelector('input[name="d-branch"]:not(:disabled)'); if (first) first.checked = true; }
+      const purpose = () => ($("d-purpose") ? $("d-purpose").value : "");
+      const newName = () => newRoundName(pfx, purpose(), names);
+      $("d-purpose")?.addEventListener("input", () => { $("d-newname").textContent = newName(); main.querySelector('input[value="__review__"]').checked = true; });
+      $("d-purpose")?.addEventListener("focus", () => { main.querySelector('input[value="__review__"]').checked = true; });
+      $("d-cleanup")?.addEventListener("click", () => cleanup(info, rounds, () => render()));
+      let confirmed = false;                                                 // "Start a new one anyway", once
       const go = async (branch) => {
         const btn = $("d-open-go"), msg = $("d-open-msg"); btn.disabled = true; msg.textContent = "";
         try {
           if (!branch) throw new Error("Pick where your notes go.");
           if (branch === "__review__") {
-            branch = fresh;
-            if (!names.includes(fresh)) {                                     // from the commit the video is actually on
-              const r = await gh(`${R(full)}/git/refs`, { method: "POST", body: { ref: "refs/heads/" + fresh, sha: from } });
+            if (rec && !confirmed) { btn.disabled = false; return another(); }
+            branch = newName();
+            if (!names.includes(branch)) {                                   // from the commit the video is actually on
+              const r = await gh(`${R(full)}/git/refs`, { method: "POST", body: { ref: "refs/heads/" + branch, sha: from } });
               if (r.status === 403 || r.status === 404) throw new Error(`GitHub won’t let this sign-in start review rounds in ${full}.${K.appInstallURL ? " Check that the Scrubline app is installed on it with Contents: Read and write." : ""}`);
-              if (!r.ok && r.status !== 422) throw new Error(`GitHub ${r.status} starting ${fresh}.`);   // 422: it exists already; reuse it
+              if (!r.ok && r.status !== 422) throw new Error(`GitHub ${r.status} starting ${branch}.`);   // 422: someone made it a moment ago; reuse it
               cache.drop(`blist.${full}`, `head.${full}.`); scans.delete(full);   // its branches changed; what's in each commit didn't
             }
           }
           location.assign(K.studioLink(full, branch, project));
         } catch (x) { msg.textContent = x.message; btn.disabled = false; }
       };
+      // 2. a new round while one is open: say so first, in one line, and offer to continue that one instead
+      const another = () => {
+        const n = notes && notes.total ? `${plural(notes.open, "open note")}` : "no notes yet";
+        const { box, close } = dialog(`<div class="sl-dialog__head"><h2 id="d-dlg-h" class="t-title-l">Start another round?</h2>
+            <p class="t-body-s" id="d-another-p">There’s already an open round from ${esc(whenOf(rec) || "earlier")} with ${esc(n)}. Continue that one instead?</p></div>
+          <div class="sl-dialog__body"><details><summary class="t-caption c-2">In git terms</summary><p class="t-mono c-3">Open: ${esc(rec.name)}. New: ${esc(newName())} from ${esc(source)}.</p></details></div>
+          <div class="sl-dialog__foot"><button class="sl-btn" id="d-another-new" type="button">Start a new round anyway</button><button class="sl-btn sl-btn--primary" id="d-another-continue" type="button">Continue that round</button></div>`);
+        box.querySelector("#d-another-continue").focus();
+        box.querySelector("#d-another-continue").addEventListener("click", () => { close(); main.querySelector(`input[name="d-branch"][value="${CSS.escape(rec.name)}"]`).checked = true; go(rec.name); });
+        box.querySelector("#d-another-new").addEventListener("click", () => { close(); confirmed = true; go("__review__"); });
+      };
       $("d-open").addEventListener("submit", (e) => { e.preventDefault(); const b = pick(); if (direct.has(b)) return warn(b); go(b); });
       // 3.3: writing straight to the main version (or the version the video is in) asks first
       const warn = (b) => {
         const box = $("d-mainwarn"), isMain = b === D, name = isMain ? "the main version" : /^claude\//.test(b) ? "Claude’s working copy" : "this version";
-        const canReview = !main.querySelector('input[value="__review__"]').disabled;
+        const canReview = !!rec || !main.querySelector('input[value="__review__"]').disabled;
         box.hidden = false;
         box.innerHTML = `<div class="sl-scrim"><div class="sl-dialog" role="alertdialog" aria-modal="true" aria-labelledby="d-mw-h" aria-describedby="d-mw-p">
           <div class="sl-dialog__head"><span class="sl-status sl-status--open">${I("alert", "sm")}Changes go live</span><h2 id="d-mw-h" class="t-title-l">Edit ${isMain ? "the main version" : esc(name)} directly?</h2>
             <p class="t-body-s c-2" id="d-mw-p">Your comments and edits would be saved straight into ${isMain ? "the main version" : esc(name)} of ${esc(title)}${isMain ? ", the one everyone else uses" : ""}. A review round keeps them apart until you’re ready.</p></div>
-          <div class="sl-dialog__body"><details><summary class="t-caption c-2">In git terms</summary><p class="t-mono c-3">Comments and overrides would be committed to ${esc(b)} in ${esc(full)}. A review round is a new branch, ${esc(fresh)}.</p></details></div>
-          <div class="sl-dialog__foot"><button class="sl-btn sl-btn--danger" id="d-mw-go" type="button">Edit ${isMain ? "the main version" : esc(name)}</button>${canReview ? `<button class="sl-btn sl-btn--primary" id="d-mw-review" type="button">Start a review round instead</button>` : `<button class="sl-btn" id="d-mw-cancel" type="button">Cancel</button>`}</div>
+          <div class="sl-dialog__body"><details><summary class="t-caption c-2">In git terms</summary><p class="t-mono c-3">Comments and overrides would be committed to ${esc(b)} in ${esc(full)}. A review round is a branch, ${esc(rec ? rec.name : newName())}.</p></details></div>
+          <div class="sl-dialog__foot"><button class="sl-btn sl-btn--danger" id="d-mw-go" type="button">Edit ${isMain ? "the main version" : esc(name)}</button>${canReview ? `<button class="sl-btn sl-btn--primary" id="d-mw-review" type="button">${rec ? "Continue the review round instead" : "Start a review round instead"}</button>` : `<button class="sl-btn" id="d-mw-cancel" type="button">Cancel</button>`}</div>
         </div></div>`;
         const close = () => { box.hidden = true; box.replaceChildren(); $("d-open-go").focus(); document.removeEventListener("keydown", esc_); };
         const esc_ = (e) => { if (e.key === "Escape") close(); };
         document.addEventListener("keydown", esc_);
         $("d-mw-go").addEventListener("click", () => { box.hidden = true; document.removeEventListener("keydown", esc_); go(b); });
-        $("d-mw-review")?.addEventListener("click", () => { main.querySelector('input[value="__review__"]').checked = true; close(); });
+        $("d-mw-review")?.addEventListener("click", () => { main.querySelector(rec ? `input[name="d-branch"][value="${CSS.escape(rec.name)}"]` : 'input[value="__review__"]').checked = true; close(); });
         $("d-mw-cancel")?.addEventListener("click", close);
         box.querySelector(".sl-scrim").addEventListener("click", (e) => { if (e.target === e.currentTarget) close(); });
         ($("d-mw-review") || $("d-mw-cancel")).focus();

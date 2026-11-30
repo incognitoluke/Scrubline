@@ -321,6 +321,23 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
 .d-pick fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 10px; min-width: 0; }
 .d-pick legend { margin-bottom: 4px; padding: 0; }
 .d-pick aside { display: grid; gap: 14px; align-content: start; }
+/* review rounds: "More options", "N older rounds", the purpose of a new round, the clean-up list */
+.d-more { display: grid; gap: 10px; border-top: 1px solid var(--sl-line-hair); padding-top: 12px; }
+.d-more[open] > summary { margin-bottom: 2px; }
+.d-more > summary, .d-olderplaces > summary { min-height: var(--sl-size-tap); display: flex; align-items: center; gap: 10px; color: var(--sl-text-secondary); list-style: none; }
+.d-more > summary::-webkit-details-marker, .d-olderplaces > summary::-webkit-details-marker { display: none; }
+.d-more > summary::before, .d-olderplaces > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform var(--sl-motion-fast, 120ms) ease; }
+.d-more[open] > summary::before, .d-olderplaces[open] > summary::before { transform: rotate(45deg); }
+.d-more > summary:hover, .d-olderplaces > summary:hover { color: var(--sl-text-primary); }
+.d-more > .sl-btn { justify-self: start; }
+.d-purpose { display: grid; gap: 4px; margin-top: 6px; max-width: 360px; }
+.d .sl-choice .d-purpose .sl-input { height: 36px; margin: 0; width: 100%; min-width: 0; padding: 0 10px; font: 400 14px/1.2 var(--sl-font-ui); }
+.d-olderplaces { flex-basis: 100%; }
+.d-olderplaces .d-places { margin-top: 6px; }
+.d-cleanlist { display: grid; gap: 0; border-top: 1px solid var(--sl-line-hair); }
+.d-cleanlist li { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--sl-line-hair); }
+.d-cleanlist .t-mono { overflow-wrap: anywhere; font-size: 12px; }
+.d-warn { color: var(--sl-status-open); }
 .d-missing { display: grid; grid-template-columns: minmax(0, 600px) 1fr; gap: 64px; padding-top: 40px; align-items: start; }
 .d-missing .sl-empty { gap: 18px; max-width: 600px; }
 .d-missing ul { display: grid; gap: 10px; width: 100%; border-top: 1px solid var(--sl-line-hair); padding-top: 12px; }

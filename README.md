@@ -38,7 +38,7 @@ Or just ask: *"Open this project in Scrubline."* Claude then does the following:
 
 In a cloud session (Claude Code on the web, or any remote machine), step 2 also pushes the `scrubline/<project>` branch, and step 3 gives you the hosted studio's link instead: see [GitHub mode](#github-mode-cloud-sessions).
 
-From there, ask for changes, or leave comments on the frame (press C, then click) and run `/scrubline:review`. Claude fixes each comment in the source, checks the frame, replies on the comment, and commits the round to the branch (`scrubline_checkpoint`). The studio follows all of it live: edits reload the picture, and commits show up in **Versions** (review rounds) and the **Details** drawer. When you're happy, ask Claude to push the branch and open a pull request.
+From there, ask for changes, or leave comments on the frame (press C, then click) and run `/scrubline:review`. Claude fixes each comment in the source, checks the frame, replies on the comment, and commits the round to the branch (`scrubline_checkpoint`). The studio follows all of it live: edits reload the picture, and commits show up in **Versions** (review rounds) and the **Details** drawer. When you're happy, ask Claude to push the branch and open a pull request, or, in the hosted studio, press **Approve and close this round** (see [Review rounds](#review-rounds)).
 
 The plugin has no npm dependencies. Node 20+ and `git` are all it needs. To grab frames (`scrubline_frame`), Claude also needs Playwright with Chromium: run `npm i playwright && npx playwright install chromium` in this folder or in your project.
 
@@ -64,7 +64,7 @@ Your repository may hold code that has nothing to do with the video. Scrubline k
 When Claude Code isn't on your computer, a localhost studio can't reach you. In GitHub mode the branch on GitHub is the meeting point instead (full spec: [`docs/github-mode.md`](docs/github-mode.md)):
 
 - `scrubline_open` (GitHub mode is its default when `CLAUDE_CODE_REMOTE=true`; or pass `mode: "github"`) works on the `scrubline/<project>` branch, pushes it, and returns a link to the **hosted studio**: `https://scrubline.video/?repo=owner/name&branch=…&project=…`.
-- Or just open **https://scrubline.video** and sign in: the dashboard lists the repositories you can open, finds each one's Hyperframes projects (on the default branch, or on the `claude/*` and `scrubline/*` branches where Claude builds them), and lets you start a review branch (`scrubline/<project>`, from the branch the project is on) or pick an existing one, then opens the studio. Your last five sessions are one tap away, and the studio's **← Projects** goes back. It works on a phone.
+- Or just open **https://scrubline.video** and sign in: the dashboard lists the repositories you can open, finds each one's Hyperframes projects (on the default branch, or on the `claude/*` and `scrubline/*` branches where Claude builds them), and picks where your notes go: the video's open review round by default, so everyone's notes stay together (a new round is under **More options**, named for its purpose), then opens the studio. Your last five sessions are one tap away, and the studio's **← Projects** goes back. It works on a phone.
 - The hosted studio is static pages on Vercel. It reads the project from that branch on GitHub, and a service worker serves the project's files, so the film plays exactly as it does locally. It follows the branch: when Claude pushes, it reloads on the new commit, downloading only the files that changed.
 - **Your GitHub sign-in never meets the project's code.** The page you open (`scrubline.video`) holds the token and runs nothing from the repo; the studio and the project's scenes run in a sandboxed frame on a second origin (`scenes.scrubline.video`) that asks the page for files and can only write comments and studio edits on this branch.
 - Viewing a public repo needs nothing (it updates when you come back to the tab or press **Refresh**, since GitHub allows 60 requests an hour without signing in). To comment, edit, get live updates or open a private repo, press **Sign in** → **Sign in with GitHub** (the first time, GitHub asks which repositories the Scrubline app may use). A pasted [fine-grained token](https://github.com/settings/personal-access-tokens/new) (*Contents: Read and write*) works too. Each comment and reply is a commit on the branch.
@@ -72,12 +72,21 @@ When Claude Code isn't on your computer, a localhost studio can't reach you. In 
 - Claude's tools pull those commits in before reading (keeping Claude's uncommitted work), push replies right away, and `scrubline_checkpoint` pushes by default. Concurrent comments merge by id (a small git merge driver), not as conflicts.
 - The studio shows committed, pushed work only. Uncommitted edits stay in the cloud session until a checkpoint.
 
+### Review rounds
+
+A `scrubline/*` branch is a **review round**: one copy of the video for one set of notes. Scrubline keeps them from piling up:
+
+- **Continue by default.** When a video has an open round (a `scrubline/*` branch for it that isn't merged yet), the dashboard preselects the most recently changed one, with its last change, open notes and who wrote them, so several reviewers land on the same branch. Claude's `scrubline_open` resumes `scrubline/<project>` and never starts a numbered round; `scrubline_status` lists the project's other open rounds.
+- **A new round on purpose.** "Start a new review round" sits under **More options** while a round is open, asks what the round is for, and is named after it (`scrubline/launch-film-client-cut`), or after the date without one (`scrubline/launch-film-2026-11-30`); never `-2`, `-3`. If another round is open it says so first, in one line.
+- **Finish a round.** Writers press **Approve and close this round** (studio: Versions tab or Details drawer). **Merge now** merges it into the main version and deletes the branch; **Ask for approval** opens a pull request, and the branch is deleted once it's merged. A round with commits that aren't merged is never deleted.
+- **Old rounds.** Finished rounds (fully merged) and rounds untouched for 30 days are tucked behind "N older rounds". Writers get **Clean up merged rounds**, which lists exactly which `scrubline/*` branches it will delete (all fully merged) and asks first. It never touches `claude/*` or the default branch. Existing `-2`/`-3` branches show up as rounds like any other, and are offered for clean-up once they're merged; nothing is migrated automatically.
+
 **Hosting.** `vercel.json` builds `_site/` with `node tools/stage_hosted.mjs` and serves it, with the sign-in function in `api/github/token.js`. Each broker/scenes pair in `hosted/origins.json` is two domains on the one Vercel project (`scrubline.video` + `scenes.scrubline.video`, and `scrubline-ten.vercel.app` + `scrubline-scenes.vercel.app` until the custom domain is live). Sign-in needs a GitHub App and three Vercel environment variables: see [`docs/github-mode.md`](docs/github-mode.md#sign-in-a-github-app) and the setup list below. To self-host elsewhere, change `hosted/origins.json` and `vercel.json` to your two hosts, deploy, and point Claude at the broker with `SCRUBLINE_STUDIO_URL`; without a GitHub App, the studio offers the pasted-token sign-in only.
 
 **One-time setup (Vercel + GitHub):**
 
 1. Vercel → the project → *Settings → Domains*: add `scrubline.video` and `scenes.scrubline.video` (and, for before DNS is live, `scrubline-scenes.vercel.app`).
-2. GitHub → *Settings → Developer settings → GitHub Apps → New GitHub App*: callback URLs `https://scrubline.video/auth/callback.html` and `https://scrubline-ten.vercel.app/auth/callback.html`; *Expire user authorization tokens* on; webhook off; repository permissions *Contents: Read and write* and *Metadata: Read-only*; any account may install it. Then generate a client secret.
+2. GitHub → *Settings → Developer settings → GitHub Apps → New GitHub App*: callback URLs `https://scrubline.video/auth/callback.html` and `https://scrubline-ten.vercel.app/auth/callback.html`; *Expire user authorization tokens* on; webhook off; repository permissions *Contents: Read and write*, *Metadata: Read-only* and *Pull requests: Read and write* (for **Ask for approval**; without it, **Merge now** still works through GitHub's merge API); any account may install it. Then generate a client secret.
    - *After an install:* leave *Request user authorization (OAuth) during installation* **off** and set the *Setup URL* to `https://scrubline.video/auth/callback.html`, with *Redirect on update* on. GitHub then sends people back there after they install the App or change its repositories, and Scrubline returns them to the studio page they came from, with an "installed" note. (If you leave the OAuth option on instead, GitHub ignores the Setup URL and uses the callback URL; that works the same way, because Scrubline never uses the code GitHub adds to an install return; see [docs/github-mode.md](docs/github-mode.md#sign-in-a-github-app).) People sign in with **Sign in with GitHub** either way.
 3. Vercel → *Settings → Environment Variables* (Production): `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_SLUG` (the App's URL name). Redeploy.
 
@@ -257,7 +266,7 @@ examples/northstar-launch/   sample project
 
 ## Roadmap
 
-1. Pull requests: open one from the Details drawer, and map comments to pull-request review threads.
+1. Map comments to pull-request review threads (a round's pull request already comes from **Approve and close this round**).
 2. Trim and stretch layers, and retime individual tweens.
 3. More property edits (position, scale, size), and swapping assets from the assets panel.
 4. A render queue with progress, and side-by-side comparison of two renders.
