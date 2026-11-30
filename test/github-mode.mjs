@@ -14,23 +14,26 @@
 //   6. a private repo: files come from the broker (blob API), never from raw; seeking slices the cached blob
 //   7. rate limit nearly used: updates pause with a note
 //   8. the pasted-token fallback
-//   9. the dashboard (no session link): signed-out landing; GitHub sign-in back to the dashboard; the repo list
-//      (installations), search, a repo with no project, finding the project, branches (escaped), the warning on main,
-//      "Start a review branch" creating scrubline/video and opening the studio on it, "← Projects", recent sessions;
-//      then a pasted token: /user/repos, "owner/name", reusing the review branch
+//   9. the dashboard (no session link): the sign-in page (no API calls; the token tucked away); GitHub sign-in back to
+//      Home; Home's list (installations, then the 4 newest repositories looked inside: the video's title, length and
+//      formats), "Add repositories", search and "nothing matches", a repo with no video, a repo's video and where it is,
+//      the review-round choice (branches in plain words, escaped), the main version asking first, a new review round
+//      created and opened, "← Projects", "Continue where you left off", a link that doesn't open; GitHub unreachable and
+//      Try again; nothing to review yet; then a pasted token: /user/repos, "owner/name", continuing the review round
 //  11. studio edits are held and committed in batches: several edits → one commit after the idle timer; Save now; a
 //      comment saves pending edits first; a draft survives a reload (on the broker origin only); a remote change merges
 //      in live; a same-key conflict is shown, settled and committed; the 10-minute cap; edits on removed elements
 //  12. projects on other branches: the automatic scan when the default branch has none (deduped commits scanned once,
-//      the budget and "Check more"), "Look on a branch…", a review branch made from the branch the project is on and
-//      the studio opening on it, the warning for writing straight to that branch, and the signed-out budget
+//      the budget, "Look in N more places", Stop), a specific branch, a review round made from the branch the project is
+//      on and the studio opening on it, the question before writing straight to that branch, and the signed-out budget
 //  13. the format switch (16:9 ↔ 9:16): the frame stays on the studio page, the format loads, the playhead is kept,
 //      comments are filtered by format; a deep link with ?format=vertical; a project folder URL gets a page, not a bare 404
 //  10. back from installing the GitHub App: GitHub's callback with a code, an installation id and no state lands back on
 //      the studio without exchanging that code, and the install banner clears; signed out, a fresh sign-in starts; a
-//      return address on another origin goes to the broker's root; a forged callback (code, no state) is refused
+//      return address on another origin goes to the broker's root; installed from Home, Home says how many repositories it
+//      can now see; a forged callback (code, no state) is refused, with Sign in again and Go to Home
 //
-//   npm run test:github  [-- screenshot.png]      (SCRUBLINE_SHOTS=<dir> also saves the dashboard's views, at phone size)
+//   npm run test:github  [-- screenshot.png]      (SCRUBLINE_SHOTS=<dir> also saves the dashboard's and sign-in views)
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { execFileSync } from "node:child_process";
@@ -327,13 +330,13 @@ try {
   // ------------------------------------------------------------------ 9. the dashboard
   {
     const DASH = `${srv.broker}/?` + TEST("").slice(1);
-    const shot = async (pg, n) => { if (process.env.SCRUBLINE_SHOTS) await pg.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, n + ".png") }); };
+    const shot = async (pg, n) => { if (process.env.SCRUBLINE_SHOTS) await pg.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, n + ".png"), fullPage: true }); };
+    const path0 = (c) => c.path.replace(/\?.*/, "");
     run(bare, "branch", "claude/<b>x</b>", "main");                     // a valid ref name that must be shown as text
     const mainSha = run(bare, "rev-parse", "refs/heads/main");
     const c9 = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });   // a phone
-    const p9 = await studio(c9, DASH);
-    // signed out: the landing, and not a single API call
     const a0 = apiCalls().length;
+    const p9 = await studio(c9, DASH);
     await p9.waitForSelector(".mm-landing #mm-signin");
     assert.match(await p9.textContent(".mm-hero2__title"), /Storyboard\s*to Boardroom/i);
     assert.match(await p9.textContent(".mm-band"), /Claude builds the video/);
@@ -346,87 +349,150 @@ try {
     const tap = await p9.locator("#mm-signin").boundingBox();
     assert.ok(tap.height >= 44 && tap.width >= 300, "a big tap target on a phone");
     assert.ok((await p9.locator("#mm-nav-signin").boundingBox()).height >= 44, "the navbar's Sign in is a 44px target on a phone");
-    // Sign in opens the sign-in form: GitHub, or a pasted token
+    // Sign in opens 1.2, the sign-in page: GitHub first, the token tucked away; not a single API call; its art from the
+    // broker origin (CSP img-src 'self')
     await p9.click("#mm-signin");
     await p9.waitForSelector("#d-signin");
-    assert.equal(await p9.locator(".d-pat summary").textContent(), "Use a token instead");
-    assert.equal(apiCalls().length, a0, "the signed-out landing makes no GitHub API calls");
-    // sign in from the landing: back on the dashboard, with the list
-    await p9.click("#d-signin");
-    await p9.waitForURL((u) => u.href.startsWith(srv.broker + "/?scenes="), { timeout: 20000 });
+    assert.equal(new URL(p9.url()).hash, "#signin");
+    assert.equal(await p9.textContent(".d-auth h1"), "Open the videos you already work on.");
+    assert.equal((await p9.textContent("#d-signin")).trim(), "Continue with GitHub");
+    assert.equal(await p9.textContent("#d-pat summary"), "Other ways to sign in");
+    assert.ok(!(await p9.isVisible("#d-pat-input")), "the token field is tucked away");
+    assert.ok(await p9.evaluate(() => document.querySelector(".d-auth__art img").complete && document.querySelector(".d-auth__art img").naturalWidth > 0), "the art loads");
+    assert.ok(!(await p9.isVisible(".b-bar")), "the sign-in page has no bar: the brand sits on the art");
+    assert.equal(apiCalls().length, a0, "the signed-out pages make no GitHub API calls");
+    await shot(p9, "1-signin");
+    const tap2 = await p9.locator("#d-signin").boundingBox();
+    assert.ok(tap2.height >= 44 && tap2.width >= 300, "a big tap target on a phone");
+    // sign in: through the callback (1.4: who, which repositories), back to Home
     const a1 = apiCalls().length;
-    await p9.waitForSelector("#d-groups .d-item");
-    const listCalls = apiCalls().slice(a1);
-    console.log(`9 dashboard: signed-out landing 0 API calls · signed-in list ${listCalls.length} (${listCalls.map((c) => c.path.replace(/\?.*/, "")).join(", ")})`);
-    assert.deepEqual(listCalls.map((c) => c.path.replace(/\?.*/, "")), ["/user", "/user/installations", "/user/installations/7/repositories"], "3 calls, and no repo's tree until it's picked");
-    assert.match(await p9.textContent("#b-account"), /@reviewer/); assert.equal(await p9.locator("#b-account img.b-avatar").count(), 1);
+    await p9.click("#d-signin");
+    await p9.waitForURL((u) => u.href.startsWith(srv.broker + "/?scenes=") && !u.hash, { timeout: 20000 });
+    await p9.waitForSelector("#d-groups .sl-prow");
+    await until("Home looked inside the newest repositories", () => p9.evaluate(() => !/looking in/.test(document.getElementById("d-count")?.textContent || "looking in")));
+    // the callback (1.4) asks who signed in and how many repositories the App can open (per_page=1: just the count) ...
+    const since = apiCalls().slice(a1), cb = since.findIndex((c) => /^\/user\/installations\/7\/repositories\?per_page=1$/.test(c.path));
+    assert.deepEqual(since.slice(0, cb + 1).map((c) => c.path), ["/user", "/user/installations?per_page=100", "/user/installations/7/repositories?per_page=1"], "the callback's steps: 3 calls");
+    // ... then Home: the broker's /user, the list (2 calls), and the 4 most recently pushed repositories looked inside
+    const listCalls = since.slice(cb + 1);
+    console.log(`9 dashboard: signed-out pages 0 API calls · callback 3 · Home ${listCalls.length} (${listCalls.map(path0).join(", ")})`);
+    assert.deepEqual(listCalls.slice(0, 3).map(path0), ["/user", "/user/installations", "/user/installations/7/repositories"], "the list: 3 calls");
+    assert.equal(listCalls.length, 3 + 4 * 3, "then the 4 most recently pushed repositories are looked inside (repo, head, tree each), the rest aren't");
+    assert.equal(listCalls.filter((c) => c.path.includes("/git/trees/")).length, 4);
+    assert.match(await p9.getAttribute("#b-account", "aria-label"), /^Account: Robin Reviewer, @reviewer$/); assert.equal(await p9.locator("#b-account img.b-avatar").count(), 1);
+    assert.match(await p9.textContent(".d-hello h1"), /^Good (morning|afternoon|evening), Robin\.$/);
     await p9.click("#b-account");
     assert.equal(await p9.textContent("#b-who"), "Signed in as @reviewer with GitHub.");
     assert.ok(await p9.isVisible("#b-signout")); assert.ok(!(await p9.isVisible("#b-github")), "signed in: the menu says who, not another Sign in");
     await p9.click("#b-cancel");
-    assert.equal(await p9.textContent(".d-group h3"), "example");
-    assert.equal(await p9.locator("#d-groups .d-item").count(), 9);
-    assert.match(await p9.getAttribute("a.d-add", "href"), /^https:\/\/github\.com\/apps\/scrubline-test\/installations\/new$/);
-    await shot(p9, "2-repositories");
+    // 2.2 Home: the video, from the repository's own files (title from meta.json, length, both formats, the main version)
+    assert.equal(await p9.locator("#d-groups .d-repo").count(), 1);
+    assert.equal(await p9.textContent("#d-groups .sl-prow__title b"), "Northstar launch film (Scrubline sample)");
+    assert.equal(await p9.textContent("#d-groups .sl-prow__title code"), "video/");
+    assert.match(await p9.textContent("#d-groups .sl-prow__meta"), /^film · 0:10 · 16:9 · 9:16$/);
+    assert.equal(await p9.locator("#d-others li").count(), 8, "the other repositories are listed to open");
+    assert.equal(await p9.textContent("#d-count"), "1 video in 1 repository");
+    assert.equal(await p9.getAttribute("#d-addbar", "href"), "#install");
+    await shot(p9, "2-home");
+    // 1.3 add repositories: plain words, then GitHub; coming back lands on Home
+    await p9.click("#d-addbar"); await p9.waitForSelector("#d-install-go");
+    assert.equal(await p9.textContent(".d-auth h1"), "Choose which repositories Scrubline can open.");
+    assert.match(await p9.getAttribute("#d-install-go", "href"), /^https:\/\/github\.com\/apps\/scrubline-test\/installations\/new$/);
+    await shot(p9, "1-install");
+    await p9.click("text=Not now, just look around"); await p9.waitForSelector("#d-groups .sl-prow");
+    // search: names, folders and repositories; 2.6 nothing matches
     await p9.fill("#d-search", "fil");
-    assert.deepEqual(await p9.locator("#d-groups li:not([hidden]) .d-item b").allTextContents(), ["film"]);
-    await p9.fill("#d-search", "");
+    assert.equal(await p9.locator("#d-groups .sl-prow:not([hidden])").count(), 1); assert.ok(!(await p9.isVisible("#d-others")));
+    await p9.fill("#d-search", "dermacare");
+    assert.ok(await p9.isVisible("#d-noresults-panel")); assert.match(await p9.textContent("#d-noresults-panel h2"), /Nothing matches “dermacare”\./);
+    await shot(p9, "2-noresults");
+    await p9.click("#d-clear"); assert.ok(!(await p9.isVisible("#d-noresults-panel"))); assert.ok(await p9.isVisible("#d-groups .sl-prow"));
     // cached: going back home costs no API calls; Refresh drops the cache
     const a2 = apiCalls().length;
     await p9.evaluate(() => { location.hash = "#repo=example/empty"; });
-    await p9.waitForSelector(".d-empty");
-    assert.match(await p9.textContent(".d-empty"), /No Hyperframes project on main/);
-    assert.equal(await p9.getAttribute(".d-empty a", "href"), "https://github.com/incognitoluke/Scrubline#what-a-project-needs");
+    await p9.waitForSelector("#d-none");
+    assert.equal(await p9.textContent("#d-none h2"), "No video here yet.");
+    assert.equal(await p9.getAttribute("#d-none a[target]", "href"), "https://github.com/incognitoluke/Scrubline#what-a-project-needs");
+    assert.ok(await p9.isVisible("#d-none #d-onbranch-input"), "3.5: the branch field is out in the open");
     assert.equal(await p9.locator("#d-template-hook").count(), 1);
-    await p9.goBack(); await p9.waitForSelector("#d-groups .d-item");
+    await shot(p9, "3-none");
+    await p9.goBack(); await p9.waitForSelector("#d-groups .sl-prow");
     assert.ok(!apiCalls().slice(a2).some((c) => c.path.startsWith("/user/installations")), "the repo list comes from the cache");
     await p9.click("#b-refresh"); await until("refresh reloads the list", () => apiCalls().slice(a2).some((c) => c.path.startsWith("/user/installations")));
-    await p9.waitForSelector("#d-groups .d-item");
-    // the film repo: its project, with size and length; its tree is only loaded now
-    const a3 = apiCalls().length;
-    await p9.click('#d-groups a.d-item[href="#repo=example%2Ffilm"]');
-    await p9.waitForFunction(() => document.querySelector(".d-sec h2")?.textContent === "example/film" && document.querySelector(".d-list .d-item"));
-    const repoCalls = apiCalls().slice(a3);
-    assert.deepEqual(await p9.locator(".d-list .d-item b").allTextContents(), ["video/"]);
-    assert.match(await p9.textContent(".d-list .d-item span"), /1920×1080 · 10\.2 s/);
-    await shot(p9, "3-projects");
-    // its branches: session branches with times, escaped names, the review branch as the default, a warning on main
+    await p9.waitForSelector("#d-groups .sl-prow");
+    // 3.1 the film repo: its video, the facts from its tree, where it is
+    await p9.click('#d-groups .d-repo__head a[href="#repo=example%2Ffilm"]');
+    await p9.waitForSelector(".d-vid");
+    assert.equal(await p9.textContent(".d-vid code"), "video/");
+    assert.match(await p9.textContent(".d-vid .d-facts"), /^0:10 · 16:9 and 9:16 · 3 scenes · \d+ files$/);
+    assert.equal(await p9.textContent(".d-vid .d-where b"), "Only in the main version.");
+    assert.equal(await p9.textContent("#d-repo-sub"), "1 video, found in 1 place");
+    await shot(p9, "3-project");
+    // 3.2 where the notes go: a new review round (recommended), the session branches in plain words (escaped), the main version
     const a4 = apiCalls().length;
-    await p9.click(".d-list a.d-item");
+    await p9.click(".d-vid .d-choose");
     await p9.waitForSelector("#d-open");
-    const branchCalls = apiCalls().slice(a4);
-    console.log(`  repo view ${repoCalls.length} API calls (${repoCalls.map((c) => c.path.replace(/\?.*/, "").replace("/repos/example/film", "")).join(", ") || "-"}) · branch view ${branchCalls.length}`);
-    const labels = await p9.locator(".d-choice b").allTextContents();
-    assert.equal(labels[0], "Start a review branch: scrubline/video");
-    assert.ok(labels.includes("scrubline/review-film") && labels.includes("claude/<b>x</b>") && labels.at(-1) === "main", "session branches and main: " + labels.join(" | "));
+    console.log(`  round view ${apiCalls().length - a4} API calls`);
+    const titles = await p9.locator(".d-choice b").allTextContents(), techs = await p9.locator(".d-choice .t-mono").allTextContents();
+    assert.equal(titles[0], "Start a new review round"); assert.equal(techs[0], "new branch scrubline/video from main");
+    assert.equal(titles.at(-1), "Main version"); assert.equal(techs.at(-1), "main");
+    assert.ok(techs.includes("scrubline/review-film") && techs.includes("claude/<b>x</b>"), "session branches: " + techs.join(" | "));
+    assert.equal(titles[techs.indexOf("claude/<b>x</b>")], "Claude’s working copy");
     assert.ok(!(await p9.innerHTML("#d-open")).includes("<b>x</b>"), "a branch name is text, not markup");
     assert.equal(await p9.locator('input[name="d-branch"]:checked').getAttribute("value"), "__review__");
-    assert.match(await p9.textContent(".d-choice:has(input[value='scrubline/review-film']) span span"), /last commit/);
-    assert.ok(!(await p9.isVisible("#d-warn")));
-    await p9.click(".d-choice:has(input[value='main'])");
-    assert.ok(await p9.isVisible("#d-warn")); assert.match(await p9.textContent("#d-warn"), /committed straight to main/);
-    await shot(p9, "4-branch-main-warning");
-    await p9.click(".d-choice:has(input[value='__review__'])");
-    assert.ok(!(await p9.isVisible("#d-warn")));
+    assert.match(await p9.textContent(".d-choice:has(input[value='scrubline/review-film'])"), /Updated/);
+    await shot(p9, "3-round");
+    // 3.3 the main version asks first; "Start a review round instead" goes back to the round
+    await p9.click(".d-choice:has(input[value='main'])"); await p9.click("#d-open-go");
+    await p9.waitForSelector(".sl-dialog[role=alertdialog]");
+    assert.equal(await p9.textContent("#d-mw-h"), "Edit the main version directly?");
+    assert.match(await p9.textContent(".sl-dialog"), /committed to main in example\/film/);
+    await shot(p9, "3-mainwarn");
+    await p9.click("#d-mw-review");
+    assert.ok(!(await p9.isVisible(".sl-dialog"))); assert.equal(await p9.locator('input[name="d-branch"]:checked').getAttribute("value"), "__review__");
     // open: creates scrubline/video from main and opens the studio on it
     await p9.click("#d-open-go");
     await p9.waitForURL((u) => u.searchParams.get("branch") === "scrubline/video", { timeout: 20000 });
-    assert.equal(run(bare, "rev-parse", "refs/heads/scrubline/video"), mainSha, "the review branch starts at main");
+    assert.equal(run(bare, "rev-parse", "refs/heads/scrubline/video"), mainSha, "the review round starts at main");
     assert.ok(gh.requests.some((r) => r.method === "POST" && r.path.endsWith("/git/refs") && r.status === 201));
     assert.equal(new URL(p9.url()).searchParams.get("project"), "video");
     await loaded(p9);
     assert.ok(await p9.isVisible("#b-back")); assert.equal(await p9.textContent("#b-back"), "← Projects");
-    // back to the dashboard: the session is first in Recent sessions, one tap reopens it
-    await p9.click("#b-back"); await p9.waitForSelector(".d-sec h2");
-    assert.equal(await p9.textContent(".d-sec h2"), "Recent sessions");
-    await shot(p9, "5-recent");
-    assert.match(await p9.textContent(".d-sec .d-item"), /example\/film.*scrubline\/video · video\//);
-    await p9.click(".d-sec a.d-item");
+    // back to Home: the session is first in "Continue where you left off", one tap reopens it
+    await p9.click("#b-back"); await p9.waitForSelector("#d-recent-h");
+    assert.equal(await p9.textContent("#d-recent-h"), "Continue where you left off");
+    assert.match(await p9.textContent(".d-recent li"), /Northstar launch film \(Scrubline sample\)\s*Review round · film\s*Opened just now/);
+    await shot(p9, "2-home-recent");
+    await p9.click(".d-recent a");
     await p9.waitForURL((u) => u.searchParams.get("branch") === "scrubline/video"); await loaded(p9);
+    // 9.4 a link to a video that isn't there
+    await p9.goto(DASH + "#repo=example/film&project=teaser&branch=scrubline/teaser"); await p9.waitForSelector("#d-missing");
+    assert.equal(await p9.textContent("#d-missing h1"), "We can’t find this video.");
+    assert.match(await p9.textContent("#d-missing details"), /scrubline\/teaser[\s\S]*GitHub said\s*422 on \/commits\/scrubline\/teaser/);
+    assert.equal(await p9.getAttribute("#d-missing a.sl-btn--primary", "href"), "#repo=example%2Ffilm");
+    await shot(p9, "9-missing");
+    await p9.goto(DASH + "#repo=example/film&project=nope"); await p9.waitForSelector("#d-missing");
+    assert.match(await p9.textContent("#d-missing details"), /no Hyperframes project in nope\//, "a project that isn't on the branch");
     await c9.close();
-    console.log("  landing ✓ · sign-in back to the dashboard ✓ · list, search, cache, Refresh ✓ · empty repo ✓ · project 1920×1080 · 10.2 s ✓ · branches escaped ✓ · main warning ✓ · review branch created and opened ✓ · ← Projects ✓ · recent ✓");
+    console.log("  sign-in page ✓ · sign-in back to Home ✓ · Home: video from meta.json, 0:10, 16:9 · 9:16 ✓ · add repositories ✓ · search, no results ✓ · cache, Refresh ✓ · no video ✓ · repo ✓ · round (escaped) ✓ · main asks first ✓ · round created and opened ✓ · ← Projects ✓ · continue ✓ · not found ✓");
 
-    // a pasted token: /user/repos, "owner/name", and the review branch is reused
+    // 2.5 GitHub unreachable, then Try again; 2.4 nothing to review yet (desktop)
+    const c9e = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await c9e.addInitScript((b) => { if (location.origin === b) try { localStorage.setItem("scrubline.auth", JSON.stringify({ kind: "pat", access: "github_pat_home" })); } catch {} }, srv.broker);
+    gh.failReads(/^\/user\/repos$/, 503);
+    const e = await studio(c9e, DASH); await e.waitForSelector("#d-error");
+    assert.match(await e.textContent("#d-error"), /GitHub didn’t answer[\s\S]*GitHub returned an error \(503\)[\s\S]*Next try\s*Automatically at/);
+    await shot(e, "2-error");
+    gh.failReads(null);
+    await e.click("#d-retry"); await e.waitForSelector("#d-groups .sl-prow");
+    gh.failReads(/^\/user\/repos$/, 200);                                 // an empty list (200 with no repositories)
+    await e.click("#b-refresh"); await e.waitForSelector("#d-empty");
+    assert.match(await e.textContent("#d-empty h1"), /^Nothing to review yet, Robin\.$/);
+    await shot(e, "2-empty");
+    gh.failReads(null); await c9e.close();
+    console.log("  GitHub unreachable: the error, then Try again ✓ · nothing to review yet ✓");
+
+    // a pasted token: /user/repos, "owner/name", and continuing the review round reuses it
     const c9b = await browser.newContext(); const q = await studio(c9b, DASH);
     if (process.env.SCRUBLINE_SHOTS) {                                     // the landing, full page, at desktop width
       await q.setViewportSize({ width: 1440, height: 900 }); await q.waitForSelector(".mm-landing");
@@ -434,20 +500,20 @@ try {
       await q.setViewportSize({ width: 1440, height: h }); await q.waitForTimeout(500); await shot(q, "1-landing-1440");
       await q.setViewportSize({ width: 1280, height: 720 });
     }
-    await q.click("#mm-nav-signin"); await q.click(".d-pat summary"); await q.fill("#d-pat-input", "github_pat_dashboard"); await q.click("#d-pat-save");
-    await q.waitForSelector("#d-groups .d-item");
-    assert.ok(!gh.requests.slice(-6).some((r) => r.path.startsWith("/user/installations")), "a token lists /user/repos, not installations");
+    await q.click("#mm-nav-signin"); await q.waitForSelector("#d-pat"); await q.click("#d-pat summary"); await q.fill("#d-pat-input", "github_pat_dashboard"); await q.click("#d-pat-save");
+    await q.waitForSelector("#d-groups .sl-prow");
+    assert.ok(!gh.requests.slice(-16).some((r) => r.path.startsWith("/user/installations")), "a token lists /user/repos, not installations");
     assert.ok(gh.requests.some((r) => r.path.startsWith("/user/repos")));
-    await q.fill("#d-other-input", "example/film"); await q.click("#d-other button");
-    await q.waitForFunction(() => document.querySelector(".d-sec h2")?.textContent === "example/film" && document.querySelector(".d-list a.d-item"));
-    await q.click(".d-list a.d-item"); await q.waitForSelector("#d-open");
-    assert.match(await q.textContent(".d-choice"), /already exists/);
+    await q.click(".d-footer .d-openname"); await q.fill("#d-other-input", "example/film"); await q.click("#d-other button");
+    await q.waitForSelector(".d-vid"); await q.click(".d-vid .d-choose"); await q.waitForSelector("#d-open");
+    assert.equal(await q.textContent(".d-choice:has(input[value='scrubline/video']) b"), "Continue review round");
+    assert.equal(await q.textContent(".d-choice .t-mono"), "new branch scrubline/video-2 from main", "a new round gets the next free name");
     const posts = gh.requests.filter((r) => r.method === "POST").length;
-    await q.click("#d-open-go");
+    await q.click(".d-choice:has(input[value='scrubline/video'])"); await q.click("#d-open-go");
     await q.waitForURL((u) => u.searchParams.get("branch") === "scrubline/video", { timeout: 20000 }); await loaded(q);
-    assert.equal(gh.requests.filter((r) => r.method === "POST").length, posts, "an existing review branch is reused, not created again");
+    assert.equal(gh.requests.filter((r) => r.method === "POST").length, posts, "an existing review round is reused, not created again");
     await c9b.close();
-    console.log("  pasted token: /user/repos ✓ · owner/name ✓ · review branch reused ✓");
+    console.log("  pasted token: /user/repos ✓ · owner/name ✓ · review round continued ✓");
   }
 
   // ------------------------------------------------------------------ 10. back from installing the GitHub App
@@ -492,13 +558,29 @@ try {
     await p9.goto(installCallback(null));
     await until("on the broker's root", () => { const u = new URL(p9.url()); return u.origin === srv.broker && u.pathname === "/" && !u.search.includes("evil"); });
 
-    // a forged callback: a code, no state, no install parameters: refused, with a way back
+    // 2.1 installed from Home ("Add repositories" saved Home as the way back): Home says how many repositories it can now see
+    const DASH = `${srv.broker}/?` + TEST("").slice(1);
+    await p9.goto(DASH + "#install"); await p9.waitForSelector("#d-install-go");
+    await p9.evaluate(() => { const a = document.getElementById("d-install-go"); a.addEventListener("click", (e) => e.preventDefault()); a.click(); });   // saves the way back (not following the link to GitHub)
+    assert.equal(await p9.evaluate(() => localStorage.getItem("scrubline.installReturn")), DASH);
+    await p9.goto(installCallback("install_code_3"));
+    await p9.waitForSelector(".sl-banner--resolved");
+    assert.match(await p9.textContent(".sl-banner--resolved"), /Scrubline can now see 9 repositories in example\.\s*They’re listed below/);
+    assert.ok(!new URL(p9.url()).searchParams.has("installed") && !new URL(p9.url()).searchParams.has("installation"), "a reload doesn't say it again");
+    if (process.env.SCRUBLINE_SHOTS) await p9.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, "2-returned.png") });
+    await p9.click("#d-banner-x"); assert.ok(!(await p9.isVisible(".sl-banner--resolved")));
+    console.log("  installed from Home: back on Home, \"can now see 9 repositories in example\" ✓");
+
+    // a forged callback: a code, no state, no install parameters: refused (1.5), with a way to start again and a way home
     await p9.goto(`${srv.broker}/auth/callback.html?code=forged_1`);
-    await p9.waitForSelector("#b-note a");
-    assert.match(await p9.textContent("#b-note"), /stale or wasn't started here/);
-    assert.equal(await p9.textContent("#b-note a"), "Back to Scrubline"); assert.equal(await p9.getAttribute("#b-note a", "href"), "/");
+    await p9.waitForSelector("#c-home");
+    assert.equal(await p9.textContent(".d-auth h1"), "That sign-in link has expired.");
+    assert.match(await p9.textContent(".d-auth__col"), /Sign-in didn’t finish[\s\S]*only work once, in the tab that started them/);
+    assert.equal(await p9.textContent("#c-home"), "Go to Home"); assert.equal(await p9.getAttribute("#c-home", "href"), "/");
+    assert.equal(await p9.getAttribute("#c-again", "href"), "/#signin");
+    if (process.env.SCRUBLINE_SHOTS) await p9.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, "1-expired.png") });
     assert.ok(!usedCode("forged_1"), "a forged code is never exchanged");
-    console.log("  Setup-URL return (no code) with a foreign return address → the broker's root ✓ · forged callback refused, with Back to Scrubline ✓");
+    console.log("  Setup-URL return (no code) with a foreign return address → the broker's root ✓ · forged callback refused, with Sign in again / Go to Home ✓");
     gh.setPrivate(false); await c9.close();
   }
 
@@ -633,54 +715,64 @@ try {
     await c12.addInitScript((b) => { if (location.origin === b) try { localStorage.setItem("scrubline.auth", JSON.stringify({ kind: "pat", access: "github_pat_scan" })); } catch {} }, srv.broker);
     const a0 = apiCalls().length;                                         // before navigating: the broker's /user call counts too
     const p12 = await studio(c12, DASH + "#repo=example/lab");
-    // main has no project: the scan starts on its own, finds video/ on claude/video-abc, and stops at the budget (10)
+    // 3.4: the main version has no video: the scan starts on its own ("Looking in i of n places…", Stop), finds video/ in
+    // Claude's working copy, and stops at the budget (10)
+    await p12.waitForSelector("#d-scanbox:not([hidden])");
+    assert.match(await p12.textContent("#d-scan-status"), /^Looking in \d+ of \d+ places…$/);
+    if (process.env.SCRUBLINE_SHOTS) await p12.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, "3-scanning.png"), fullPage: true });
     await p12.waitForSelector(".d-proj");
-    await until("first pass done", () => p12.evaluate(() => /Check \d+ more branch/.test(document.getElementById("d-scan-actions").textContent)), 20000);
+    await until("first pass done", () => p12.evaluate(() => /^Look in \d+ more places?$/.test(document.getElementById("d-scan-more")?.textContent || "")), 20000);
     const calls = apiCalls().slice(a0), trees = calls.filter((c) => c.path.includes("/git/trees/"));
     console.log(`12 other branches: ${calls.length} API calls (${calls.map((c) => c.path.replace(/\?.*/, "").replace("/repos/example/lab", "").replace(/[0-9a-f]{40}/, "<sha>")).join(", ")})`);
     assert.equal(trees.length, 11, "main's tree + 10 branch scans (the budget)");
     assert.equal(new Set(trees.map((c) => c.path)).size, trees.length, "no commit is scanned twice");
     assert.ok(!trees.some((c) => c.path.includes(sha("main")) && c !== trees[0]), "branches at main's commit aren't scanned again");
     assert.equal(calls.length, 16, "/user + repo + head + main's tree + branches + activity + 10 trees");
-    assert.equal(await p12.textContent(".d-proj .d-item b"), "video/");
-    assert.equal(await p12.textContent(".d-proj .d-where"), "on 2 branches");                   // claude/video-abc and claude/<i>y</i>, same commit
-    const chips = await p12.locator(".d-proj .d-chip b").allTextContents();
+    assert.equal(await p12.textContent(".d-proj code"), "video/");
+    assert.equal(await p12.textContent(".d-proj .d-where b"), "In 2 places.");                    // claude/video-abc and claude/<i>y</i>, same commit
+    const chips = await p12.locator(".d-proj .d-place span").allTextContents();
     assert.deepEqual(chips.sort(), ["claude/<i>y</i>", "claude/video-abc"].sort());
-    assert.ok(!(await p12.innerHTML(".d-chips")).includes("<i>y</i>"), "branch names are text, not markup");
-    assert.match(await p12.textContent("#d-scan-actions"), /^Check 5 more branches$/);
-    const box = await p12.locator(".d-chip").first().boundingBox(); assert.ok(box.height >= 44, "chips are big enough to tap");
-    // "Look on a branch…": a branch beyond the budget
+    assert.deepEqual([...new Set(await p12.locator(".d-proj .d-place b").allTextContents())].map((t) => t.replace(/ · .*/, "")), ["Claude’s working copy"]);
+    assert.ok(!(await p12.innerHTML(".d-places")).includes("<i>y</i>"), "branch names are text, not markup");
+    assert.equal(await p12.textContent("#d-scan-more"), "Look in 5 more places");
+    assert.match(await p12.textContent("#d-scan-note"), /^We checked the main version and 13 other places, newest first\.$/);
+    const box = await p12.locator(".d-place").first().boundingBox(); assert.ok(box.height >= 44, "places are big enough to tap");
+    if (process.env.SCRUBLINE_SHOTS) await p12.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, "3-project-places.png"), fullPage: true });
+    // "For builders: look in a specific branch": a branch beyond the budget
+    await p12.click("#d-builders summary");
     await p12.fill("#d-onbranch-input", "zz/late"); await p12.click("#d-onbranch button");
-    await until("found on zz/late", () => p12.evaluate(() => [...document.querySelectorAll(".d-proj .d-item b")].map((b) => b.textContent).join() === "late-video/,video/"));
-    assert.equal(await p12.textContent(".d-proj:has-text('late-video') .d-where"), "only on zz/late");
-    assert.match(await p12.textContent("#d-scan-actions"), /^Check 4 more branches$/);
-    // Check more: the rest, then nothing left to check
-    await p12.click("#d-scan-actions button");
-    await until("all checked", () => p12.evaluate(() => !document.getElementById("d-scan-actions").textContent && /Checked 19 branches/.test(document.getElementById("d-scan-status").textContent)), 20000);
-    console.log("  auto scan found video/ only on claude/video-abc (+1 alias) ✓ · budget 10, Check 5 more ✓ · Look on a branch zz/late ✓ · the rest checked ✓");
-    // open it: the review branch starts from the commit the project is on, and the studio has the project
-    await p12.click('.d-proj:has-text("video/") a.d-chip:has-text("claude/video-abc")');
+    await until("found on zz/late", () => p12.evaluate(() => [...document.querySelectorAll(".d-proj code")].map((b) => b.textContent).join() === "late-video/,video/"));
+    assert.equal(await p12.textContent(".d-proj:has-text('late-video') .d-where b"), "Only in another version.");
+    assert.equal(await p12.textContent("#d-scan-more"), "Look in 4 more places");
+    // Look in more places: the rest, then nothing left to look in
+    await p12.click("#d-scan-more");
+    await until("all checked", () => p12.evaluate(() => !document.getElementById("d-scan-more") && /We checked the main version and 18 other places/.test(document.getElementById("d-scan-note")?.textContent || "")), 20000);
+    console.log("  auto scan found video/ only in Claude's working copy (+1 alias) ✓ · budget 10, Look in 5 more places ✓ · a specific branch zz/late ✓ · the rest checked ✓");
+    // open it: the review round starts from the commit the video is on, and the studio has the project
+    await p12.click('.d-proj:has(code:text-is("video/")) a.d-place:has-text("claude/video-abc")');
     await p12.waitForSelector("#d-open");
-    assert.match(await p12.textContent(".d-choice"), /Start a review branch: scrubline\/video\s*New, from claude\/video-abc\./);
-    assert.ok(!(await p12.locator('input[value="main"]').count()), "main doesn't have the project, so it isn't offered");
-    await p12.click('.d-choice:has(input[value="claude/video-abc"])');
-    assert.match(await p12.textContent("#d-warn"), /committed straight to claude\/video-abc/);
-    await p12.click('.d-choice:has(input[value="__review__"])'); assert.ok(!(await p12.isVisible("#d-warn")));
+    assert.match(await p12.textContent(".d-choice"), /Start a new review round[\s\S]*new branch scrubline\/video from claude\/video-abc/);
+    assert.ok(!(await p12.locator('input[value="main"]').count()), "the main version doesn't have the video, so it isn't offered");
+    await p12.click('.d-choice:has(input[value="claude/video-abc"])'); await p12.click("#d-open-go");
+    await p12.waitForSelector(".sl-dialog[role=alertdialog]");
+    assert.equal(await p12.textContent("#d-mw-h"), "Edit Claude’s working copy directly?");
+    assert.match(await p12.textContent(".sl-dialog"), /committed to claude\/video-abc in example\/lab/);
+    await p12.click("#d-mw-review"); assert.equal(await p12.locator('input[name="d-branch"]:checked').getAttribute("value"), "__review__");
     await p12.click("#d-open-go");
     await p12.waitForURL((u) => u.searchParams.get("branch") === "scrubline/video" && u.searchParams.get("repo") === "example/lab", { timeout: 20000 });
-    assert.equal(sha("scrubline/video"), sha("claude/video-abc"), "the review branch starts where the project is, not at main");
+    assert.equal(sha("scrubline/video"), sha("claude/video-abc"), "the review round starts where the video is, not at main");
     await loaded(p12, { gitTab: false });
-    console.log("  review branch from claude/video-abc's commit, studio opened with the project ✓ · warning for writing straight to the source ✓");
+    console.log("  review round from claude/video-abc's commit, studio opened with the project ✓ · writing straight to Claude's working copy asks first ✓");
     await c12.close();
 
     // signed out: a public repo still opens, with a budget of 3
     const c12b = await browser.newContext(); const b0 = apiCalls().length; const q = await studio(c12b, DASH + "#repo=example/lab");
-    await until("signed-out pass done", () => q.evaluate(() => /Check \d+ more branch/.test(document.getElementById("d-scan-actions")?.textContent || "")), 20000);
+    await until("signed-out pass done", () => q.evaluate(() => /^Look in \d+ more places?$/.test(document.getElementById("d-scan-more")?.textContent || "")), 20000);
     const anon = apiCalls().slice(b0);
     assert.equal(anon.filter((c) => c.path.includes("/git/trees/")).length, 4, "main's tree + 3 branch scans");
     assert.ok(anon.every((c) => !c.auth));
     assert.equal(anon.length, 8, "repo + head + main's tree + branches + activity + 3 trees");
-    assert.equal(await q.textContent(".d-proj .d-item b"), "video/", "session branches come first, newest first");
+    assert.equal(await q.textContent(".d-proj code"), "video/", "session branches come first, newest first");
     console.log(`  signed out: ${anon.length} API calls, 3 branch scans, video/ found ✓`);
     await c12b.close();
   }

@@ -417,9 +417,13 @@
     acct.replaceChildren();
     if (G.login) {
       if (G.avatar) { const img = document.createElement("img"); img.className = "b-avatar"; img.alt = ""; img.src = G.avatar; img.referrerPolicy = "no-referrer"; acct.appendChild(img); }
-      acct.appendChild(document.createTextNode("@" + G.login));
+      if (G.mode === "dashboard") {                                         // Home: the avatar and a chevron (the name is in the label)
+        if (!G.avatar) { const s = document.createElement("span"); s.className = "b-initials"; s.textContent = G.login.slice(0, 2).toUpperCase(); acct.appendChild(s); }
+        acct.insertAdjacentHTML("beforeend", '<svg class="b-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>');
+      } else acct.appendChild(document.createTextNode("@" + G.login));
     } else acct.textContent = a ? "Signed in" : "Sign in";
     acct.title = G.login ? `Signed in to GitHub as @${G.login}` : "Sign in to GitHub";
+    if (G.login) acct.setAttribute("aria-label", `Account: ${G.name ? G.name + ", " : ""}@${G.login}`); else acct.removeAttribute("aria-label");
   }
   function renderLive() {
     const el = $("b-live"); if (!el) return;
@@ -460,7 +464,8 @@
     const state = rand(16), verifier = rand(48);
     const challenge = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     const redirect = location.origin + "/auth/callback.html";
-    sessionStorage.setItem("scrubline.oauth", JSON.stringify({ state, verifier, redirect, back: location.href }));
+    // api: where the callback page checks who signed in (only ever api.github.com, except in a localhost test)
+    sessionStorage.setItem("scrubline.oauth", JSON.stringify({ state, verifier, redirect, back: location.href, api: API }));
     const q = new URLSearchParams({ client_id: C.clientId, redirect_uri: redirect, state, code_challenge: challenge, code_challenge_method: "S256" });
     location.assign(`${OAUTH}/login/oauth/authorize?${q}`);
   }
@@ -501,11 +506,14 @@
   function installReturn() {
     const installed = qs.get("installed") === "1", signin = qs.get("signin") === "1";
     if (!installed && !signin) return false;
-    const u = new URL(location.href); u.searchParams.delete("installed"); u.searchParams.delete("signin");
+    const startSignIn = signin && !auth.get() && !!C.clientId;
+    const u = new URL(location.href); u.searchParams.delete("signin");
+    if (!startSignIn) { u.searchParams.delete("installed"); u.searchParams.delete("installation"); }   // kept through a sign-in, so Home can still say so
     history.replaceState(null, "", u.href);                                 // a reload doesn't repeat this
     try { localStorage.removeItem(IK); } catch {}
-    if (installed) {
-      G.installed = true; $("b-installed").hidden = false; $("b-installed").textContent = "Scrubline app installed. Checking access…";
+    if (installed && !startSignIn) {
+      G.installed = true; G.installation = /^\d{1,20}$/.test(qs.get("installation") || "") ? qs.get("installation") : null;
+      $("b-installed").hidden = !OWNER; $("b-installed").textContent = "Scrubline app installed. Checking access…";   // Home shows its own banner
       try { for (const k of Object.keys(sessionStorage)) if (k.startsWith("scrubline.dash.")) sessionStorage.removeItem(k); } catch {}   // the dashboard's lists may now be missing repos
     }
     if (signin && !auth.get()) {                                           // a fresh sign-in, with state and PKCE (the install code is never used)
@@ -519,6 +527,7 @@
     if (!(await token())) return;
     const u = await ghJSON("/user").catch(() => ({}));
     G.login = typeof u.login === "string" ? u.login : null;
+    G.name = typeof u.name === "string" && u.name.trim() ? u.name.trim().slice(0, 100) : null;
     G.avatar = typeof u.avatar_url === "string" && u.avatar_url.startsWith("https://avatars.githubusercontent.com/") ? u.avatar_url : null;
   }
   async function start() {
@@ -529,7 +538,6 @@
     await whoami(); renderBar();
     if (!OWNER) {
       if (!window.ScrublineDashboard) return fail("The dashboard didn't load. Reload the page.");
-      if (G.installed) installedOk();
       return window.ScrublineDashboard.start({ C, LOCAL, API, RAW, OAUTH, G, $, esc, enc, gh, ghJSON, token, auth, rate, clock, renderBar, renderLive,
         signInWithGitHub, savePat, recent, studioLink, fail, appInstallURL: C.appSlug ? `https://github.com/apps/${encodeURIComponent(C.appSlug)}/installations/new` : null });
     }

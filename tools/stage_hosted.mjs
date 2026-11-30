@@ -5,7 +5,7 @@
 //
 //   OUT/index.html, broker.js, broker.css,     the broker: the link people open; holds the token; runs no project code;
 //       dashboard.js, dashboard.css            with no session link, the dashboard (pick a repo, project and branch)
-//   OUT/landing.js, landing.css, art/          the signed-out landing page (dashboard.js renders it at /)
+//   OUT/landing.js, landing.css, art/          the signed-out landing page; art/ also has the sign-in pages' art
 //   OUT/auth/callback.html, callback.js        GitHub sign-in callback (broker origin)
 //   OUT/scenes/index.html, scenes.js, sw.js,   the studio + the project's code, in a sandboxed iframe on the scenes
 //              app.js, app.css                 origin; never sees the token

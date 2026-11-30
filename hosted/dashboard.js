@@ -3,44 +3,86 @@
 // What https://scrubline.video/ shows with no session link. Broker origin only: no project code ever runs here. It
 // uses the broker's own GitHub helpers (hosted/broker.js hands them to start()), so the token never leaves the broker.
 //
-//   signed out   one line on Scrubline, "Sign in with GitHub", the pasted-token fallback, recent sessions
-//   #            recent sessions + the repositories you can open (GitHub App: its installations; token: /user/repos)
-//   #repo=o/n    that repo's Hyperframes projects: on its default branch (its tree is loaded only now), and, when there
-//                are none there or the user asks, on its other branches (session branches first, newest first; a
-//                budget of tree reads per pass, "Check N more" for the rest; "Look on a branch…" for any named one)
-//   #repo=o/n&project=p[&branch=b]   pick a branch: start a review branch from the branch the project is on (b, or the
-//                default branch), an existing session branch, or write to b / the default branch directly (with a
-//                warning), then Open -> ?repo=&branch=&project= (the studio, unchanged)
+//   signed out, no route   the landing (hosted/landing.js) if it's there, otherwise the sign-in page
+//   #signin                1.2 sign in: "Continue with GitHub", other ways (a pasted token) tucked away
+//   #install               1.3 add repositories: what GitHub will ask, what Scrubline can and can't do, then GitHub
+//   #                      2.x Home: recent sessions (this browser), your videos (the repositories you can open, grouped;
+//                          the most recently pushed few are looked inside, the rest are listed to open), search
+//   #repo=o/n              3.1/3.4/3.5 that repo's videos: on its main version (its tree is loaded only now), and, when
+//                          there are none there or the user asks, in its other places (branches: review rounds and Claude's
+//                          working copies first, newest first; a budget of tree reads per pass, "Look in N more places")
+//   #repo=o/n&project=p[&branch=b]   3.2/3.3 where the notes go: start a review round from the version the video is
+//                          in (b, or the main version), continue one, or write to b / the main version directly (asked
+//                          first), then Open -> ?repo=&branch=&project= (the studio). 9.4 when the link doesn't open.
+//
+// Words: a scrubline/* branch is a review round, claude/* is Claude's working copy, the default branch is the main
+// version; the branch name stays beside them as mono text for builders.
 //
 // Lists are cached in sessionStorage for a few minutes; Refresh (in the bar) drops the cache. Everything from GitHub is
-// escaped before it reaches the page.
+// escaped before it reaches the page. Thumbnails are neutral art: the broker runs no project code and its CSP shows no
+// images from the repository, so there are no frames of the film here.
 (() => {
   "use strict";
   const TTL = 5 * 60 * 1000;
   const README = "https://github.com/incognitoluke/Scrubline#what-a-project-needs";
+  const TOKEN_NEW = "https://github.com/settings/personal-access-tokens/new";
   const NAME_OK = (full) => { const [o = "", n = "", x] = String(full).split("/"); return x === undefined && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(o) && /^[A-Za-z0-9._-]{1,100}$/.test(n) && !/^\.+$/.test(n); };
   const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "edit";   // as src/git.mjs
   const SESSION = /^(scrubline|claude)\//;
+  const FILL = 4;                                                          // repositories Home looks inside per visit (3 calls each)
+
+  // Icons: inline SVG (the broker's CSP has no data: images, so sl.css's mask icons can't be used here)
+  const P = {
+    github: "<path d='M9 19c-4 1.3-4-2-5.5-2.5M15 21v-3.4c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.3 4.3 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.6 11.6 0 0 0-6.2 0C6.6 2.9 5.6 3.2 5.6 3.2a4.3 4.3 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.2 9.6c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21'/>",
+    plus: "<path d='M12 5v14M5 12h14'/>", down: "<path d='M6 9l6 6 6-6'/>", right: "<path d='M9 6l6 6-6 6'/>",
+    search: "<circle cx='11' cy='11' r='6.5'/><path d='M16 16l4 4'/>", check: "<path d='M5 12.5l4.5 4.5L19 7'/>", x: "<path d='M6 6l12 12M18 6L6 18'/>",
+    alert: "<path d='M12 3.5l9.5 16.5h-19z'/><path d='M12 10v4.5M12 17.2v.3'/>", lock: "<rect x='5' y='11' width='14' height='9'/><path d='M8 11V8a4 4 0 0 1 8 0v3'/>",
+    clock: "<circle cx='12' cy='12' r='8'/><path d='M12 7.5V12l3 2'/>", refresh: "<path d='M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v4h-4'/>",
+    external: "<path d='M14 5h5v5M19 5l-8 8M17 14v5H5V7h5'/>", pin: "<path d='M5 4h14v12h-8l-6 4z'/>",
+    offline: "<path d='M7 18h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6.2 9.1 4.5 4.5 0 0 0 7 18zM4 4l16 16'/>",
+    link: "<path d='M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1'/>",
+  };
+  const I = (n, size = "") => `<svg class="sl-i${size ? " " + size : ""}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${n === "check" ? 2 : 1.6}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${P[n]}</svg>`;
+  const MARK = (accent) => `<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M2 15v4M6 13v6M10 15v4M18 15v4" stroke="currentColor" stroke-width="1.5"/><path d="M14 4v16" stroke="${accent}" stroke-width="2"/><path d="M11 2h6l-3 4z" fill="${accent}"/></svg>`;
 
   function start(K) {
     const { G, $, esc, enc, gh, ghJSON, auth } = K;
     const main = $("b-main");
     main.classList.add("d-scroll");
     const kind = () => (auth.get() || {}).kind || null;                     // "app" | "pat" | null
-    const PFX = `scrubline.dash.v1.${G.login || "anon"}.`;
+    const PFX = `scrubline.dash.v2.${G.login || "anon"}.`;
     const cache = {
       get(k) { try { const v = JSON.parse(sessionStorage.getItem(PFX + k) || "null"); return v && Date.now() - v.at < TTL ? v.data : null; } catch { return null; } },
       set(k, data) { try { sessionStorage.setItem(PFX + k, JSON.stringify({ at: Date.now(), data })); } catch {} },
-      clear() { try { for (const k of Object.keys(sessionStorage)) if (k.startsWith(PFX)) sessionStorage.removeItem(k); } catch {} },
+      clear() { try { for (const k of Object.keys(sessionStorage)) if (k.startsWith("scrubline.dash.")) sessionStorage.removeItem(k); } catch {} },
+      drop(...keys) { try { for (const k of Object.keys(sessionStorage)) if (keys.some((x) => k.startsWith(PFX + x))) sessionStorage.removeItem(k); } catch {} },
     };
     const cached = async (k, load) => { const hit = cache.get(k); if (hit) return hit; const v = await load(); cache.set(k, v); return v; };
     const R = (full) => { const [o, n] = full.split("/"); return `/repos/${encodeURIComponent(o)}/${encodeURIComponent(n)}`; };
-    const ago = (iso) => { const s = (Date.now() - new Date(iso)) / 1000; return !iso || isNaN(s) ? "" : s < 90 ? "just now" : s < 5400 ? Math.round(s / 60) + " min ago" : s < 129600 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " d ago"; };
-    const html = (h) => { main.innerHTML = `<div class="d">${h}</div>`; main.scrollTop = 0; };
-    const route = () => { const q = new URLSearchParams(location.hash.slice(1)); return { repo: q.get("repo"), project: q.get("project"), branch: q.get("branch") }; };
+    const ago = (iso) => {
+      const s = (Date.now() - new Date(iso)) / 1000;
+      if (!iso || isNaN(s)) return "";
+      return s < 90 ? "just now" : s < 5400 ? Math.round(s / 60) + " min ago" : s < 79200 ? Math.round(s / 3600) + " h ago" : s < 172800 ? "yesterday" : s < 604800 ? Math.round(s / 86400) + " days ago"
+        : new Date(iso).toLocaleDateString([], { day: "numeric", month: "short" });
+    };
+    const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+    const html = (h, { auth: isAuth = false } = {}) => { document.body.classList.toggle("d-auth", isAuth); main.innerHTML = `<div class="d">${h}</div>`; main.scrollTop = 0; };
+    const route = () => { const q = new URLSearchParams(location.hash.slice(1)); return { repo: q.get("repo"), project: q.get("project"), branch: q.get("branch"), page: /^#(signin|signin-token|install)$/.test(location.hash) ? location.hash.slice(1) : null }; };
     const hash = (repo, project, branch) => "#" + new URLSearchParams({ ...(repo ? { repo } : {}), ...(project != null ? { project } : {}), ...(branch ? { branch } : {}) }).toString();
     const BRANCH_OK = (b) => typeof b === "string" && b.length > 0 && b.length <= 255 && !/\.\.|[\x00-\x20~^:?*[\\]|^\/|\/$|@\{|\.lock$|^-/.test(b);
-    const errorNote = (e) => `<p class="d-error">${esc(e.message || e)}</p>`;
+    const ext = (href, label, cls = "sl-btn sl-btn--quiet", icon = "external") => `<a class="${cls}" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${I(icon, "sm")}${label}</a>`;
+    const firstName = () => (typeof G.name === "string" && G.name.trim() ? G.name.trim().split(/\s+/)[0] : G.login || "");
+    const greeting = () => { const h = new Date().getHours(); return `Good ${h < 12 ? "morning" : h < 18 ? "afternoon" : "evening"}${firstName() ? ", " + firstName() : ""}.`; };
+    // plain words for places (branches); the branch name stays as secondary mono text
+    const placeKind = (name, dflt) => (name === dflt ? "main" : /^scrubline\//.test(name) ? "round" : /^claude\//.test(name) ? "claude" : "other");
+    const PLACE = { main: "Main version", round: "Review round", claude: "Claude’s working copy", other: "Another version" };
+    const placeName = (name, dflt) => PLACE[placeKind(name, dflt)];
+    const PHRASE = { main: "the main version", round: "a review round", claude: "Claude’s working copy", other: "another version" };
+    const phrase = (name, dflt) => PHRASE[placeKind(name, dflt)];
+    const dur = (s) => (s > 0 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : "");
+    const ratio = (w, h) => { if (!w || !h) return ""; const g = (a, b) => (b ? g(b, a % b) : a), d = g(w, h); return `${w / d}:${h / d}`; };
+    const bytes = (n) => (n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB");
+    const prettyDir = (d, full) => { const s = d ? d.split("/").pop() : full.split("/")[1]; const t = s.replace(/[-_]+/g, " ").trim(); return t ? t[0].toUpperCase() + t.slice(1) : s; };
     let seq = 0;                                                             // drop renders a later navigation replaced
 
     /** GET every page of a list (per_page=100) until a short page, up to maxPages. */
@@ -54,55 +96,88 @@
       return out;
     }
     const slim = (r) => ({ full: r.full_name, owner: r.owner?.login || r.full_name.split("/")[0], avatar: r.owner?.avatar_url || null, private: !!r.private, pushed: r.pushed_at || null });
+    const avatarOK = (url) => typeof url === "string" && url.startsWith("https://avatars.githubusercontent.com/");
+    const avatar = (url, name, cls = "sl-av sl-av--sm") => `<span class="${cls}" aria-hidden="true">${avatarOK(url) ? `<img src="${esc(url)}" alt="" referrerpolicy="no-referrer">` : esc(String(name || "?").slice(0, 2).toUpperCase())}</span>`;
+    const lockChip = `<span class="sl-chip">${I("lock", "sm")}PRIVATE</span>`;
 
-    // ------------------------------------------------------------------ pieces
-    function recentHTML() {
-      const list = K.recent.get();
-      if (!list.length) return "";
-      return `<section class="d-sec"><h2>Recent sessions</h2><ul class="d-list">${list.map((x) =>
-        `<li><a class="d-item" href="${esc(K.studioLink(x.repo, x.branch, x.project))}"><b>${esc(x.repo)}</b><span>⎇ ${esc(x.branch)}${x.project ? " · " + esc(x.project) + "/" : ""}</span><span class="d-time">${esc(ago(x.at))}</span></a></li>`).join("")}</ul></section>`;
+    // ------------------------------------------------------------------ the bar on Home: a Home link and "Add repositories"
+    function bar() {
+      const brand = $("b-home");
+      if (!$("d-nav")) brand.insertAdjacentHTML("afterend", `<nav class="d-nav" id="d-nav" aria-label="Main"><a href="#" aria-current="page">Home</a></nav>`);
+      const acct = $("b-account");
+      if (!$("d-addbar") && K.appInstallURL) acct.insertAdjacentHTML("beforebegin", `<a class="b-btn d-barbtn" id="d-addbar" href="#install">${I("plus")}<span class="d-barlabel">Add repositories</span></a>`);
+      if ($("d-addbar")) { $("d-addbar").hidden = !auth.get(); $("d-addbar").setAttribute("aria-label", "Add repositories"); }
     }
-    const avatarImg = (url) => (typeof url === "string" && url.startsWith("https://avatars.githubusercontent.com/") ? `<img class="d-avatar" src="${esc(url)}" alt="" referrerpolicy="no-referrer">` : "");
-    const crumbs = (repo, project) => `<nav class="d-crumbs"><a href="#">Repositories</a>${repo ? ` / ${project != null ? `<a href="${esc(hash(repo))}">${esc(repo)}</a>` : `<span>${esc(repo)}</span>`}` : ""}${project != null ? ` / <span>${esc(project || "(repository root)")}</span>` : ""}</nav>`;
-    const openOther = `<form class="d-other" id="d-other"><label for="d-other-input">Open another repository</label>
-      <div class="d-row"><input id="d-other-input" placeholder="owner/name" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="b-btn d-big" type="submit">Go</button></div></form>`;
-    const wireOther = () => $("d-other")?.addEventListener("submit", (e) => {
-      e.preventDefault();
-      const v = $("d-other-input").value.trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$|\/$/g, "");
-      if (!NAME_OK(v)) { $("d-other-input").setCustomValidity("Type it as owner/name"); $("d-other-input").reportValidity(); return; }
-      location.hash = hash(v);
-    });
 
-    // ------------------------------------------------------------------ signed out
-    // The landing page (hosted/landing.js, flow 1.1); its sign-in buttons open the sign-in form below.
+    // ------------------------------------------------------------------ 1.2–1.3 sign-in pages (split: art left, form right)
+    const ART = { signin: ["auth-signin.png", "", "Every note lands on a moment and a spot in the frame."], install: ["auth-install.png", " is-install", "You choose what Scrubline sees. Nothing else."] };
+    const authPage = (art, body) => { const [img, cls, quote] = ART[art];
+      return `<div class="d-auth"><div class="d-auth__art${cls}"><img src="/art/${img}" alt=""><a class="sl-mark" href="#">${MARK("#D8AE2C")}Scrubline</a><p class="t-display-m d-auth__quote">${quote}</p></div>
+        <main class="d-auth__main"><div class="d-auth__col">${body}</div></main></div>`; };
+    /** The landing (hosted/landing.js, when it's there) or the sign-in page. */
     function landing() {
-      if (!window.ScrublineLanding) return signInForm();
-      window.ScrublineLanding.render(main, { signIn: () => signInForm(), tokenSignIn: () => signInForm(true), sampleLink: K.studioLink("incognitoluke/Scrubline", "main", "examples/northstar-launch") });
+      if (window.ScrublineLanding && typeof window.ScrublineLanding.render === "function") {
+        document.body.classList.remove("d-auth");
+        return window.ScrublineLanding.render(main, { signIn: () => { location.hash = "#signin"; }, tokenSignIn: () => { location.hash = "#signin-token"; },
+          sampleLink: K.studioLink("incognitoluke/Scrubline", "main", "examples/northstar-launch") });
+      }
+      return signin(false);
     }
-    function signInForm(token) {
-      html(`<section class="d-hero">
-          <h1>Scrubline</h1>
-          <p>Review code-built videos (Hyperframes) straight from their GitHub branch: scrub the timeline, pin comments to the frame, and let Claude fix them.</p>
-          ${K.C.clientId ? `<button class="b-btn b-primary d-big d-wide" id="d-signin" type="button">Sign in with GitHub</button>` : ""}
-          <details class="d-pat" ${K.C.clientId && !token ? "" : "open"}>
-            <summary>${K.C.clientId ? "Use a token instead" : "Sign in with a GitHub token"}</summary>
-            <p class="b-small">A <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">fine-grained token</a>
-              with access to the repositories you review and <b>Contents: Read and write</b>. It stays in this browser and is only sent to GitHub.</p>
-            <div class="d-row"><input type="password" id="d-pat-input" placeholder="github_pat_…" autocomplete="off" spellcheck="false"><button class="b-btn d-big" id="d-pat-save" type="button">Save</button></div>
-            <p class="d-error" id="d-pat-msg"></p>
-          </details>
-        </section>${recentHTML()}`);
-      $("d-signin")?.addEventListener("click", K.signInWithGitHub);
-      $("d-pat-save").addEventListener("click", async () => { const m = await K.savePat($("d-pat-input").value); if (m) $("d-pat-msg").textContent = m; });
+    function signin(tokenOpen) {
+      const gh = !!K.C.clientId;
+      html(authPage("signin", `
+        <div class="d-auth__head"><span class="t-mono-label c-3">Sign in</span><h1 class="t-display-l">Open the videos you already work on.</h1>
+          <p class="t-body-m c-2">Scrubline uses your GitHub account to open the projects you can see there. We never see your password, and your videos stay in GitHub.</p></div>
+        ${gh ? `<button class="sl-btn sl-btn--primary sl-btn--lg d-wide" id="d-signin" type="button">${I("github", "lg")}Continue with GitHub</button>
+          <p class="t-caption c-3">First time? GitHub will ask which repositories Scrubline may open. You can change that later.</p>`
+          : `<p class="t-body-s c-2">GitHub sign-in isn't set up on this Scrubline. Sign in with a GitHub token below.</p>`}
+        <details class="d-more" id="d-pat"${tokenOpen || !gh ? " open" : ""}>
+          <summary class="t-body-s c-2">Other ways to sign in</summary>
+          <div class="d-more__body">
+            <p class="t-body-s c-2">For self-hosted Scrubline or locked-down organisations: paste a fine-grained GitHub token with <b>Contents: Read and write</b> on your video repositories. It stays in this browser and is only sent to GitHub.</p>
+            <div class="sl-field"><label for="d-pat-input">GitHub token</label><input id="d-pat-input" class="sl-input d-mono" type="password" placeholder="github_pat_…" autocomplete="off" spellcheck="false"></div>
+            <p class="sl-help is-error" id="d-pat-msg" role="alert"></p>
+            <div class="d-row"><button class="sl-btn" id="d-pat-save" type="button">Sign in with token</button>${ext(TOKEN_NEW, "Create a token on GitHub")}</div>
+          </div>
+        </details>
+        <p class="t-caption c-3">No account? You can watch public videos without signing in; commenting needs one.</p>`), { auth: true });
+      $("d-signin")?.addEventListener("click", () => { history.replaceState(null, "", location.pathname + location.search); K.signInWithGitHub(); });   // back here, to Home
+      const save = async () => { const b = $("d-pat-save"); b.disabled = true; $("d-pat-msg").textContent = "";
+        if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+        const m = await K.savePat($("d-pat-input").value); if (m) { $("d-pat-msg").textContent = m; b.disabled = false; } };
+      $("d-pat-save").addEventListener("click", save);
+      $("d-pat-input").addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+      if (tokenOpen) $("d-pat-input").focus();
+    }
+    function install() {
+      if (!K.appInstallURL) { location.replace("#"); return; }
+      html(authPage("install", `
+        <div class="d-auth__head"><span class="t-mono-label c-3">One more step · about 30 seconds</span><h1 class="t-display-l">Choose which repositories Scrubline can open.</h1>
+          <p class="t-body-m c-2">GitHub will show a list. Pick the repositories that hold your videos, then you’ll come straight back here.</p></div>
+        <ol class="d-numbered">
+          <li><span class="t-mono c-3">01</span><span class="t-body-s">On GitHub, choose <b>Only select repositories</b> and tick the ones with your videos.</span></li>
+          <li><span class="t-mono c-3">02</span><span class="t-body-s">Press <b>Install</b>. If you’re not an owner, GitHub sends the request to one.</span></li>
+          <li><span class="t-mono c-3">03</span><span class="t-body-s">You land back on Home, with your repositories listed.</span></li>
+        </ol>
+        <div class="d-cancant">
+          <div><span class="t-label d-can">Scrubline can</span><ul class="t-caption c-2"><li>Read the video’s files</li><li>Save your comments and edits as new versions</li><li>Start review rounds</li></ul></div>
+          <div><span class="t-label d-cant">Scrubline can’t</span><ul class="t-caption c-2"><li>See repositories you didn’t pick</li><li>Change settings or delete anything</li><li>Read issues, pull requests or secrets</li></ul></div>
+        </div>
+        <div class="d-row"><a class="sl-btn sl-btn--primary sl-btn--lg" id="d-install-go" href="${esc(K.appInstallURL)}">${I("github")}Continue on GitHub</a><a class="sl-btn sl-btn--lg sl-btn--quiet" href="#">Not now, just look around</a></div>`), { auth: true });
+      // GitHub sends people to /auth/callback.html after installing; callback.js comes back to the page saved here (Home)
+      $("d-install-go").addEventListener("click", () => { try { localStorage.setItem("scrubline.installReturn", location.origin + location.pathname + location.search); } catch {} });
     }
 
-    // ------------------------------------------------------------------ home: repositories
-    async function loadRepos() {
+    // ------------------------------------------------------------------ the data: repositories, and the videos in them
+    async function loadRepos(onProgress) {
       if (kind() === "app") {
         try {
           const installs = await cached("installs", async () => (await all("/user/installations", (j) => j.installations)).map((i) => ({ id: i.id, account: i.account?.login || "", avatar: i.account?.avatar_url || null })));
           const groups = [];
-          for (const i of installs) groups.push({ account: i.account, avatar: i.avatar, repos: await cached("inst." + i.id, async () => (await all(`/user/installations/${encodeURIComponent(i.id)}/repositories`, (j) => j.repositories)).map(slim)) });
+          for (const [n, i] of installs.entries()) {
+            onProgress?.(n + 1, installs.length);
+            groups.push({ id: i.id, account: i.account, avatar: i.avatar, repos: await cached("inst." + i.id, async () => (await all(`/user/installations/${encodeURIComponent(i.id)}/repositories`, (j) => j.repositories)).map(slim)) });
+          }
           return { groups, via: "app" };
         } catch (e) { if (e.status !== 403 && e.status !== 404) throw e; }   // not an App token after all: fall back
       }
@@ -110,36 +185,6 @@
       const by = new Map(); for (const r of repos) { if (!by.has(r.owner)) by.set(r.owner, { account: r.owner, avatar: r.avatar, repos: [] }); by.get(r.owner).repos.push(r); }
       return { groups: [...by.values()], via: "token" };
     }
-    async function home(my) {
-      html(`${recentHTML()}<section class="d-sec"><h2>Repositories</h2><p class="b-small">Loading…</p></section>`);
-      let data;
-      try { data = await loadRepos(); }
-      catch (e) {
-        if (my !== seq) return;
-        html(`${recentHTML()}<section class="d-sec"><h2>Repositories</h2>${errorNote(e)}${openOther}</section>`); wireOther(); return;
-      }
-      if (my !== seq) return;
-      const total = data.groups.reduce((n, g) => n + g.repos.length, 0);
-      const add = K.appInstallURL ? `<a class="b-btn d-big d-add" href="${esc(K.appInstallURL)}" target="_blank" rel="noopener noreferrer">Add repositories</a>` : "";
-      html(`${recentHTML()}<section class="d-sec">
-          <div class="d-head"><h2>Repositories</h2>${add}</div>
-          ${total > 6 ? `<input type="search" id="d-search" class="d-search" placeholder="Search ${total} repositories" autocomplete="off" spellcheck="false">` : ""}
-          <div id="d-groups">${data.groups.filter((g) => g.repos.length).map((g) => `<div class="d-group" data-account="${esc(g.account)}">
-            <h3>${avatarImg(g.avatar)}${esc(g.account)}</h3>
-            <ul class="d-list">${g.repos.map((r) => `<li data-name="${esc(r.full.toLowerCase())}"><a class="d-item" href="${esc(hash(r.full))}"><b>${esc(r.full.split("/")[1])}</b>${r.private ? `<span class="d-tag">private</span>` : ""}<span class="d-time">${esc(ago(r.pushed))}</span></a></li>`).join("")}</ul></div>`).join("")}</div>
-          ${total ? "" : `<p class="d-empty">${data.via === "app" ? "The Scrubline app isn't installed on any of your repositories yet." : "No repositories found for this token."}</p>`}
-          ${data.via === "app" ? `<p class="b-small">Don't see a repository? ${K.appInstallURL ? `<a href="${esc(K.appInstallURL)}" target="_blank" rel="noopener noreferrer">Add it to the Scrubline app</a>, then press Refresh.` : "Ask an owner to install the Scrubline app on it."}</p>` : ""}
-          ${openOther}
-        </section>`);
-      $("d-search")?.addEventListener("input", (e) => {
-        const q = e.target.value.trim().toLowerCase();
-        for (const li of main.querySelectorAll("#d-groups li")) li.hidden = !!q && !li.dataset.name.includes(q);
-        for (const g of main.querySelectorAll(".d-group")) g.hidden = ![...g.querySelectorAll("li")].some((li) => !li.hidden);
-      });
-      wireOther();
-    }
-
-    // ------------------------------------------------------------------ a repository: its projects
     async function repoInfo(full) {
       return cached("repo." + full, async () => {
         const r = await ghJSON(R(full));
@@ -147,7 +192,7 @@
         if (!x.ok) throw Object.assign(new Error(`GitHub ${x.status} reading ${r.default_branch}`), { status: x.status });
         const head = (await x.text()).trim();
         if (!/^[0-9a-f]{40}$/.test(head)) throw new Error("GitHub returned an unexpected commit id.");
-        return { full: r.full_name, defaultBranch: r.default_branch, private: !!r.private, head };
+        return { full: r.full_name, defaultBranch: r.default_branch, private: !!r.private, head, pushed: r.pushed_at || null };
       });
     }
     async function fileText(info, commit, p) {
@@ -158,50 +203,247 @@
       const r = await gh(`${R(info.full)}/contents/${enc(p)}?ref=${commit}`, { accept: "application/vnd.github.raw" });
       return r.ok ? r.text() : "";
     }
+    const rootTag = (h) => (h.match(/<[^>]*\bdata-composition-id="main"[^>]*>/) || [])[0];
+    const attr = (tag, n) => (tag.match(new RegExp(`\\b${n}="([^"]*)"`)) || [])[1];
     /**
      * Hyperframes projects at a commit: a folder with index.html (data-composition-id="main") and compositions/, as the
-     * broker finds them. One API call (the tree); index.html comes from raw for a public repo. Cached by commit, and by
-     * tree, so another commit with the same files doesn't read them again.
+     * broker finds them. One API call (the tree); index.html (and a format folder's, meta.json's name, the comments
+     * file) from raw for a public repo. Cached by commit, and by tree, so another commit with the same files doesn't
+     * read them again. All of it is real: sizes, length, scenes and files come from the tree and the root element.
      */
     async function projectsAt(info, commit) {
       return cached(`projects.${info.full}.${commit}`, async () => {
         const t = await ghJSON(`${R(info.full)}/git/trees/${commit}?recursive=1`);
         const byTree = cache.get(`ptree.${info.full}.${t.sha}`);
         if (byTree) return byTree;
-        const paths = t.tree.map((e) => e.path);
+        const blobs = t.tree.filter((e) => e.type === "blob"), paths = blobs.map((e) => e.path);
+        const has = (p) => paths.includes(p);
+        const isProject = (d) => paths.some((p) => p.startsWith((d ? d + "/" : "") + "compositions/"));
         const dirs = paths.filter((p) => /(^|\/)index\.html$/.test(p)).map((p) => p.replace(/\/?index\.html$/, ""))
-          .filter((d) => !/(^|\/)(node_modules|dist|\.[^/]*)(\/|$)/.test(d))
-          .filter((d) => paths.some((p) => p.startsWith((d ? d + "/" : "") + "compositions/")))
+          .filter((d) => !/(^|\/)(node_modules|dist|\.[^/]*)(\/|$)/.test(d)).filter(isProject)
           .sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b));
         const out = [];
         for (const d of dirs.slice(0, 20)) {
           if (out.some((o) => o.dir === "" || d.startsWith(o.dir + "/"))) continue;   // nothing inside a project is another project (as src/studio.mjs)
-          const h = await fileText(info, commit, (d ? d + "/" : "") + "index.html");
-          const tag = (h.match(/<[^>]*\bdata-composition-id="main"[^>]*>/) || [])[0];
+          const pre = d ? d + "/" : "";
+          const tag = rootTag(await fileText(info, commit, pre + "index.html"));
           if (!tag) continue;
-          const at = (n) => (tag.match(new RegExp(`\\b${n}="([^"]*)"`)) || [])[1];
-          const w = +at("data-width"), hh = +at("data-height"), dur = +at("data-duration");
-          out.push({ dir: d, size: w && hh ? `${w}×${hh}` : "", length: dur ? `${dur.toFixed(dur < 10 ? 2 : 1)} s` : "" });
+          const w = +attr(tag, "data-width"), hh = +attr(tag, "data-height"), du = +attr(tag, "data-duration");
+          const formats = [{ name: "", w, h: hh }];
+          const subs = [...new Set(paths.filter((p) => p.startsWith(pre) && /^[^/]+\/index\.html$/.test(p.slice(pre.length))).map((p) => p.slice(pre.length).split("/")[0]))]
+            .filter((s) => s !== "compositions" && s !== "assets" && !s.startsWith(".") && isProject(pre + s)).slice(0, 3);
+          for (const s of subs) { const ft = rootTag(await fileText(info, commit, pre + s + "/index.html")); if (ft) formats.push({ name: s, w: +attr(ft, "data-width"), h: +attr(ft, "data-height") }); }
+          let title = "";
+          if (has(pre + "meta.json")) { try { const m = JSON.parse(await fileText(info, commit, pre + "meta.json")); if (typeof m.name === "string") title = m.name.trim().slice(0, 120); } catch {} }
+          let notes = null;
+          if (has(pre + ".scrubline/comments.json")) { try { const c = JSON.parse(await fileText(info, commit, pre + ".scrubline/comments.json")); if (Array.isArray(c)) notes = { total: c.length, open: c.filter((x) => x && x.status !== "resolved").length }; } catch {} }
+          const mine = blobs.filter((e) => e.path.startsWith(pre) && !out.some((o) => o.dir && e.path.startsWith(o.dir + "/")));
+          out.push({ dir: d, title, w, h: hh, dur: du || 0, size: w && hh ? `${w}×${hh}` : "", length: du ? `${du.toFixed(du < 10 ? 2 : 1)} s` : "",
+            formats: formats.map((f) => ({ name: f.name, ratio: ratio(f.w, f.h), size: f.w && f.h ? `${f.w}×${f.h}` : "" })),
+            scenes: paths.filter((p) => p.startsWith(pre + "compositions/") && /^[^/]+\.html$/.test(p.slice((pre + "compositions/").length))).length,
+            files: mine.length, bytes: mine.reduce((n, e) => n + (e.size || 0), 0), notes });
         }
         const res = { list: out, truncated: !!t.truncated, tree: t.sha };
         cache.set(`ptree.${info.full}.${t.sha}`, res);
         return res;
       });
     }
+    const vTitle = (p, full) => p.title || prettyDir(p.dir, full);
+    const fmtList = (p) => [...new Set(p.formats.map((f) => f.ratio).filter(Boolean))];
     /** A branch's head commit (1 call; cached). */
     async function headOf(info, branch) {
       if (branch === info.defaultBranch) return info.head;
       return cached(`head.${info.full}.${branch}`, async () => {
         const r = await gh(`${R(info.full)}/commits/${enc(branch)}`, { accept: "application/vnd.github.sha" });
-        if (r.status === 404 || r.status === 422) throw Object.assign(new Error(`There's no branch ${branch} in ${info.full}.`), { status: 404 });
+        if (r.status === 404 || r.status === 422) throw Object.assign(new Error(`There's no branch ${branch} in ${info.full}.`), { status: 404, said: `${r.status} on /commits/${branch}` });
         if (!r.ok) throw Object.assign(new Error(`GitHub ${r.status} reading ${branch}`), { status: r.status });
         const sha = (await r.text()).trim();
         if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error("GitHub returned an unexpected commit id.");
         return sha;
       });
     }
+    const thumb = (p) => `<span class="d-thumb${p && p.h > p.w ? " d-thumb--v" : ""}" aria-hidden="true"></span>`;
+    const strip = `<span class="sl-strip" aria-hidden="true"><i></i><i></i><i></i></span>`;
 
-    // ------------------------------------------------------------------ other branches: which to scan, and the scan
+    // ------------------------------------------------------------------ 2.x Home
+    /** A video's title, if this tab has already read its project (no API call for it). */
+    function knownTitle(repo, dir) {
+      try {
+        for (const k of Object.keys(sessionStorage)) {
+          if (!k.startsWith(`${PFX}projects.${repo}.`)) continue;
+          const p = (cache.get(k.slice(PFX.length)) || { list: [] }).list.find((x) => x.dir === dir);
+          if (p) return vTitle(p, repo);
+        }
+      } catch {}
+      return prettyDir(dir, repo);
+    }
+    function recentHTML() {
+      const list = K.recent.get();
+      if (!list.length) return "";
+      return `<section class="d-recent" aria-labelledby="d-recent-h"><div class="d-sechead"><h2 id="d-recent-h" class="t-mono-label c-3">Continue where you left off</h2><span class="t-caption c-3">kept in this browser</span></div>
+        <ul>${list.map((x) => { const k = placeKind(x.branch, null), round = k === "other" ? x.branch : PLACE[k];
+          return `<li><a href="${esc(K.studioLink(x.repo, x.branch, x.project))}">${thumb()}<span class="d-recent__text"><b class="t-body-s-strong">${esc(knownTitle(x.repo, x.project || ""))}</b>
+            <span class="t-caption c-2">${esc(round)} · ${esc(x.repo.split("/")[1])}</span><span class="t-caption d-news">${I("clock", "sm")}Opened ${esc(ago(x.at))}</span></span></a></li>`; }).join("")}</ul></section>`;
+    }
+    const homeShell = (sub, body, query = "") => `<div class="d-wrap d-page">
+        <div class="d-hello"><div><h1 class="t-display-l">${esc(greeting())}</h1><p class="t-body-m c-2" id="d-sub">${sub}</p></div>
+          <label class="sl-search">${I("search")}<span class="vh">Search videos and repositories</span><input class="sl-input sl-input--lg" id="d-search" type="search" placeholder="Search videos and repositories" autocomplete="off" spellcheck="false" value="${esc(query)}"></label></div>
+        ${recentHTML()}<div id="d-body">${body}</div></div>`;
+    const banner = () => `<div id="d-banner"></div>`;
+    const openOther = `<form class="d-other" id="d-other" hidden><label for="d-other-input">Open a repository by name</label>
+        <div class="d-row"><input id="d-other-input" class="sl-input d-mono" placeholder="owner/name" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="sl-btn" type="submit">Open</button></div></form>`;
+    const wireOther = () => {
+      for (const b of main.querySelectorAll(".d-openname")) b.addEventListener("click", () => { $("d-other").hidden = false; $("d-other-input").focus(); });
+      $("d-other")?.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const v = $("d-other-input").value.trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$|\/$/g, "");
+        if (!NAME_OK(v)) { $("d-other-input").setCustomValidity("Type it as owner/name"); $("d-other-input").reportValidity(); return; }
+        location.hash = hash(v);
+      });
+    };
+    const tried = [];                                                        // times the repository list failed (2.5)
+    let retryTimer = null;
+    async function home(my) {
+      clearTimeout(retryTimer);
+      const shell = (sub, body) => { html(banner() + homeShell(sub, body, $("d-search")?.value || "")); };
+      const recentN = K.recent.get().length;
+      shell("Loading your videos…", loadingHTML("Asking GitHub for your repositories"));
+      let data;
+      try {
+        data = await loadRepos((i, n) => { if (my === seq && $("d-loadstatus") && n > 1) $("d-loadstatus").textContent = `Asking GitHub for your repositories · ${i} of ${n} accounts`; });
+      } catch (e) {
+        if (my !== seq) return;
+        tried.push(Date.now()); if (tried.length > 3) tried.shift();
+        const next = Date.now() + 2 * 60_000;
+        shell(recentN ? "Your recent sessions are below; the full list didn’t load." : "The list of your videos didn’t load.", `
+          <section class="d-panel d-panel--split" id="d-error">
+            <div class="sl-empty"><span class="sl-status sl-status--conflict">${I("offline", "sm")}GitHub didn’t answer</span>
+              <h2 class="t-display-m">We couldn’t load your videos.</h2>
+              <p class="t-body-m c-2">${e.status ? `GitHub returned an error (${esc(e.status)})` : "GitHub didn’t answer"} while we listed your repositories. Your videos, notes and edits are safe: they live in GitHub, not in Scrubline.${recentN ? " Recent sessions above still open." : ""}</p>
+              <div class="d-row"><button class="sl-btn sl-btn--primary sl-btn--lg" id="d-retry" type="button">${I("refresh")}Try again</button>${ext("https://www.githubstatus.com/", "GitHub status", "sl-btn sl-btn--lg sl-btn--quiet")}</div>
+            </div>
+            <dl class="sl-kv sl-kv--wide"><dt>What failed</dt><dd>Listing repositories${G.login ? " for @" + esc(G.login) : ""}</dd><dt>Tried</dt><dd>${tried.map((t) => esc(K.clock(t))).join(" and ")}</dd><dt>Next try</dt><dd>Automatically at ${esc(K.clock(next))}</dd></dl>
+          </section>`);
+        $("d-retry").addEventListener("click", () => { cache.clear(); render(); });
+        retryTimer = setTimeout(() => { if (my === seq) render(); }, next - Date.now());
+        return;
+      }
+      if (my !== seq) return;
+      tried.length = 0;
+      const repos = data.groups.flatMap((g) => g.repos.map((r) => ({ ...r, group: g })));
+      if (!repos.length) return empty(data.via);
+      // look inside the most recently pushed few (cached); the rest are listed to open
+      const order = repos.slice().sort((a, b) => String(b.pushed || "").localeCompare(String(a.pushed || "")));
+      const found = new Map();                                               // full -> { info, list } | { error }
+      for (const r of order) { const info = cache.get("repo." + r.full), p = info && cache.get(`projects.${r.full}.${info.head}`); if (p) found.set(r.full, { info, list: p.list }); }
+      const todo = order.filter((r) => !found.has(r.full)).slice(0, Math.max(0, FILL - found.size));
+      let sort = "activity";
+      const draw = () => {
+        if (my !== seq) return;
+        const q = ($("d-search")?.value || "").trim();
+        const checking = todo.filter((r) => !found.has(r.full)).length;
+        const withVideos = order.filter((r) => found.get(r.full)?.list?.length);
+        const rest = order.filter((r) => !found.get(r.full)?.list?.length);
+        const nVideos = withVideos.reduce((n, r) => n + found.get(r.full).list.length, 0);
+        const sorted = sort === "name" ? withVideos.slice().sort((a, b) => a.full.localeCompare(b.full)) : withVideos;
+        const body = `<section class="d-videos" aria-labelledby="d-vids-h">
+            <div class="d-sechead"><h2 id="d-vids-h" class="t-title-l">Your videos</h2><span class="t-caption c-3" id="d-count">${esc(plural(nVideos, "video"))} in ${esc(plural(withVideos.length, "repository", "repositories"))}${checking ? ` · looking in ${checking} more…` : ""}</span>
+              <button class="sl-btn sl-btn--sm sl-btn--quiet d-sort" id="d-sort" type="button">Sort: ${sort === "name" ? "name" : "last activity"}${I("down", "sm")}</button></div>
+            ${checking ? `<div class="sl-progress sl-progress--short" role="progressbar" aria-label="Looking inside your repositories" aria-valuemin="0" aria-valuemax="${todo.length}" aria-valuenow="${todo.length - checking}">${todo.map((r) => `<i${found.has(r.full) ? "" : ' class="todo"'}></i>`).join("")}</div>` : ""}
+            <div id="d-groups">${sorted.map((r) => repoGroup(r, found.get(r.full))).join("")}</div>
+            ${rest.length ? `<section class="d-others" id="d-others"><div class="d-sechead"><h3 class="t-mono-label c-3">${withVideos.length ? "More repositories" : "Your repositories"}</h3><span class="t-caption c-3">open one to look for videos</span></div>
+              <ul>${rest.map((r) => { const f = found.get(r.full);
+                return `<li data-name="${esc(r.full.toLowerCase())}"><a href="${esc(hash(r.full))}">${avatar(r.avatar, r.owner)}<b>${esc(r.owner)} / ${esc(r.full.split("/")[1])}</b>${r.private ? lockChip : ""}
+                  <span class="t-caption c-3">${f && f.list ? "No video in the main version" : f && f.error ? "Couldn’t look inside" : !f && todo.includes(r) ? "Looking…" : r.pushed ? "Updated " + esc(ago(r.pushed)) : ""}</span>${I("right")}</a></li>`; }).join("")}</ul></section>` : ""}
+            <div id="d-noresults" hidden></div>
+            <div class="d-footer"><p class="t-body-s c-2">Don’t see a repository? ${data.via === "app" ? "GitHub asks which ones Scrubline may use, and you can change that any time." : "Your token decides which repositories Scrubline can see."}</p>
+              ${K.appInstallURL && data.via === "app" ? `<a class="sl-btn sl-btn--sm" href="#install">Add repositories</a>` : ""}<button class="sl-btn sl-btn--sm sl-btn--quiet d-openname" type="button">Open by name…</button>${openOther}</div>
+          </section>`;
+        $("d-body").innerHTML = body;
+        $("d-sub").textContent = recentN ? "Pick up where you left off, or choose a video below." : nVideos ? "Choose a video to review." : "Open a repository to find its videos.";
+        $("d-sort").addEventListener("click", () => { sort = sort === "name" ? "activity" : "name"; draw(); });
+        wireOther();
+        filter(q, repos.length);
+        returned(data);
+      };
+      draw();
+      $("d-search").addEventListener("input", () => filter($("d-search").value.trim(), repos.length));
+      for (const r of todo) {                                                // one at a time: the page fills in as each answers
+        if (my !== seq) return;
+        try { const info = await repoInfo(r.full); found.set(r.full, { info, list: (await projectsAt(info, info.head)).list }); }
+        catch (e) { found.set(r.full, { error: e }); }
+        draw();
+      }
+    }
+    function repoGroup(r, f) {
+      return `<div class="d-repo" data-name="${esc(r.full.toLowerCase())}"><div class="d-repo__head">${avatar(r.avatar, r.owner)}<a class="t-title-m" href="${esc(hash(r.full))}">${esc(r.owner)} / ${esc(r.full.split("/")[1])}</a>${r.private ? lockChip : ""}<span class="t-caption c-3">${r.pushed ? "Updated " + esc(ago(r.pushed)) : ""}</span></div>
+        <div class="sl-thead" aria-hidden="true"><span class="sl-eyebrow">Video</span><span></span><span class="sl-eyebrow">Length</span><span class="sl-eyebrow">Format</span><span class="sl-eyebrow">Version</span><span class="sl-eyebrow">Notes</span><span class="sl-eyebrow">Last activity</span></div>
+        ${f.list.map((p) => { const t = vTitle(p, r.full), fm = fmtList(p);
+          return `<a class="sl-prow" data-name="${esc((t + " " + p.dir + " " + r.full).toLowerCase())}" href="${esc(hash(r.full, p.dir))}">${strip}
+            <span class="sl-prow__title"><b>${esc(t)}</b><code>${esc(p.dir ? p.dir + "/" : "(repository root)")}</code><span class="sl-prow__meta">${esc([r.full.split("/")[1], dur(p.dur), fm.join(" · ")].filter(Boolean).join(" · "))}</span></span>
+            <span class="sl-prow__cell"><span class="t-mono">${esc(dur(p.dur) || "–")}</span></span>
+            <span class="sl-prow__cell d-formats">${fm.map((x) => `<span class="sl-chip">${esc(x)}</span>`).join("")}</span>
+            <span class="sl-prow__cell"><b>Main version</b><span class="d-tech">${esc(f.info.defaultBranch)}</span></span>
+            <span class="sl-prow__cell d-notes">${p.notes && p.notes.open ? `<span class="sl-status sl-status--open">${I("pin", "sm")}${esc(p.notes.open)} open</span>` : `<span class="c-3">No notes</span>`}</span>
+            <span class="sl-prow__cell"><b>Updated</b>${esc(ago(r.pushed) || "")}</span></a>`; }).join("")}</div>`;
+    }
+    /** Search: video names, folders and repository names; 2.6 when nothing matches. */
+    function filter(q, n) {
+      const s = q.toLowerCase();
+      for (const el of main.querySelectorAll("#d-groups .sl-prow, #d-others li")) el.hidden = !!s && !el.dataset.name.includes(s);
+      for (const g of main.querySelectorAll(".d-repo")) { const rows = [...g.querySelectorAll(".sl-prow")]; g.hidden = !!s && !g.dataset.name.includes(s) && !rows.some((x) => !x.hidden); if (!g.hidden && g.dataset.name.includes(s)) rows.forEach((x) => { x.hidden = false; }); }
+      const others = $("d-others"); if (others) others.hidden = !!s && ![...others.querySelectorAll("li")].some((li) => !li.hidden);
+      const none = !!s && ![...main.querySelectorAll("#d-groups .d-repo, #d-others")].some((x) => !x.hidden);
+      const box = $("d-noresults"); if (!box) return;
+      box.hidden = !none;
+      for (const el of main.querySelectorAll(".d-videos > .d-sechead, .d-videos > .sl-progress, .d-videos > .d-footer")) el.hidden = none;
+      if (!none) return;
+      box.innerHTML = `<section class="d-panel"><div class="sl-empty" id="d-noresults-panel">
+          <h2 class="t-display-m">Nothing matches “${esc(q)}”.</h2>
+          <p class="t-body-m c-2">We searched video names, folders and repository names in the ${esc(plural(n, "repository", "repositories"))} Scrubline can see.</p>
+          <ul class="t-body-s c-2 d-bullets"><li>Check the spelling, or try a shorter word.</li><li>If the video is in another repository, Scrubline may not have access to it yet.</li><li>Videos in repositories Scrubline hasn’t looked inside yet are found when you open the repository.</li></ul>
+          <div class="d-row">${K.appInstallURL && kind() === "app" ? `<a class="sl-btn sl-btn--primary" href="#install">${I("plus")}Add repositories</a>` : ""}<button class="sl-btn d-openname" type="button">Open by name (owner/repo)</button><button class="sl-btn sl-btn--quiet" id="d-clear" type="button">Clear search</button></div>
+          ${openOther.replace('id="d-other"', 'id="d-other2"').replace('id="d-other-input"', 'id="d-other-input2"').replace('for="d-other-input"', 'for="d-other-input2"')}
+        </div></section>`;
+      $("d-clear").addEventListener("click", () => { $("d-search").value = ""; filter("", n); $("d-search").focus(); });
+      box.querySelector(".d-openname").addEventListener("click", () => { $("d-other2").hidden = false; $("d-other-input2").focus(); });
+      $("d-other2").addEventListener("submit", (e) => { e.preventDefault(); const v = $("d-other-input2").value.trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$|\/$/g, "");
+        if (!NAME_OK(v)) { $("d-other-input2").setCustomValidity("Type it as owner/name"); $("d-other-input2").reportValidity(); return; } location.hash = hash(v); });
+    }
+    const loadingHTML = (status) => `<section class="d-loading"><div class="d-sechead"><h2 class="t-title-l">Your videos</h2><span class="t-caption c-2" role="status" id="d-loadstatus">${esc(status)}</span></div>
+        <div class="sl-progress sl-progress--short" aria-hidden="true"><i></i><i class="todo"></i></div>
+        <div class="d-rule-top">${["60%", "44%", "52%", "38%"].map((w) => `<div class="sl-prow" aria-hidden="true"><span class="sl-skel sl-skel--tall"></span><span><i class="sl-skel d-w${w.slice(0, 2)}"></i><i class="sl-skel d-w30"></i></span><i class="sl-skel"></i><i class="sl-skel"></i><i class="sl-skel"></i><i class="sl-skel"></i><i class="sl-skel"></i></div>`).join("")}</div></section>`;
+    /** 2.1: back from installing the GitHub App (the broker saw ?installed=1, and the installation id GitHub sent). */
+    function returned(data) {
+      if (!G.installed || G.installedShown) return;
+      const box = $("d-banner"); if (!box) return;
+      const g = data.groups.find((x) => String(x.id) === String(G.installation)) || (data.groups.length === 1 ? data.groups[0] : null);
+      const n = g ? g.repos.length : data.groups.reduce((s, x) => s + x.repos.length, 0);
+      box.innerHTML = `<div class="sl-banner sl-banner--resolved" role="status"><div class="d-wrap d-banner-in"><span class="d-banner-icon">${I("check")}</span>
+        <span><b>Scrubline can now see ${esc(plural(n, "repository", "repositories"))}${g && g.account ? " in " + esc(g.account) : ""}.</b> <span class="c-2">They’re listed below. You can change this on GitHub any time.</span></span>
+        <button class="sl-btn sl-btn--sm sl-btn--quiet" id="d-banner-x" type="button" aria-label="Dismiss">${I("x", "sm")}</button></div></div>`;
+      $("d-banner-x").addEventListener("click", () => { G.installedShown = true; box.replaceChildren(); });
+    }
+    /** 2.4: signed in, and Scrubline can't see a single repository yet. */
+    function empty(via) {
+      const who = firstName();
+      html(`<div class="d-wrap d-page"><div class="d-empty-page">
+        <div class="sl-empty" id="d-empty"><span class="t-mono-label c-3">Welcome to Scrubline</span>
+          <h1 class="t-display-xl">Nothing to review yet${who ? ", " + esc(who) : ""}.</h1>
+          <p class="t-body-m c-2">Scrubline shows videos from the GitHub repositories you let it see. Usually the person who builds the video with Claude sends you a link; you can also add repositories yourself.</p>
+          <ol class="d-steps3">
+            <li><span class="t-mono c-3">01</span><span><b class="t-body-s-strong">Got a link?</b><br><span class="t-caption c-2">Open it here; you’re already signed in.</span></span><span class="sl-status sl-status--resolved">${I("check", "sm")}Signed in</span></li>
+            <li><span class="t-mono c-3">02</span><span><b class="t-body-s-strong">Add the repositories with your videos</b><br><span class="t-caption c-2">${via === "app" ? "GitHub asks which ones. Takes about 30 seconds." : "Give your token access to them on GitHub, then press Refresh."}</span></span>${via === "app" && K.appInstallURL ? `<a class="sl-btn sl-btn--primary" href="#install">Add repositories</a>` : ext(TOKEN_NEW, "Token settings", "sl-btn")}</li>
+            <li><span class="t-mono c-3">03</span><span><b class="t-body-s-strong">Start a new video from a template</b><br><span class="t-caption c-2">Claude builds it in a repository you choose.</span></span><button class="sl-btn" type="button" disabled>Templates <span class="sl-future">Future</span></button></li>
+          </ol>
+          <div class="d-row"><button class="sl-btn sl-btn--sm sl-btn--quiet d-openname" type="button">Open a repository by name…</button></div>${openOther}
+        </div>
+        <figure class="d-figure"><img src="/art/auth-signin.png" alt=""><figcaption class="t-caption">Northstar sample</figcaption></figure>
+      </div></div>`);
+      wireOther();
+    }
+
+    // ------------------------------------------------------------------ other places (branches): which to scan, and the scan
     /** Every branch with its head, ordered to scan: session branches first, then the rest, each newest first. */
     async function branchList(info) {
       return cached(`blist.${info.full}`, async () => {
@@ -222,7 +464,7 @@
     }
     const scans = new Map();                                                // per repo, while this page lives: what's been looked at, what was found
     function scanState(info) {
-      if (!scans.has(info.full)) scans.set(info.full, { commits: new Map(), branches: new Map(), queue: null, running: false, stopped: "" });
+      if (!scans.has(info.full)) scans.set(info.full, { commits: new Map(), branches: new Map(), queue: null, running: false, stopped: "", stop: false, at: [0, 0] });
       return scans.get(info.full);
     }
     /** Look at one branch: its head's projects (deduped by commit and tree). Returns true if it cost a tree read. */
@@ -233,68 +475,81 @@
       st.branches.set(b.name, { name: b.name, sha: b.sha, date: b.date || null });
       return fresh;
     }
-    /** Scan up to `budget` new commits in order, updating the page as it goes; stops when the user navigates away. */
+    /** Scan up to `budget` new commits in order, updating the page as it goes; stops when the user navigates away or presses Stop. */
     async function scan(my, info, budget) {
       const st = scanState(info);
       if (st.running) return;
-      st.running = true; st.stopped = "";
+      st.running = true; st.stopped = ""; st.stop = false;
       try {
+        showFound(my, info);
         st.queue ||= (await branchList(info)).filter((b) => b.name !== info.defaultBranch);
         let used = 0;
         while (st.queue.length && used < budget) {
-          if (my !== seq) return;                                           // navigated away: stop (the rest stays queued)
+          if (my !== seq || st.stop) return;                                // navigated away or stopped: the rest stays queued
           const low = K.rate.remaining !== null && K.rate.remaining <= (G.login ? 50 : 5) && Date.now() < K.rate.reset;
-          if (low) { st.stopped = `Stopped early: GitHub's rate limit is nearly used (${K.rate.remaining} left until ${K.clock(K.rate.reset)}).${G.login ? "" : " Sign in for a much higher limit."}`; break; }
+          if (low) { st.stopped = `Stopped early: GitHub’s rate limit is nearly used (${K.rate.remaining} left until ${K.clock(K.rate.reset)}).${G.login ? "" : " Sign in for a much higher limit."}`; break; }
           const b = st.queue[0];
-          progress(my, info, used + 1, Math.min(budget, used + st.queue.filter((x) => !st.commits.has(x.sha)).length));
+          st.at = [used + 1, Math.min(budget, used + st.queue.filter((x) => !st.commits.has(x.sha)).length)];
+          progress(my, info);
           try { if (await scanBranch(info, st, b)) used++; } catch (e) { st.stopped = e.message; break; }
           st.queue.shift();
           showFound(my, info);
         }
       } finally { st.running = false; if (my === seq) showFound(my, info); }
     }
-    function progress(my, info, i, n) { if (my !== seq) return; const el = $("d-scan-status"); if (el) el.textContent = `Checking ${i} of ${n} branch${n === 1 ? "" : "es"}…`; }
+    function progress(my, info) {
+      if (my !== seq || !$("d-scanbox")) return;
+      const st = scanState(info), [i, n] = st.at;
+      $("d-scanbox").hidden = !st.running;
+      $("d-scan-status").textContent = n ? `Looking in ${i} of ${plural(n, "place")}…` : "Looking in other places…";
+      $("d-scan-bar").innerHTML = n ? Array.from({ length: n }, (_, k) => `<i${k < i ? "" : ' class="todo"'}></i>`).join("") : `<i class="todo"></i>`;
+    }
 
-    // ------------------------------------------------------------------ the repo view
+    // ------------------------------------------------------------------ 3.1/3.4/3.5 a repository's videos
     const scanBudget = () => (auth.get() ? 10 : 3);                       // tree reads per pass (60 an hour without a token)
+    const crumbs = (full, last) => `<nav class="t-body-s c-2 d-crumbs" aria-label="Breadcrumb"><a href="#" class="sl-link">Home</a><span aria-hidden="true">/</span>${last != null ? `<a class="sl-link" href="${esc(hash(full))}">${esc(full.replace("/", " / "))}</a><span aria-hidden="true">/</span><span>${esc(last)}</span>` : `<span>${esc(full.replace("/", " / "))}</span>`}</nav>`;
     async function repoView(my, full) {
-      html(`${crumbs(full)}<p class="b-small">Loading ${esc(full)}…</p>`);
+      html(`<div class="d-wrap d-page">${crumbs(full)}<div class="d-title"><h1 class="t-display-l">${esc(full.split("/")[1])}</h1></div><p class="t-body-s c-2 d-scanbox" role="status">Looking in the main version…</p></div>`);
       let info, here;
       try { info = await repoInfo(full); here = await projectsAt(info, info.head); }
-      catch (e) {
-        if (my !== seq) return;
-        const why = e.status === 404 || e.status === 403 ? `Can't open ${esc(full)} ${auth.get() ? "with this sign-in" : "without signing in"}. ${K.appInstallURL && auth.get() ? `<a href="${esc(K.appInstallURL)}" target="_blank" rel="noopener noreferrer">Add it to the Scrubline app</a>, or check the name.` : "Check the name and your access."}` : esc(e.message);
-        return html(`${crumbs(full)}<p class="d-error">${why}</p>`);
-      }
+      catch (e) { if (my === seq) cantOpen(full, null, null, e); return; }
       if (my !== seq) return;
       const st = scanState(info);
       if (!st.commits.has(info.head)) st.commits.set(info.head, here);
       st.branches.set(info.defaultBranch, { name: info.defaultBranch, sha: info.head, date: null, isDefault: true });
-      html(`${crumbs(full)}<section class="d-sec"><h2>${esc(full)}</h2>
+      html(`<div class="d-wrap d-page">${crumbs(full)}
+        <div class="d-title"><h1 class="t-display-l">${esc(full.split("/")[1])}</h1>${info.private ? lockChip : ""}<span class="t-body-s c-2" id="d-repo-sub"></span></div>
+        <div class="d-scanbox" id="d-scanbox" role="status" hidden><div><b class="t-body-s-strong" id="d-scan-status"></b><span class="t-caption c-3">Claude often builds videos in its own working copy first.</span>
+          <button class="sl-btn sl-btn--sm sl-btn--quiet" id="d-scan-stop" type="button">Stop</button></div><div class="sl-progress" id="d-scan-bar" aria-hidden="true"></div></div>
         <div id="d-found"></div>
-        <p class="b-small d-scan" id="d-scan-status" aria-live="polite"></p>
-        <div class="d-row d-scan-actions" id="d-scan-actions"></div>
-        <form class="d-other" id="d-onbranch"><label for="d-onbranch-input">Look on a branch…</label>
-          <div class="d-row"><input id="d-onbranch-input" placeholder="branch name" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="b-btn d-big" type="submit">Look</button></div>
-          <p class="d-error" id="d-onbranch-msg"></p></form>
+        <div class="d-more-row" id="d-scan-actions"></div>
+        <details class="d-builders" id="d-builders"><summary class="t-body-s-strong">For builders: look in a specific branch</summary>${onBranchForm()}</details>
         <!-- HOOK: a "Start a new project from a template" button goes here (not built yet). -->
-        <div id="d-template-hook" hidden></div></section>`);
-      $("d-onbranch").addEventListener("submit", async (e) => {
+        <div id="d-template-hook" hidden></div></div>`);
+      $("d-scan-stop").addEventListener("click", () => { st.stop = true; });
+      wireOnBranch(my, info);
+      showFound(my, info);
+      if (!here.list.length) scan(my, info, scanBudget());                  // nothing in the main version: look elsewhere
+    }
+    const onBranchForm = (open) => `<form class="sl-field" id="d-onbranch"><label for="d-onbranch-input">${open ? "For builders: look in a specific branch" : "Branch name"}</label>
+        <div class="d-row"><input id="d-onbranch-input" class="sl-input d-mono" placeholder="claude/…" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="sl-btn" type="submit">Look</button></div>
+        <p class="sl-help is-error" id="d-onbranch-msg" role="alert"></p></form>`;
+    function wireOnBranch(my, info) {
+      const st = scanState(info);
+      $("d-onbranch")?.addEventListener("submit", async (e) => {
         e.preventDefault();
         const name = $("d-onbranch-input").value.trim(), msg = $("d-onbranch-msg"); msg.textContent = "";
-        if (!BRANCH_OK(name)) { msg.textContent = "That isn't a branch name."; return; }
+        if (!BRANCH_OK(name)) { msg.textContent = "That isn’t a branch name."; return; }
         try {
           const sha = await headOf(info, name);
           const date = (await branchList(info).catch(() => [])).find((b) => b.name === name)?.date || null;
           await scanBranch(info, st, { name, sha, date });
           if (st.queue) st.queue = st.queue.filter((b) => b.name !== name);
-          if (my === seq) { showFound(my, info); $("d-onbranch-input").value = ""; }
-        } catch (x) { if (my === seq) msg.textContent = x.message; }
+          if (my === seq) { showFound(my, info); if ($("d-onbranch-input")) $("d-onbranch-input").value = ""; }
+        } catch (x) { if (my === seq && $("d-onbranch-msg")) $("d-onbranch-msg").textContent = x.message; }
       });
-      showFound(my, info);
-      if (!here.list.length) scan(my, info, scanBudget());                  // nothing on the default branch: look elsewhere
     }
-    /** Projects grouped by folder, each with the branches it's on (default first, then newest). */
+    /** Videos grouped by folder, each with the places (branches) it's in (main version first, then newest). */
     function grouped(info) {
       const st = scanState(info), by = new Map();
       for (const b of st.branches.values()) {
@@ -309,99 +564,210 @@
     }
     function showFound(my, info) {
       if (my !== seq || !$("d-found")) return;
-      const st = scanState(info), list = grouped(info);
+      if ($("d-onbranch") && $("d-builders")) $("d-builders").appendChild($("d-onbranch"));   // out of the panel before it's redrawn
+      const st = scanState(info), list = grouped(info), D = info.defaultBranch;
       const others = [...st.branches.values()].filter((b) => !b.isDefault).length;
       const left = st.queue ? st.queue.filter((b) => !st.branches.has(b.name)).length : null;
-      const where = (g) => g.branches.length > 1 ? `on ${g.branches.length} branches` : g.branches[0].isDefault ? `on ${g.branches[0].name}` : `only on ${g.branches[0].name}`;
-      const chip = (g, b) => `<a class="d-chip" href="${esc(hash(info.full, g.dir, b.isDefault ? null : b.name))}"><b>${esc(b.name)}</b>${b.isDefault ? "<span>default branch</span>" : b.date ? `<span>last commit ${esc(ago(b.date))}</span>` : ""}</a>`;
+      const places = new Set(list.flatMap((g) => g.branches.map((b) => b.name)));
+      const total = left === null ? null : others + left + 1;
+      $("d-repo-sub").textContent = list.length ? `${plural(list.length, "video")}, found in ${plural(places.size, "place")}` : `Checked ${others + 1}${total ? " of " + total : ""} ${(total || others + 1) === 1 ? "place" : "places"}`;
+      const when = (b) => (b.isDefault ? "" : b.date ? ago(b.date) : "");
+      const where = (g) => {
+        const newest = g.branches.filter((b) => !b.isDefault).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))[0];
+        if (g.branches.length > 1) return [`In ${g.branches.length} places.`, newest ? `The latest is ${phrase(newest.name, D)}${newest.date ? ", updated " + ago(newest.date) : ""}.` : ""];
+        const b = g.branches[0];
+        return b.isDefault ? ["Only in the main version.", ""] : [`Only in ${phrase(b.name, D)}.`, "Not in the main version yet."];
+      };
+      const chip = (g, b) => `<a class="d-place" href="${esc(hash(info.full, g.dir, b.isDefault ? null : b.name))}"><b>${esc(placeName(b.name, D))}${when(b) ? " · " + esc(when(b)) : ""}</b><span>${esc(b.name)}</span></a>`;
       const truncated = [...st.commits.values()].some((c) => c.truncated);
       $("d-found").innerHTML = list.length
-        ? `<ul class="d-list">${list.map((g) => `<li class="d-proj"><a class="d-item" href="${esc(hash(info.full, g.dir, g.branches[0].isDefault ? null : g.branches[0].name))}"><b>${esc(g.dir ? g.dir + "/" : "(repository root)")}</b>
-            <span>${esc([g.size, g.length].filter(Boolean).join(" · "))}</span><span class="d-where">${esc(where(g))}</span></a>
-            <div class="d-chips">${g.branches.map((b) => chip(g, b)).join("")}</div></li>`).join("")}</ul>`
+        ? `<ul class="d-vids">${list.map((g) => { const [head, more] = where(g), fm = fmtList(g);
+            return `<li class="d-vid d-proj">${thumb(g)}
+              <div class="d-vid__body"><div class="d-vid__name"><b class="t-title-l">${esc(vTitle(g, info.full))}</b><code class="t-mono c-3">${esc(g.dir ? g.dir + "/" : "(repository root)")}</code></div>
+                <p class="t-body-s c-2 d-facts">${esc([dur(g.dur), fm.length ? fm.join(" and ") : "", g.scenes ? plural(g.scenes, "scene") : "", g.files ? plural(g.files, "file") : ""].filter(Boolean).join(" · "))}</p>
+                <p class="t-body-s d-where"><b class="t-body-s-strong">${esc(head)}</b> <span class="c-2">${esc(more)}</span></p>
+                <div class="d-places">${g.branches.map((b) => chip(g, b)).join("")}</div></div>
+              <a class="sl-btn sl-btn--primary d-choose" href="${esc(hash(info.full, g.dir, g.branches[0].isDefault ? null : g.branches[0].name))}">Choose${I("right", "sm")}</a></li>`; }).join("")}</ul>`
+          + (truncated ? `<p class="t-caption c-3 d-more-row">This repository is too big for GitHub to list in one go, so a video may have been missed.</p>` : "")
         : st.running
           ? ""
-          : `<p class="d-empty">No Hyperframes project on <b>${esc(info.defaultBranch)}</b>${others ? ` or the ${others} other branch${others === 1 ? "" : "es"} checked` : left === 0 ? " (it's the only branch)" : ""}.
-             Scrubline looks for a folder with an <code>index.html</code> whose root has <code>data-composition-id="main"</code>, next to a <code>compositions/</code> folder.
-             <a href="${README}" target="_blank" rel="noopener noreferrer">What a project needs</a>.</p>`;
-      if (truncated) $("d-found").insertAdjacentHTML("beforeend", `<p class="b-small">This repository is too big for GitHub to list in one go, so a project may have been missed.</p>`);
-      const status = $("d-scan-status"), actions = $("d-scan-actions");
-      if (!st.running) status.textContent = st.stopped || (others ? `Checked ${others + 1} branch${others ? "es" : ""}.` : "");
+          : `<div class="sl-empty d-none" id="d-none"><h2 class="t-display-m">No video here yet.</h2>
+              <p class="t-body-m c-2">We looked in the main version${others ? ` and ${plural(others, "other place")}` : left === 0 ? " (it’s the only place)" : ""} in ${esc(info.full)} and didn’t find a Scrubline video.${left ? " If Claude is still building it, it may be in a working copy we haven’t checked." : ""}</p>
+              <div class="d-row" id="d-none-actions"></div>
+              ${st.stopped ? `<p class="t-caption c-2">${esc(st.stopped)}</p>` : ""}
+            </div>`;
+      const actions = $("d-scan-actions");
       actions.replaceChildren();
+      const builders = $("d-builders"), form = $("d-onbranch"), none = $("d-none");
+      if (form && builders) {                                                  // 3.5: the branch field is out in the open
+        form.querySelector("label").textContent = none ? "For builders: look in a specific branch" : "Branch name";
+        if (none) none.appendChild(form);
+        builders.hidden = !!none;
+      }
+      progress(my, info);
       if (st.running) return;
-      const more = left === null ? null : left;
-      const btn = (text, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = "b-btn d-big"; b.textContent = text; b.addEventListener("click", fn); actions.appendChild(b); };
-      if (more === null) btn("Also look on other branches", () => scan(seq, info, scanBudget()));
-      else if (more > 0) btn(`Check ${more} more branch${more === 1 ? "" : "es"}`, () => scan(seq, info, scanBudget()));
+      const target = list.length ? actions : $("d-none-actions");
+      const btn = (text, primary) => { const b = document.createElement("button"); b.type = "button"; b.className = list.length || !primary ? "sl-btn" : "sl-btn sl-btn--primary"; b.textContent = text; b.id = "d-scan-more"; b.addEventListener("click", () => scan(seq, info, scanBudget())); target.appendChild(b); };
+      if (left === null) btn("Look in other places", true);
+      else if (left > 0) btn(`Look in ${plural(left, "more place")}`, true);
+      if (!list.length) target.insertAdjacentHTML("beforeend", ext(README, "What a video project needs"));
+      if (list.length) {
+        const note = document.createElement("span"); note.className = "t-caption c-3"; note.id = "d-scan-note";
+        note.textContent = st.stopped || (others ? `We checked the main version and ${plural(others, "other place")}${left ? ", newest first" : ""}.` : "We checked the main version.");
+        actions.appendChild(note);
+      }
     }
 
-    // ------------------------------------------------------------------ a project: pick a branch, open
-    /** Branch names, and the session branches (scrubline/*, claude/*) newest first, from the one ordered list. */
-    async function branchesOf(info) {
-      const list = await branchList(info);
-      return { names: list.map((b) => b.name), sessions: list.filter((b) => SESSION.test(b.name)).slice(0, 12) };
-    }
+    // ------------------------------------------------------------------ 3.2/3.3 where the notes go, then open
     async function projectView(my, full, project, source) {
-      html(`${crumbs(full, project)}<p class="b-small">Loading branches…</p>`);
-      let info, br, from;
+      html(`<div class="d-wrap d-page">${crumbs(full, prettyDir(project, full))}<p class="t-body-s c-2 d-scanbox" role="status">Loading…</p></div>`);
+      let info, br, from, here;
       try {
         info = await repoInfo(full);
         source = source && source !== info.defaultBranch ? source : info.defaultBranch;
-        if (!BRANCH_OK(source)) throw new Error("That isn't a branch name.");
-        [br, from] = await Promise.all([branchesOf(info), headOf(info, source)]);
-      } catch (e) { if (my === seq) html(`${crumbs(full, project)}${errorNote(e)}`); return; }
+        if (!BRANCH_OK(source)) throw Object.assign(new Error("That isn’t a branch name."), { status: 404, said: "not a branch name" });
+        [br, from] = await Promise.all([branchList(info), headOf(info, source)]);
+        here = (await projectsAt(info, from)).list.find((p) => p.dir === project);
+      } catch (e) { if (my === seq) cantOpen(full, project, source, e, info); return; }
       if (my !== seq) return;
-      const signedIn = !!auth.get(), fromDefault = source === info.defaultBranch;
+      if (!here) return cantOpen(full, project, source, { status: 404, said: `no Hyperframes project in ${project ? project + "/" : "the root"} at ${from.slice(0, 7)}` }, info);
+      const D = info.defaultBranch, signedIn = !!auth.get(), fromDefault = source === D;
       const onDefault = fromDefault || (await projectsAt(info, info.head).catch(() => ({ list: [] }))).list.some((p) => p.dir === project);
       if (my !== seq) return;
+      const names = br.map((b) => b.name), dateOf = (n) => br.find((b) => b.name === n)?.date || null;
       const review = "scrubline/" + slug(project ? project.split("/").pop() : full.split("/")[1]);
-      const exists = br.names.includes(review);
-      const opt = (value, label, sub, checked, disabled) => `<label class="d-choice"><input type="radio" name="d-branch" value="${esc(value)}"${checked ? " checked" : ""}${disabled ? " disabled" : ""}><span><b>${label}</b>${sub ? `<span>${sub}</span>` : ""}</span></label>`;
-      const direct = new Set([info.defaultBranch, ...(fromDefault ? [] : [source])]);   // writing to these isn't a review
-      const canReview = exists || signedIn;
-      html(`${crumbs(full, project)}<section class="d-sec"><h2>Which branch?</h2>
-        <p class="b-small">${fromDefault ? "" : `This project is on <b>${esc(source)}</b>. `}Comments and studio edits become commits on the branch you pick.</p>
-        <form id="d-open">
-          ${opt("__review__", `Start a review branch: ${esc(review)}`, exists ? "It already exists: you'll pick up where it left off." : signedIn ? `New, from ${esc(source)}.` : "Sign in to start one.", canReview, !canReview)}
-          ${br.sessions.filter((b) => b.name !== review && b.name !== source).map((b) => opt(b.name, esc(b.name), esc(ago(b.date) ? "last commit " + ago(b.date) : ""), false)).join("")}
-          ${fromDefault ? "" : opt(source, esc(source), "where the project is", !canReview)}
-          ${onDefault ? opt(info.defaultBranch, `${esc(info.defaultBranch)}`, "the default branch", !canReview && fromDefault) : ""}
-          <p class="d-warn" id="d-warn" hidden></p>
-          <p class="d-error" id="d-open-msg"></p>
-          <button class="b-btn b-primary d-big d-wide" type="submit" id="d-open-go">Open in the studio</button>
-        </form></section>`);
+      const exists = names.includes(review);
+      let fresh = review; for (let i = 2; exists && i < 100 && names.includes(fresh = `${review}-${i}`); i++);
+      const title = vTitle(here, full), srcName = placeName(source, D), srcWhen = ago(dateOf(source));
+      const tag = (text, cls) => `<span class="sl-status ${cls}">${text}</span>`;
+      const choice = (value, head, desc, tech, t, { checked, disabled } = {}) => `<label class="sl-choice d-choice"><input type="radio" name="d-branch" value="${esc(value)}"${checked ? " checked" : ""}${disabled ? " disabled" : ""}>
+          <span class="d-choice-text"><b class="t-body-s-strong">${head}</b><span class="t-caption c-2">${desc}</span><span class="t-mono c-3">${tech}</span></span>${t || "<span></span>"}</label>`;
+      const updated = (n) => (dateOf(n) ? `Updated ${esc(ago(dateOf(n)))}.` : "");
+      // each place in plain words; the source (the version the link pointed at) is listed even when it's older than the 12 newest
+      const sessions = br.filter((b) => SESSION.test(b.name)).slice(0, 12).map((b) => b.name);
+      if (!fromDefault && !sessions.includes(source)) sessions.push(source);
+      const order = (n) => (n === review ? 0 : n === source ? 1 : /^scrubline\//.test(n) ? 2 : 3);  // this video's round, where it is, other rounds, Claude
+      sessions.sort((a, b) => order(a) - order(b));
+      const placeChoice = (n) => n === review
+        ? choice(n, "Continue review round", `Pick up where it left off. ${updated(n)}`, esc(n), tag("In progress", "sl-status--claude"))
+        : /^scrubline\//.test(n) ? choice(n, "Review round", `${n === source ? "The review round this link points to." : "Another review round."} ${updated(n)}`, esc(n), n === source ? tag("In progress", "sl-status--claude") : "")
+        : /^claude\//.test(n) ? choice(n, "Claude’s working copy", `${n === source ? "Where Claude built this video." : "Where Claude builds videos."} Your notes go straight into Claude’s work. ${updated(n)}`, esc(n), "")
+        : choice(n, "This version", `Where this video is. Your notes go straight into it. ${updated(n)}`, esc(n), "");
+      const opts = [
+        choice("__review__", "Start a new review round", signedIn ? `A fresh copy of ${fromDefault ? "the main version" : "this version (" + esc(srcName) + (srcWhen ? ", " + esc(srcWhen) : "") + ")"}. Best for a new set of notes.` : "Sign in to start one.",
+          `new branch ${esc(fresh)} from ${esc(source)}`, tag("Recommended", "sl-status--resolved"), { checked: signedIn, disabled: !signedIn }),
+        ...sessions.map(placeChoice),
+        onDefault ? choice(D, "Main version", "The version everyone uses. Changes go live there.", esc(D), tag("Changes go live", "sl-status--open")) : "",
+      ];
+      const direct = new Set([D, ...(fromDefault || /^scrubline\//.test(source) ? [] : [source])]);   // writing to these isn't a review
+      const fm = here.formats.filter((f) => f.ratio).map((f) => `${f.ratio}${f.size && !f.name ? ` (${f.size})` : ""}`);
+      html(`<div class="d-wrap d-page">${crumbs(full, title)}
+        <div class="d-title"><h1 class="t-display-l">${esc(title)}</h1>${info.private ? lockChip : ""}<span class="t-body-s c-2">${esc(full.replace("/", " / "))} · ${esc(project ? project + "/" : "(repository root)")}</span></div>
+        <div class="d-pick">
+          <form id="d-open"><fieldset>
+            <legend class="t-title-l">Where should your notes go?</legend>
+            <p class="t-body-s c-2">A review round is a separate copy for one set of notes. Nothing changes in the main version until someone approves it.</p>
+            ${opts.join("")}
+            <p class="sl-help is-error" id="d-open-msg" role="alert"></p>
+            <div class="d-row"><button class="sl-btn sl-btn--primary sl-btn--lg" type="submit" id="d-open-go">Open in the studio</button></div>
+          </fieldset></form>
+          <aside>${thumb(here)}<dl class="sl-kv">
+            ${here.dur ? `<dt>Length</dt><dd>${esc(dur(here.dur))}${here.scenes ? " · " + esc(plural(here.scenes, "scene")) : ""}</dd>` : ""}
+            ${fm.length ? `<dt>Formats</dt><dd>${esc(fm.join(" · "))}</dd>` : ""}
+            ${here.files ? `<dt>Files</dt><dd>${esc(here.files)} · ${esc(bytes(here.bytes))}</dd>` : ""}
+            <dt>In</dt><dd>${esc(srcName)} <span class="t-mono c-3">${esc(source)}</span></dd>
+            ${dateOf(source) ? `<dt>Last change</dt><dd>${esc(ago(dateOf(source)))}</dd>` : ""}
+          </dl></aside>
+        </div>
+        <div id="d-mainwarn" hidden></div></div>`);
       const pick = () => (main.querySelector('input[name="d-branch"]:checked') || {}).value;
-      const warn = () => { const b = pick(), w = $("d-warn"); w.hidden = !direct.has(b);
-        if (!w.hidden) w.innerHTML = `Comments and studio edits will be committed straight to <b>${esc(b)}</b>. A review branch keeps them out until you merge.`; };
-      main.querySelectorAll('input[name="d-branch"]').forEach((r) => r.addEventListener("change", warn)); warn();
-      $("d-open").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const go = $("d-open-go"), msg = $("d-open-msg"); go.disabled = true; msg.textContent = "";
-        let branch = pick();
+      if (!pick()) { const first = main.querySelector('input[name="d-branch"]:not(:disabled)'); if (first) first.checked = true; }
+      const go = async (branch) => {
+        const btn = $("d-open-go"), msg = $("d-open-msg"); btn.disabled = true; msg.textContent = "";
         try {
-          if (!branch) throw new Error("Pick a branch.");
+          if (!branch) throw new Error("Pick where your notes go.");
           if (branch === "__review__") {
-            branch = review;
-            if (!exists) {                                                  // from the commit the project is actually on
-              const r = await gh(`${R(full)}/git/refs`, { method: "POST", body: { ref: "refs/heads/" + review, sha: from } });
-              if (r.status === 403 || r.status === 404) throw new Error(`GitHub won't let this sign-in create branches in ${full}.${K.appInstallURL ? " Check that the Scrubline app is installed on it with Contents: Read and write." : ""}`);
-              if (!r.ok && r.status !== 422) throw new Error(`GitHub ${r.status} creating ${review}.`);   // 422: it exists already; reuse it
-              cache.clear(); scans.delete(full);
+            branch = fresh;
+            if (!names.includes(fresh)) {                                     // from the commit the video is actually on
+              const r = await gh(`${R(full)}/git/refs`, { method: "POST", body: { ref: "refs/heads/" + fresh, sha: from } });
+              if (r.status === 403 || r.status === 404) throw new Error(`GitHub won’t let this sign-in start review rounds in ${full}.${K.appInstallURL ? " Check that the Scrubline app is installed on it with Contents: Read and write." : ""}`);
+              if (!r.ok && r.status !== 422) throw new Error(`GitHub ${r.status} starting ${fresh}.`);   // 422: it exists already; reuse it
+              cache.drop(`blist.${full}`, `head.${full}.`); scans.delete(full);   // its branches changed; what's in each commit didn't
             }
           }
           location.assign(K.studioLink(full, branch, project));
-        } catch (x) { msg.textContent = x.message; go.disabled = false; }
+        } catch (x) { msg.textContent = x.message; btn.disabled = false; }
+      };
+      $("d-open").addEventListener("submit", (e) => { e.preventDefault(); const b = pick(); if (direct.has(b)) return warn(b); go(b); });
+      // 3.3: writing straight to the main version (or the version the video is in) asks first
+      const warn = (b) => {
+        const box = $("d-mainwarn"), isMain = b === D, name = isMain ? "the main version" : /^claude\//.test(b) ? "Claude’s working copy" : "this version";
+        const canReview = !main.querySelector('input[value="__review__"]').disabled;
+        box.hidden = false;
+        box.innerHTML = `<div class="sl-scrim"><div class="sl-dialog" role="alertdialog" aria-modal="true" aria-labelledby="d-mw-h" aria-describedby="d-mw-p">
+          <div class="sl-dialog__head"><span class="sl-status sl-status--open">${I("alert", "sm")}Changes go live</span><h2 id="d-mw-h" class="t-title-l">Edit ${isMain ? "the main version" : esc(name)} directly?</h2>
+            <p class="t-body-s c-2" id="d-mw-p">Your comments and edits would be saved straight into ${isMain ? "the main version" : esc(name)} of ${esc(title)}${isMain ? ", the one everyone else uses" : ""}. A review round keeps them apart until you’re ready.</p></div>
+          <div class="sl-dialog__body"><details><summary class="t-caption c-2">In git terms</summary><p class="t-mono c-3">Comments and overrides would be committed to ${esc(b)} in ${esc(full)}. A review round is a new branch, ${esc(fresh)}.</p></details></div>
+          <div class="sl-dialog__foot"><button class="sl-btn sl-btn--danger" id="d-mw-go" type="button">Edit ${isMain ? "the main version" : esc(name)}</button>${canReview ? `<button class="sl-btn sl-btn--primary" id="d-mw-review" type="button">Start a review round instead</button>` : `<button class="sl-btn" id="d-mw-cancel" type="button">Cancel</button>`}</div>
+        </div></div>`;
+        const close = () => { box.hidden = true; box.replaceChildren(); $("d-open-go").focus(); document.removeEventListener("keydown", esc_); };
+        const esc_ = (e) => { if (e.key === "Escape") close(); };
+        document.addEventListener("keydown", esc_);
+        $("d-mw-go").addEventListener("click", () => { box.hidden = true; document.removeEventListener("keydown", esc_); go(b); });
+        $("d-mw-review")?.addEventListener("click", () => { main.querySelector('input[value="__review__"]').checked = true; close(); });
+        $("d-mw-cancel")?.addEventListener("click", close);
+        box.querySelector(".sl-scrim").addEventListener("click", (e) => { if (e.target === e.currentTarget) close(); });
+        ($("d-mw-review") || $("d-mw-cancel")).focus();
+      };
+    }
+
+    // ------------------------------------------------------------------ 9.4 the link didn't open
+    function cantOpen(full, project, branch, e, info) {
+      const status = e && e.status, repoGone = !info && (status === 404 || status === 403 || status === 401);
+      if (!repoGone && project == null && !(status === 404)) {               // not a "not found": a plain failure, with a way to try again
+        html(`<div class="d-wrap d-page">${crumbs(full)}<section class="d-panel"><div class="sl-empty"><span class="sl-status sl-status--conflict">${I("offline", "sm")}GitHub didn’t answer</span>
+          <h2 class="t-display-m">We couldn’t open ${esc(full)}.</h2><p class="t-body-m c-2">${esc((e && e.message) || e)}</p>
+          <div class="d-row"><button class="sl-btn sl-btn--primary" id="d-retry" type="button">${I("refresh")}Try again</button><a class="sl-btn" href="#">Go to Home</a></div></div></section></div>`);
+        $("d-retry").addEventListener("click", () => { cache.clear(); render(); });
+        return;
+      }
+      const said = (e && e.said) || (status ? `${status} on ${repoGone ? "/repos/" + full : "/commits/" + (branch || "")}` : String((e && e.message) || e));
+      const what = project != null ? `<b class="d-strong">${esc(project || "the repository root")}</b> in ${esc(full)}` : `<b class="d-strong">${esc(full)}</b>`;
+      const reasons = repoGone
+        ? ["The repository was renamed, moved or deleted.", auth.get() ? "Your GitHub account can’t see this repository." : "It isn’t public, and you aren’t signed in.", ...(auth.get() && K.appInstallURL && kind() === "app" ? ["Scrubline hasn’t been added to it yet."] : [])]
+        : ["The video was renamed or moved.", "The review round was approved and closed.", "Your GitHub account can’t see this version."];
+      const details = [["Repository", full], ...(branch ? [["Branch", branch]] : []), ...(project != null ? [["Project", (project || "") + "/"]] : []), ["GitHub said", said]];
+      html(`<div class="d-wrap d-page"><div class="d-missing" id="d-missing">
+        <div class="sl-empty"><span class="t-mono-label c-3">Link didn’t open</span>
+          <h1 class="t-display-xl">${repoGone ? "We can’t open this repository." : "We can’t find this video."}</h1>
+          <p class="t-body-m c-2">The link points to ${what}, but ${repoGone ? "GitHub didn’t show it to " + (auth.get() ? "this sign-in" : "a visitor who isn’t signed in") : "it isn’t there"}. Usually that means one of these:</p>
+          <ul class="t-body-s">${reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+          <div class="d-row">${repoGone
+            ? (auth.get() ? (K.appInstallURL && kind() === "app" ? `<a class="sl-btn sl-btn--primary sl-btn--lg" href="#install">${I("plus")}Add repositories</a>` : "") : `<a class="sl-btn sl-btn--primary sl-btn--lg" href="#signin">Sign in</a>`)
+            : `<a class="sl-btn sl-btn--primary sl-btn--lg" href="${esc(hash(full))}">See videos in ${esc(full.split("/")[1])}</a>`}
+            <a class="sl-btn sl-btn--lg" href="#">Go to Home</a><button class="sl-btn sl-btn--lg sl-btn--quiet" id="d-copy" type="button">${I("link")}Copy a note for whoever sent the link</button></div>
+          <p class="t-caption c-2" id="d-copied" role="status"></p>
+        </div>
+        <details open><summary class="t-body-s-strong">Details for builders</summary><dl class="sl-kv">${details.map(([k, v]) => `<dt>${esc(k)}</dt><dd class="t-mono">${esc(v)}</dd>`).join("")}</dl></details>
+      </div></div>`);
+      $("d-copy").addEventListener("click", async () => {
+        const text = `This Scrubline link didn't open: ${location.href}\n` + details.map(([k, v]) => `${k}: ${v}`).join("\n");
+        try { await navigator.clipboard.writeText(text); $("d-copied").textContent = "Copied. Paste it to whoever sent you the link."; }
+        catch { $("d-copied").textContent = "Couldn’t copy here. " + text.replace(/\n/g, " · "); }
       });
     }
 
     // ------------------------------------------------------------------ routing
     function render() {
-      const my = ++seq; K.renderLive();
+      const my = ++seq; K.renderLive(); bar();
+      clearTimeout(retryTimer);
       $("b-refresh").hidden = !auth.get();                                    // signed out there's no list to refresh
       $("b-refresh").title = "Reload the lists from GitHub";
-      const { repo, project, branch } = route();
+      const { repo, project, branch, page } = route();
+      if (page === "install") return install();
+      if (page) return auth.get() ? location.replace("#") : signin(page === "signin-token");
       if (!auth.get() && !repo) return landing();                            // signed out, a public repo can still be looked at
-      if (repo && !NAME_OK(repo)) return html(`${crumbs()}<p class="d-error">That isn't a repository name (owner/name).</p>`);
+      if (repo && !NAME_OK(repo)) return cantOpen(String(repo).slice(0, 140), null, null, { status: 404, said: "not a repository name (owner/name)" });
       if (repo && project != null) return projectView(my, repo, project.replace(/^\/+|\/+$/g, ""), branch);
       if (repo) return repoView(my, repo);
       return home(my);

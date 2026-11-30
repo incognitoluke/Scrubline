@@ -6,7 +6,7 @@
 //   gh.raw     raw.githubusercontent.com: /<owner>/<name>/<ref>/<path>, honours Range, answers preflights 403, exposes
 //              no headers to scripts (as the real one does)
 //   gh.requests / gh.rawRequests   logs: { method, path, auth, status, range }
-//   gh.setPrivate(bool) · gh.setRemaining(n, { auth }) · gh.setInstalled(bool) · gh.failWrites(bool) · gh.oauth (codes, exchanges, attempts, refreshes)
+//   gh.setPrivate(bool) · gh.setRemaining(n, { auth }) · gh.setInstalled(bool) · gh.failWrites(bool) · gh.failReads(regexp|null, status) · gh.setNoInstallations(bool) · gh.oauth (codes, exchanges, attempts, refreshes)
 //   An App token ("ghu_…") can't see a private repo while the App isn't installed on it (setInstalled(false)), as on GitHub.
 //   Dashboard: GET /user/installations (App tokens only; a PAT gets 403, as on GitHub), /user/installations/{id}/repositories,
 //   /user/repos, /repos/{o}/{r}/branches, POST /repos/{o}/{r}/git/refs, and /repos/{o}/{r}/activity (one "push" per branch,
@@ -100,11 +100,13 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
         return send(200, issue(30));                                   // expires at once (< 60 s): the broker must refresh it
       }
 
+      if (state.failReads && req.method === "GET" && state.failReads.re.test(url.pathname)) return send(state.failReads.status, state.failReads.status === 200 ? [] : { message: "Service unavailable (test)" });
       if (bearer && !authed) return send(401, { message: "Bad credentials" });
-      if (url.pathname === "/user") return authed ? send(200, { login: "reviewer", avatar_url: AVATAR }) : send(401, { message: "Requires authentication" });
+      if (url.pathname === "/user") return authed ? send(200, { login: "reviewer", name: "Robin Reviewer", avatar_url: AVATAR }) : send(401, { message: "Requires authentication" });
       if (url.pathname === "/user/installations") {
         if (!authed) return send(401, { message: "Requires authentication" });
         if (!bearer.startsWith("ghu_")) return send(403, { message: "You must authenticate with an access token authorized to a GitHub App in order to list installations" });
+        if (state.noInstalls) return send(200, { total_count: 0, installations: [] });
         return send(200, { total_count: 1, installations: page([{ id: INSTALLATION, account: { login: owner, avatar_url: AVATAR, type: "Organization" } }], url) });
       }
       if (url.pathname === `/user/installations/${INSTALLATION}/repositories`) {
@@ -239,6 +241,8 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
     setPrivate: (v) => { state.private = !!v; },
     setInstalled: (v) => { state.installed = !!v; },
     failWrites: (v) => { state.failWrites = !!v; },                         // contents PUTs answer 503 (a save that can't land)
+    failReads: (re, status = 503) => { state.failReads = re ? { re, status } : null; },   // API GETs whose path matches answer status (GitHub unreachable); 200: an empty list
+    setNoInstallations: (v) => { state.noInstalls = !!v; },                 // /user/installations lists none (the App is installed nowhere yet)
     setRemaining: (n, { auth = false } = {}) => { state.remaining[auth ? "auth" : "anon"] = n; },
     close: () => Promise.all([api, raw].map((s) => new Promise((ok) => { s.closeAllConnections?.(); s.close(() => ok()); }))),
   };
