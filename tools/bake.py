@@ -37,7 +37,7 @@ def main():
                 open(b, "w", encoding="utf-8").write(html)
             else:
                 shutil.copy2(a, b)
-    edits = sum(len(ov[k]) for k in ("text", "styles", "tokens", "timing"))
+    edits = sum(len(ov[k]) for k in ("text", "styles", "tokens", "timing", "duration", "audio"))
     print(f"baked {edits} edit(s) into {n} composition file(s) -> {out}")
 
 if __name__ == "__main__":

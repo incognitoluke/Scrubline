@@ -5,7 +5,7 @@
 
 const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
 const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
-export const BUCKETS = ["text", "styles", "tokens", "timing"];
+export const BUCKETS = ["text", "styles", "tokens", "timing", "duration", "audio"];
 
 /**
  * overrides.json, key by key: a key changed on one side only takes that side; changed on both to different values is a

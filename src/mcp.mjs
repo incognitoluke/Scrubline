@@ -285,14 +285,16 @@ server.tool("scrubline_overrides", {
 
 server.tool("scrubline_set_override", {
   title: "Set a studio edit",
-  description: "Set or clear one override. kind=text: element id -> new text. kind=color: element id -> CSS colour. kind=token: CSS custom property (e.g. --brand-accent) -> value. kind=timing: '<scene>:<element id>' -> seconds to shift every animation of that layer (negative = earlier). Omit value to clear. The studio updates live; re-run the generator to bake it into renders.",
-  properties: { kind: { type: "string", enum: ["text", "color", "token", "timing"] }, key: { type: "string" }, value: { type: "string" } },
+  description: "Set or clear one override. kind=text: element id -> new text. kind=color: element id -> CSS colour. kind=token: CSS custom property (e.g. --brand-accent) -> value. kind=timing: '<scene>:<element id>' -> seconds to shift every animation of that layer (negative = earlier). kind=length: '<scene>:<element id>' -> the layer's new length in seconds (its animations scale to fit). kind=audio: the music's path (e.g. assets/audio/music.mp3) or '<scene>:<audio id>' -> JSON like {\"gainDb\":-3,\"fadeOut\":0.6,\"muted\":false,\"offset\":0}. Omit value to clear. The studio updates live; re-run the generator to bake it into renders.",
+  properties: { kind: { type: "string", enum: ["text", "color", "token", "timing", "length", "audio"] }, key: { type: "string" }, value: { type: "string" } },
   required: ["kind", "key"],
 }, async ({ kind, key, value }) => {
   need(); await syncIn(true);
   const o = await call("overrides");
-  const bucket = kind === "text" ? (o.text ||= {}) : kind === "token" ? (o.tokens ||= {}) : kind === "timing" ? (o.timing ||= {}) : (o.styles ||= {});
+  const bucket = kind === "text" ? (o.text ||= {}) : kind === "token" ? (o.tokens ||= {}) : kind === "timing" ? (o.timing ||= {}) : kind === "length" ? (o.duration ||= {}) : kind === "audio" ? (o.audio ||= {}) : (o.styles ||= {});
   if (value == null || value === "") delete bucket[key];
+  else if (kind === "length") { const v = parseFloat(value); if (!(v > 0)) throw new Error("length value must be seconds, e.g. 0.55"); bucket[key] = v; }
+  else if (kind === "audio") { let v; try { v = JSON.parse(value); } catch { throw new Error('audio value must be JSON, e.g. {"gainDb":-3,"fadeOut":0.6}'); } if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("audio value must be an object"); bucket[key] = v; }
   else if (kind === "color") bucket[key] = { ...(bucket[key] || {}), color: value };
   else if (kind === "timing") { const v = parseFloat(value); if (isNaN(v)) throw new Error("timing value must be seconds, e.g. 0.326"); bucket[key] = v; }
   else bucket[key] = value;

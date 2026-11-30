@@ -110,7 +110,12 @@ Or register it without the env vars and let Claude start sessions with `scrublin
 | Space | play / pause (the music is the clock) |
 | ← / → | one frame (1/30 s) |
 | Shift + ← / → | one beat (from the project's beat map) |
-| Drag a layer's bars | retime the layer (snaps to ¼ beat; hold Alt for free timing) |
+| Drag a layer's bar | retime the layer (snaps to ¼ beat; hold Alt for free timing); drag its ends to trim or stretch it |
+| J / K | previous / next comment |
+| F | fit the whole film in the timeline |
+| M | mute the studio's sound (not the film) |
+| P | full-screen preview, with a mini timeline and notes |
+| ? | the list of shortcuts |
 | Click the frame | select the layer under the cursor |
 | C, or **+ Comment** | comment mode: click where something should change |
 | Double-click a scene | zoom the timeline to it; **Fit** shows the whole film |
@@ -140,11 +145,15 @@ Or register it without the env vars and let Claude start sessions with `scrublin
   "text":   { "title-w1": "NORTHSTAR." },
   "styles": { "title-w1": { "color": "#FFB547" } },
   "tokens": { "--brand-accent": "#FFB547" },
-  "timing": { "features:feat-card-board": -0.15 }
+  "timing": { "features:feat-card-board": -0.15 },
+  "duration": { "features:feat-card-bolt": 0.55 },
+  "audio":  { "assets/audio/northstar-beat.mp3": { "gainDb": -3, "fadeOut": 0.6 } }
 }
 ```
 
 `timing` keys are `scene:elementId`; values are seconds. Each one shifts every tween whose target is that element or sits inside it. For renders, the bake step adds a small script that applies the shift when the scene registers its timeline. The studio sets `window.__scrublineLive` so that script stands aside, and nothing moves twice.
+
+`duration` (same keys) is a layer's new length in seconds, from dragging the ends of its bar: its tweens keep their order and play faster or slower to fit. `audio` holds the film's sound edits, keyed by the music's path (the root `<audio>`) or `scene:audioId`: `gainDb` (−24…+6), `fadeIn` and `fadeOut` (seconds), `muted` (in the film) and `offset` (seconds; the beat grid moves with the music). The bake step writes them to the `<audio>` element's `data-volume`, `data-fade-in`, `data-fade-out` and `data-start`. The lane's M and S buttons and the studio volume are listening aids only and are never saved. Both buckets are only written when used.
 
 ### Comments
 

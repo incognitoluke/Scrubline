@@ -856,7 +856,7 @@
   }
   function renderLeft() {
     if (FRAME_MODE || !S.fmt) return;
-    root.classList.toggle("sl-studio--assets", S.leftTab === "assets" && (!!S.aSel || S.aview === "list" || S.atype !== "all" || !!S.aquery || S.aBrowse));   // wider while browsing
+    root.classList.toggle("sl-studio--assets", S.leftTab === "assets" && !!(!!S.aSel || S.aview === "list" || S.atype !== "all" || !!S.aquery || S.aBrowse));   // wider while browsing
     $("scrubline-tab-assets").setAttribute("aria-selected", S.leftTab === "assets"); $("scrubline-tab-versions").setAttribute("aria-selected", S.leftTab === "versions");
     const box = $("scrubline-left");
     if (S.leftTab === "versions") return renderVersions(box);

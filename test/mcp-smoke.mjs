@@ -126,6 +126,15 @@ try {
     assert.equal(rep.status, "resolved");
   }
 
+  // studio edits: a layer's new length and the music's level / fades (overrides.duration, overrides.audio), then cleared
+  await call("scrubline_set_override", { kind: "length", key: "features:feat-card-bolt", value: "0.55" });
+  await call("scrubline_set_override", { kind: "audio", key: "assets/audio/northstar-beat.mp3", value: JSON.stringify({ gainDb: -3, fadeOut: 0.6 }) });
+  let ov = json(await call("scrubline_overrides"));
+  assert.equal(ov.duration["features:feat-card-bolt"], 0.55); assert.deepEqual(ov.audio["assets/audio/northstar-beat.mp3"], { gainDb: -3, fadeOut: 0.6 });
+  await call("scrubline_set_override", { kind: "length", key: "features:feat-card-bolt" }); await call("scrubline_set_override", { kind: "audio", key: "assets/audio/northstar-beat.mp3" });
+  ov = json(await call("scrubline_overrides")); assert.ok(!ov.duration && !ov.audio, "empty new buckets aren't written");
+  console.log("overrides: length and audio edits round-trip ✓");
+
   // an edit shows up as uncommitted, then as a commit on the branch
   const scene = path.join(repo, "video", proj.formats[0].scenes[0].file);
   fs.appendFileSync(scene, "\n<!-- smoke edit -->\n");

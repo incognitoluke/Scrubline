@@ -204,7 +204,7 @@
     for (const c of Object.values(draft.conflicts)) if (draft.resolve[ck(c)] === "theirs") setK(v, c, getK(draft.base, c));
     return v;
   }
-  const LABEL = { text: "text", styles: "color", tokens: "token", timing: "timing" };
+  const LABEL = { text: "text", styles: "color", tokens: "token", timing: "timing", duration: "length", audio: "audio" };
   const label = (c) => `${LABEL[c.bucket] || c.bucket} ${c.key}`;
   const show = (v) => v === undefined ? "(none)" : typeof v === "number" ? `${v > 0 ? "+" : ""}${v} s` : typeof v === "string" ? JSON.stringify(v) : v && v.color && Object.keys(v).length === 1 ? v.color : JSON.stringify(v);
   function commitMessage(changes) {
@@ -285,18 +285,32 @@
   const hex = (v, name) => { if (typeof v !== "string" || !HEX40.test(v)) throw err(`Bad ${name}.`, 400); return v; };
   function overridesValue(v) {
     if (!v || typeof v !== "object" || Array.isArray(v)) throw err("Bad overrides.", 400);
-    const out = { text: {}, styles: {}, tokens: {}, timing: {} };
+    const out = { text: {}, styles: {}, tokens: {}, timing: {}, duration: {}, audio: {} };
     for (const k of Object.keys(out)) {
       const b = v[k] || {};
       if (typeof b !== "object" || Array.isArray(b)) throw err("Bad overrides." + k, 400);
       for (const [key, val] of Object.entries(b)) {
         str(key, 200, "override key");
         if (k === "timing") out.timing[key] = num(val, "timing", -3600, 3600);
+        else if (k === "duration") out.duration[key] = num(val, "length", 0.05, 3600);
+        else if (k === "audio") {                                            // level, fades, mute in the film, start offset (seconds; dB)
+          if (!val || typeof val !== "object" || Array.isArray(val)) throw err("Bad audio edit.", 400);
+          const a = {};
+          for (const [ak, av] of Object.entries(val)) {
+            if (ak === "gainDb") a.gainDb = num(av, "volume", -24, 6);
+            else if (ak === "fadeIn" || ak === "fadeOut") a[ak] = num(av, "fade", 0, 3600);
+            else if (ak === "offset") a.offset = num(av, "offset", -3600, 3600);
+            else if (ak === "muted") { if (typeof av !== "boolean") throw err("Bad mute.", 400); a.muted = av; }
+            else throw err("Bad audio edit: " + ak, 400);
+          }
+          out.audio[key] = a;
+        }
         else if (k === "styles") { if (!val || typeof val !== "object" || Array.isArray(val)) throw err("Bad style.", 400); out.styles[key] = {}; for (const [sk, sv] of Object.entries(val)) out.styles[key][str(sk, 60, "style")] = str(sv, 200, "style value"); }
         else out[k][key] = str(val, 4000, k, { empty: true });
       }
     }
     if (JSON.stringify(out).length > 200_000) throw err("Overrides too large.", 413);
+    for (const k of ["duration", "audio"]) if (!Object.keys(out[k]).length) delete out[k];          // newer buckets: only when used
     return out;
   }
   const rid = () => [...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, "0")).join("");
