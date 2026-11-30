@@ -203,16 +203,18 @@
     loading(`Loading scenes · 0 of ${n}`, steps(), "");
     const doc = new DOMParser().parseFromString(await (await fetch(S.fmt.base + "index.html")).text(), "text/html");
     // load the project's own head resources (stylesheets, then scripts one by one, in document order)
-    for (const l of doc.querySelectorAll('head link[rel="stylesheet"]')) {
-      const el = document.createElement("link"); el.rel = "stylesheet"; el.href = res(l.getAttribute("href")); document.head.appendChild(el);
+    const ui = document.querySelector("link[data-scrubline-ui]"), addCss = (css) => { const st = document.createElement("style"); st.textContent = css; ui ? ui.before(st) : document.head.prepend(st); };
+    for (const l of doc.querySelectorAll('head link[rel="stylesheet"]')) {   // scoped to the stage, so the film's rules never restyle the studio
+      const href = new URL(res(l.getAttribute("href")), document.baseURI).href;
+      try { const r = await fetch(href); if (!r.ok) throw new Error(r.status); addCss(scopeCss(await r.text(), href)); }
+      catch { const el = document.createElement("link"); el.rel = "stylesheet"; el.href = href; document.head.appendChild(el); }
     }
     for (const sc of doc.querySelectorAll("head script[src]")) {
       await new Promise((ok) => { const el = document.createElement("script"); el.src = res(sc.getAttribute("src")); el.onload = ok; el.onerror = ok; document.head.appendChild(el); });
     }
     for (const sc of doc.querySelectorAll("head script:not([src])")) { const el = document.createElement("script"); el.textContent = sc.textContent; document.head.appendChild(el); }
     window.__timelines = window.__timelines || {};
-    const css = [...doc.querySelectorAll("style")].map((s) => s.textContent).join("\n").replace(/html,\s*body\s*\{[^}]*\}/g, "");
-    const st = document.createElement("style"); st.textContent = css; const ui = document.querySelector('link[data-scrubline-ui]'); ui ? ui.before(st) : document.head.prepend(st);
+    addCss(scopeCss([...doc.querySelectorAll("style")].map((s) => s.textContent).join("\n").replace(/html,\s*body\s*\{[^}]*\}/g, ""), new URL(res("index.html"), document.baseURI).href));
     fit();                                                                   // again, with the film's styles in
     const au = doc.querySelector("audio");
     if (au) {
@@ -269,10 +271,36 @@
     if (old) old.replaceWith(el); else stage.appendChild(el);
     const scripts = [];
     for (const nd of [...tpl.content.childNodes]) nd.nodeName === "SCRIPT" ? scripts.push(nd.textContent) : el.appendChild(document.importNode(nd, true));
+    el.querySelectorAll("style").forEach((st) => { st.textContent = scopeCss(st.textContent, new URL(res(m.src), document.baseURI).href); });
     for (const code of scripts) { const sc = document.createElement("script"); sc.textContent = code; el.appendChild(sc); }
     registerMedia(m, el);
     const lab = tpl.content.querySelector("[data-scrubline-label][data-composition-id]");
     m.el = el; m.label = lab ? lab.dataset.scrublineLabel : null;
+  }
+  /**
+   * The film's CSS, scoped to the stage: every selector gets "#stage " in front (":root", "html", "body" become #stage), so
+   * a film's "img { … }" or "* { … }" styles its own picture and never the studio's panels. url()s are made absolute, as
+   * the rules move from their stylesheet into a <style>. @font-face, @keyframes and the like stay as they are.
+   */
+  function scopeCss(css, base) {
+    css = css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, (all, q, u) => /^(data:|blob:|#|[a-z][\w+.-]*:)/i.test(u.trim()) ? all : `url("${new URL(u.trim(), base).href}")`);
+    const imports = (css.match(/@import\s[^;]+;/g) || []).join("\n");          // replaceSync drops them; they stay at the top
+    let sheet; try { sheet = new CSSStyleSheet(); sheet.replaceSync(css.replace(/@import\s[^;]+;/g, "")); } catch { return css; }
+    const one = (sel) => {
+      sel = sel.trim(); if (!sel) return sel;
+      const m = sel.match(/^(:root|html|body)\b(.*)$/i);
+      if (m) return "#stage" + m[2].replace(/^\s*>?\s*body\b/i, "");
+      if (/^#stage\b/.test(sel)) return sel;
+      return "#stage " + sel;
+    };
+    const split = (txt) => { const out = []; let d = 0, cur = ""; for (const ch of txt) { if ("([".includes(ch)) d++; else if (")]".includes(ch)) d--; if (ch === "," && !d) { out.push(cur); cur = ""; } else cur += ch; } out.push(cur); return out; };
+    const walk = (rules) => [...rules].map((r) => {
+      if (r instanceof CSSStyleRule) return `${split(r.selectorText).map(one).join(", ")} { ${r.style.cssText} }`;
+      if (r.cssRules && (r instanceof CSSMediaRule || r instanceof CSSSupportsRule || (window.CSSContainerRule && r instanceof CSSContainerRule) || (window.CSSLayerBlockRule && r instanceof CSSLayerBlockRule)))
+        return r.cssText.slice(0, r.cssText.indexOf("{")) + "{\n" + walk(r.cssRules) + "\n}";
+      return r.cssText;
+    }).join("\n");
+    return (imports ? imports + "\n" : "") + walk(sheet.cssRules);
   }
   /** Does the root composition draw anything itself (not only the music, scene mounts and scripts)? */
   const SCENE_HOST = "[data-composition-src]";
@@ -369,6 +397,7 @@
     window.scrubline && (window.scrubline.sceneReloads = S.sceneReloads);
     return true;
   }
+  const stable = (v) => JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
   const normOv = (o) => ({ text: {}, styles: {}, tokens: {}, timing: {}, duration: {}, audio: {}, ...(o && typeof o === "object" ? o : {}) });
 
   function fit() {
@@ -700,12 +729,12 @@
 
   // ------------------------------------------------------------ edit panel
   function rgbToHex(c) { const m = c.match(/\d+(\.\d+)?/g); if (!m) return "#ffffff"; return "#" + m.slice(0, 3).map((v) => (+v | 0).toString(16).padStart(2, "0")).join(""); }
-  // brand colours = every custom property the project declares on :root whose value is a hex colour
+  // brand colours = every custom property the project declares on :root (#stage once scoped: scopeCss) whose value is a hex colour
   function brandTokens() {
     const out = new Set();
     for (const sh of document.styleSheets) { let rules; if (sh.ownerNode?.hasAttribute?.("data-scrubline-ui")) continue;   // skip the studio's own UI colours
       try { rules = sh.cssRules; } catch { continue; }
-      for (const r of rules || []) if (r.selectorText && /(^|,)\s*:root\s*(,|$)/.test(r.selectorText))
+      for (const r of rules || []) if (r.selectorText && /(^|,)\s*(:root|#stage)\s*(,|$)/.test(r.selectorText))
         for (const p of r.style) if (p.startsWith("--") && /^#[0-9a-f]{3,8}$/i.test(r.style.getPropertyValue(p).trim())) out.add(p); }
     return [...out].slice(0, 12);
   }
@@ -731,6 +760,12 @@
     for (const [k, v] of Object.entries(o.duration || {})) out.push({ b: "duration", k, html: `${S.touched.has(k) ? `<span class="sl-dot sl-dot--hollow" aria-hidden="true"></span>` : ""}Length of ${esc(nameOf(keyId(k)))} → ${(+v).toFixed(2)} s` });
     for (const [k, v] of Object.entries(o.audio || {})) { const l = S.lanes.find((y) => y.key === k); out.push({ b: "audio", k, html: `Sound of ${esc(l ? l.name : k)}: ${esc(audioSummary(v))}` }); }
     return out;
+  }
+  /** A selector that finds the same field again after the inspector is rebuilt. */
+  function focusKey(el) {
+    if (el.id) return "#" + CSS.escape(el.id);
+    for (const a of ["data-text-id", "data-token"]) if (el.hasAttribute(a)) return `[${a}="${CSS.escape(el.getAttribute(a))}"]`;
+    return null;
   }
   function renderInspector() {
     if (FRAME_MODE || !S.fmt) return;
@@ -779,8 +814,12 @@
     }).join("") + `</div></div>`;
     const ed = editsList();
     h += `<div class="sl-section"><span class="sl-eyebrow">Your edits in this round</span>${ed.length ? `<ul class="scrubline-edits">${ed.map((e) => `<li class="t-body-s">${e.html}<button class="sl-link t-caption" type="button" data-drop-ovr="${e.b}" data-drop-key="${esc(e.k)}">Reset</button></li>`).join("")}</ul>` : `<p class="t-body-s c-3">Nothing changed yet.</p>`}</div>`;
+    const fa = document.activeElement, fkey = fa && box.contains(fa) ? focusKey(fa) : null;
+    const caret = fkey && typeof fa.selectionStart === "number" ? [fa.selectionStart, fa.selectionEnd] : null;
     box.innerHTML = h;
+    if (fkey) { const nf = box.querySelector(fkey); if (nf) { nf.focus({ preventScroll: true }); if (caret) try { nf.setSelectionRange(...caret); } catch {} } }   // a re-render never takes the field from under the cursor
     box.querySelectorAll("[data-text-id]").forEach((f) => f.addEventListener("input", () => { (S.overrides.text ||= {})[f.dataset.textId] = f.value; saveOverrides(); renderTimelineSoon(); }));
+    box.querySelectorAll("[data-text-id], [data-token]").forEach((f) => f.addEventListener("change", () => setTimeout(renderInspector)));   // "was …", Reset and the edits list catch up when the field is left
     const fc = $("scrubline-f-color"); if (fc) fc.addEventListener("input", () => { ((S.overrides.styles ||= {})[ly.el.id] ||= {}).color = fc.value; saveOverrides(); });
     box.querySelectorAll("[data-nudge]").forEach((b) => b.addEventListener("click", () => { const dt = +(S.overrides.timing || {})[ly.key] || 0; setTiming(ly, dt + +b.dataset.nudge * beatLen() / 4, (S.overrides.duration || {})[ly.key] ?? null); saveOverrides(); renderInspector(); }));
     box.querySelectorAll("[data-reset-time]").forEach((b) => b.addEventListener("click", () => { const k2 = b.dataset.resetTime; delete S.overrides.timing[k2]; delete (S.overrides.duration || {})[k2]; applyTiming(); saveOverrides(); repaint(k2.split(":")[0]); renderInspector(); }));
@@ -1424,7 +1463,9 @@
       if (!ok) { beforeReload("files"); location.reload(); return; }
     }
     if (f.some((p) => p.endsWith(".scrubline/work.json"))) loadWork();
-    if (f.includes("overrides.json")) { S.overrides = normOv(await api("overrides")); applyOverrides(); applyTiming(); renderInspector(); renderTimeline(); const sc = sceneAt(S.cur); repaint(sc ? sc.cid : ""); }
+    const fresh = f.includes("overrides.json") ? normOv(await api("overrides")) : null;
+    // overrides.json changed: skip our own save coming back (or one still on its way), so the field being typed in stays as it is
+    if (fresh && S.saveState !== "saving" && stable(fresh) !== stable(S.overrides)) { S.overrides = fresh; applyOverrides(); applyTiming(); renderInspector(); renderTimeline(); const sc = sceneAt(S.cur); repaint(sc ? sc.cid : ""); }
     if (f.some((p) => p.endsWith(".scrubline/comments.json"))) {
       const before = new Map(S.comments.map((c) => [c.id, c]));
       S.comments = await api("comments"); renderComments(); renderTimeline(); renderPins();
