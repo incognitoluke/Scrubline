@@ -548,7 +548,7 @@
     const on = (id, f) => { const x = $(id); if (x) x.addEventListener("click", f); };
     on("b-bn-retry", () => { saveError = null; G.offline = false; flush("retry"); });
     on("b-bn-check", () => poll(true));
-    on("b-bn-signin", () => (C.clientId ? signInWithGitHub() : openMenu()));
+    on("b-bn-signin", () => goSignIn());
   }
   /** What this sign-in may do in the studio, told to the frame (narrow: two booleans, the login and a sentence). */
   function renderAccess() {
@@ -590,26 +590,33 @@
     $("b-patnote").hidden = !!C.clientId;
   }
   /** Check a pasted token with GitHub and keep it. Returns an error message, or nothing (and reloads). */
-  async function savePat(t) {
+  async function savePat(t, next) {
     t = String(t || "").trim(); if (!t) return "Paste a token first.";
     const r = await fetch(API + "/user", { headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json" }, cache: "no-store", credentials: "omit" }).catch(() => null);
     if (!r || !r.ok) return "GitHub didn't accept that token.";
-    auth.set({ kind: "pat", access: t }); location.reload(); return "";
+    auth.set({ kind: "pat", access: t }); if (typeof next === "string" && next) location.replace(next); else location.reload(); return "";
   }
-  async function signInWithGitHub() {
+  /** Where to go after signing in from the 1.2 page: the studio (or page) that sent you there, same origin only. */
+  const NEXT = "scrubline.next";
+  function nextURL() { try { const u = new URL(sessionStorage.getItem(NEXT) || ""); return u.origin === location.origin ? u.href : null; } catch { return null; } }
+  /** Signed out in a studio: the designed sign-in page (1.2), then back here. */
+  function goSignIn(token) { try { sessionStorage.setItem(NEXT, location.href); } catch {} // keep the page's other query parameters (localhost test overrides), drop the session's own
+    const q = new URLSearchParams(location.search); for (const k of ["repo", "branch", "project", "format", "t"]) q.delete(k);
+    location.assign("/" + (q.toString() ? "?" + q : "") + "#" + (token ? "signin-token" : "signin")); }
+  async function signInWithGitHub(back) {
     const rand = (n) => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(n)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     const state = rand(16), verifier = rand(48);
     const challenge = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     const redirect = location.origin + "/auth/callback.html";
     // api: where the callback page checks who signed in (only ever api.github.com, except in a localhost test)
-    sessionStorage.setItem("scrubline.oauth", JSON.stringify({ state, verifier, redirect, back: location.href, api: API }));
+    sessionStorage.setItem("scrubline.oauth", JSON.stringify({ state, verifier, redirect, back: (typeof back === "string" && back) || location.href, api: API }));
     const q = new URLSearchParams({ client_id: C.clientId, redirect_uri: redirect, state, code_challenge: challenge, code_challenge_method: "S256" });
     location.assign(`${OAUTH}/login/oauth/authorize?${q}`);
   }
   function wireBar() {
-    $("b-account").addEventListener("click", () => ($("b-menu").hidden ? openMenu() : ($("b-menu").hidden = true)));
+    $("b-account").addEventListener("click", () => (!auth.get() && G.mode === "studio" ? goSignIn() : $("b-menu").hidden ? openMenu() : ($("b-menu").hidden = true)));
     $("b-refresh").addEventListener("click", () => (G.mode === "studio" ? poll(true) : G.onRefresh && G.onRefresh()));
-    $("b-github").addEventListener("click", signInWithGitHub);
+    $("b-github").addEventListener("click", () => signInWithGitHub());
     $("b-cancel").addEventListener("click", () => ($("b-menu").hidden = true));
     $("b-signout").addEventListener("click", async () => {
       if (draft && (await flush("signout")) !== "saved" && draft && !confirm("Your studio edits couldn't be saved yet. Sign out anyway? They stay in this browser as a draft.")) return;
@@ -686,7 +693,7 @@
     if (!OWNER) {
       if (!window.ScrublineDashboard) return fail("The dashboard didn't load. Reload the page.");
       return window.ScrublineDashboard.start({ C, LOCAL, API, RAW, OAUTH, G, $, esc, enc, gh, ghJSON, token, auth, rate, clock, renderBar, renderLive,
-        signInWithGitHub, savePat, recent, studioLink, fail, appInstallURL: C.appSlug ? `https://github.com/apps/${encodeURIComponent(C.appSlug)}/installations/new` : null });
+        signInWithGitHub, savePat, nextURL, recent, studioLink, fail, appInstallURL: C.appSlug ? `https://github.com/apps/${encodeURIComponent(C.appSlug)}/installations/new` : null });
     }
     if (!linkOk) return fail("This link's repo, branch or project isn't valid.");
     let info;

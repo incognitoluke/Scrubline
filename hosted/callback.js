@@ -61,6 +61,7 @@
     return fail("That sign-in link has expired.", "Sign-in links only work once, in the tab that started them. This one came from another tab or an old page. Nothing is wrong with your account.",
       "Scrubline only accepts a sign-in that this browser started. A link with no matching request could be forged, so we stop and ask you to start again.");
   const back = (() => { try { const u = new URL(saved.back); return u.origin === location.origin ? u.href : location.origin + "/"; } catch { return location.origin + "/"; } })();
+  let firstTime = false;
   const state = [{ s: "now", text: STEPS[0] }, { s: "todo", text: STEPS[1] }, { s: "todo", text: STEPS[2] }];
   steps(state);
   const r = await fetch("/api/github/token", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -78,9 +79,12 @@
   state[1].s = "now"; steps(state);
   try {
     const inst = (await get("/user/installations?per_page=100")).installations || [];
+    firstTime = !inst.length;
     let n = 0; for (const i of inst.slice(0, 10)) n += +(await get(`/user/installations/${encodeURIComponent(i.id)}/repositories?per_page=1`)).total_count || 0;
     state[1] = { s: "done", text: STEPS[1], note: `${n} found` };
   } catch { state[1] = { s: "done", text: STEPS[1] }; }
   state[2].s = "now"; steps(state);
-  location.replace(back);
+  // first time (the App isn't on any repository yet) and sign-in started on Home: the next step is choosing repositories (1.3)
+  const home = (() => { try { const u = new URL(back); return u.pathname === "/" && !new URLSearchParams(u.search).get("repo"); } catch { return false; } })();
+  location.replace(firstTime && home ? Object.assign(new URL(back), { hash: "#install" }).href : back);
 })();
