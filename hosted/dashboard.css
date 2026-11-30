@@ -361,7 +361,7 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
   .d-recent a { padding: 12px 0; }
   .d .sl-prow, .d .sl-thead { grid-template-columns: minmax(0,1fr); gap: 4px; }
   .d .sl-prow { min-height: 56px; padding: 10px 0; }
-  .d .sl-prow > .sl-strip, .d .sl-thead { display: none; }
+  .d .sl-prow > .sl-strip, .d .sl-prow > .d-thumb--row, .d .sl-thead { display: none; }
   .d-vid { grid-template-columns: 1fr; gap: 12px; padding: 16px 0; }
   .d-vid > .d-thumb { max-width: 240px; }
   .d-vid > .sl-btn { justify-self: start; height: var(--sl-size-tap); }
@@ -387,3 +387,7 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
 .d .sl-strip:not(.is-img) > i::after { display: none; }
 .d-thumb:not(.is-img) { background: var(--sl-p-pine-900) url("/art/no-thumbnail.jpg") center / cover; }
 .d-thumb:not(.is-img)::before, .d-thumb:not(.is-img)::after { display: none; }
+
+/* Home rows: one rectangle in the film's shape (not a strip), the frame from .scrubline/thumb.jpg or the texture */
+.d .sl-prow > .d-thumb--row { width: 100%; max-width: 176px; border-radius: var(--sl-radius-2); }
+.d .sl-prow > .d-thumb--row.d-thumb--v { width: auto; height: 99px; justify-self: start; }

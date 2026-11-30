@@ -205,7 +205,7 @@ server.tool("scrubline_checkpoint", {
     "Optionally push the branch to GitHub so it can be reviewed or opened as a pull request (in github mode it pushes by default, because the hosted studio reads the branch from GitHub). Use a short message that says what changed and why. " +
     "Only the project's folder is committed; changes anywhere else in the repo are left as they are and listed under outside_project.",
   properties: { message: { type: "string", description: "Commit message" }, push: { type: "boolean", description: "Push the branch to origin afterwards (default: false in local mode, true in github mode)" },
-                thumbnail: { type: "boolean", description: "Refresh the project's thumbnail (.scrubline/thumb.jpg: frames from the first five seconds, shown on Scrubline's Home) before committing. Default true; needs Playwright, skipped if it's missing." } },
+                thumbnail: { type: "boolean", description: "Refresh the project's thumbnail (.scrubline/thumb.jpg: one frame from the first five seconds, shown on Scrubline's Home) before committing. Default true; needs Playwright, skipped if it's missing." } },
   required: ["message"],
 }, async ({ message, push, thumbnail = true }) => {
   push ??= GH();
@@ -320,16 +320,16 @@ async function launch() {
   return browser;
 }
 
-// Thumbnail: a filmstrip of frames from the first five seconds of the first format, saved in the project as
-// .scrubline/thumb.jpg and committed with the round, so Home (hosted/dashboard.js) can show the real film. Frames sit
-// side by side at the format's aspect (3 for landscape and square, 5 for vertical), so a crop at the left edge is the
-// first frame. Deterministic: same film, same bytes, so an unchanged film makes no new commit.
+// Thumbnail: one frame from the first five seconds of the first format (five sixths of the way in, where an opening
+// has usually landed), in the film's own shape, saved in the project as .scrubline/thumb.jpg and committed with the
+// round, so Home (hosted/dashboard.js) can show the real film. Deterministic: same film, same bytes, so an unchanged
+// film makes no new commit.
 const THUMB_FILE = () => path.join(S.project, ".scrubline", "thumb.jpg");
 async function makeThumbnail(s) {
   const p = await call("project"); const f = p.formats[0];
   if (!f || !f.width || !f.height || !(f.duration > 0)) throw new Error("the project has no format with a size and a length");
-  const n = f.height > f.width ? 5 : 3, fh = f.height > f.width ? 320 : 180, fw = Math.round(fh * f.width / f.height);
-  const span = Math.min(5, f.duration), times = Array.from({ length: n }, (_, i) => +Math.min(f.duration - 0.01, span * (i + 0.5) / n).toFixed(3));
+  const n = 1, fh = f.height > f.width ? 480 : 270, fw = Math.round(fh * f.width / f.height);
+  const span = Math.min(5, f.duration), times = [+Math.min(f.duration - 0.01, span * 5 / 6).toFixed(3)];
   const b = await launch();
   const ctx = await b.newContext({ viewport: { width: f.width, height: f.height }, deviceScaleFactor: fh / f.height });
   const page = await ctx.newPage();

@@ -416,8 +416,8 @@ try {
     assert.equal(await p9.textContent("#d-groups .sl-prow__title code"), "video/");
     assert.match(await p9.textContent("#d-groups .sl-prow__meta"), /^film · 0:10 · 16:9 · 9:16$/);
     // the project's thumbnail (.scrubline/thumb.jpg, frames from the first five seconds) fills the filmstrip, through a blob: URL under the CSP
-    await p9.waitForSelector("#d-groups .sl-prow .sl-strip.is-img img", { timeout: 10000 });
-    assert.ok(await p9.$eval("#d-groups .sl-prow .sl-strip.is-img img", (i) => i.complete && i.naturalWidth > 0 && i.src.startsWith("blob:")), "the thumbnail shows");
+    await p9.waitForSelector("#d-groups .sl-prow .d-thumb--row.is-img img", { state: "attached", timeout: 10000 });
+    assert.ok(await p9.$eval("#d-groups .sl-prow .d-thumb--row.is-img img", (i) => i.complete && i.naturalWidth > 0 && i.src.startsWith("blob:")), "the thumbnail shows");
     assert.equal(await p9.locator("#d-others li").count(), 8, "the other repositories are listed to open");
     assert.equal(await p9.textContent("#d-count"), "1 video in 1 repository");
     assert.equal(await p9.getAttribute("#d-addbar", "href"), "#install");

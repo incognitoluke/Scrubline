@@ -266,14 +266,14 @@
         return sha;
       });
     }
-    // Thumbnails: the project's .scrubline/thumb.jpg (a strip of frames from the first five seconds, made when Claude
-    // checkpoints a round) when there is one, otherwise the neutral ruler texture. The bytes come from raw (public) or
+    // Thumbnails: the project's .scrubline/thumb.jpg (a frame from the first five seconds, made when Claude checkpoints
+    // a round) when there is one, otherwise the cutting-mat texture. One rectangle in the film's shape, everywhere. The bytes come from raw (public) or
     // the API (private) and are shown through a blob: URL, only if they really are a JPEG.
     const tAttr = (p) => (p && p.thumb && /^[0-9a-f]{40}$/.test(p.thumb.sha) ? ` data-thumb="${esc(p.thumb.sha)}"` : "");
     const thumbs = new Map();                                                // sha -> { src } (what to fetch) and then { url }
     const remember = (p) => { if (p && p.thumb && !thumbs.has(p.thumb.sha)) thumbs.set(p.thumb.sha, { src: p.thumb }); };
     const thumb = (p) => { remember(p); return `<span class="d-thumb${p && p.h > p.w ? " d-thumb--v" : ""}"${tAttr(p)} aria-hidden="true"></span>`; };
-    const stripOf = (p) => { remember(p); return `<span class="sl-strip${p && p.h > p.w ? " sl-strip--v" : ""}"${tAttr(p)} aria-hidden="true"><i></i><i></i><i></i></span>`; };
+    const stripOf = (p) => { remember(p); return `<span class="d-thumb d-thumb--row${p && p.h > p.w ? " d-thumb--v" : ""}"${tAttr(p)} aria-hidden="true"></span>`; };
     async function thumbURL(sha) {
       const t = thumbs.get(sha); if (!t) return null;
       if (t.url !== undefined) return t.url;
