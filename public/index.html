@@ -7,6 +7,7 @@
   <!-- Compositions use project-relative paths (assets/...), so the page resolves URLs from the project root. -->
   <base href="/">
   <link rel="stylesheet" href="/studio/app.css" data-scrubline-ui>
+  <link rel="stylesheet" href="/studio/export-panel.css" data-scrubline-ui>
   <!-- The project's own scripts and stylesheets (GSAP, three.js, fonts…) are loaded at runtime from its index.html,
        in order, so the studio works with any project and always matches what renders. -->
 </head>
@@ -29,6 +30,7 @@
     <span class="sl-hr scrubline-vr" aria-hidden="true"></span>
     <button class="sl-btn sl-btn--quiet sl-btn--icon sl-btn--sm" id="scrubline-theme" type="button" aria-label="Switch to light theme" title="Switch to light theme"><span class="sl-i sm i-sun" aria-hidden="true"></span></button>
     <button class="sl-btn sl-btn--sm" id="scrubline-details-btn" type="button" hidden><span class="sl-i sm i-code" aria-hidden="true"></span>Details</button>
+    <button class="sl-btn sl-btn--sm sl-btn--primary" id="scrubline-export-btn" type="button" title="Render this version to an MP4"><span class="sl-i sm i-download" aria-hidden="true"></span>Export MP4</button>
   </header>
 
   <!-- Left: assets / versions -->
@@ -153,6 +155,7 @@
   </div>
 </div>
 <audio id="scrubline-audio" preload="auto"></audio>
+<script src="/studio/export-panel.js"></script>
 <script src="/studio/app.js"></script>
 </body>
 </html>

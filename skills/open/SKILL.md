@@ -75,3 +75,7 @@ There are two modes (`scrubline_open` picks one; pass `mode` only if the user as
 - Rounds are finished by a person, not by you: in the hosted studio a writer presses **Approve and close this round**
   (Versions tab or Details), which merges the round into the version it started from (or opens a pull request) and
   then deletes the branch. Don't merge, close or delete review rounds yourself.
+- When a round is approved (or the user wants the video file), offer an export: `scrubline_export` in local mode (one
+  committed version, one format or `format: "all"`, studio edits baked in, H.264 + AAC); in github mode the studio's
+  **Export MP4** / **Export final video** renders on the repository's GitHub Actions (a one-time **Set up exports**
+  commits the workflow, which the person confirms; you never set it up or dispatch it yourself).

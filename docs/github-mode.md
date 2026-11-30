@@ -46,7 +46,7 @@ GitHub token, a malicious repo could read the token from storage. So the hosted 
 | What runs there | `hosted/broker.js`: the studio's one bar (Home / project / review round; live state, save state, theme, Details, Share, account), the session's banners and the conflict dialog, and the iframe. Nothing from the repo. | The studio (`public/app.js`), `hosted/scenes.js`, `hosted/sw.js`, and the project's scenes |
 | Holds | the GitHub token (`localStorage`), the OAuth state | file bytes (Cache Storage, by blob sha); no token |
 | Talks to | `api.github.com`, `raw.githubusercontent.com`, `/api/github/token` | the broker (postMessage); `raw.githubusercontent.com` for public repos |
-| CSP | `default-src 'none'; script-src 'self'; … connect-src 'self' https://api.github.com https://raw.githubusercontent.com; frame-src <scenes>; frame-ancestors 'none'` | lets project code run (`'unsafe-inline' 'unsafe-eval' https:`), `frame-ancestors <broker>`, `frame-src 'self'` (the before / after frame), `base-uri 'self'`, `object-src 'none'` |
+| CSP | `default-src 'none'; script-src 'self'; … connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://release-assets.githubusercontent.com; frame-src <scenes>; frame-ancestors 'none'` | lets project code run (`'unsafe-inline' 'unsafe-eval' https:`), `frame-ancestors <broker>`, `frame-src 'self'` (the before / after frame), `base-uri 'self'`, `object-src 'none'` |
 
 The scenes page runs in `<iframe sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox">`:
 a separate origin (so `allow-same-origin` gives it its *own* storage and service worker, not the broker's), and no
@@ -86,6 +86,7 @@ come from the broker's own link, never from a message. Anything not in this tabl
 | `overrides.put { value }` | the studio's whole `overrides.json` (shape and sizes validated, including `duration` and `audio`): **held** as a draft, not committed; see "Studio edits" |
 | `share` | no arguments: the broker copies its own studio link (the studio's "Copy link") |
 | `round.finish` | no arguments: opens the broker's own **Approve and close this round** dialog (signed in, with write access, on a `scrubline/*` branch). The merge and the delete only happen after a click in that dialog, on the broker origin; see "Review rounds" |
+| `export.open { sha?, label? }` | opens the broker's own **Export MP4** panel for that commit (40 hex; default: the head) with a label to show. Setting exports up, starting, cancelling and downloading only happen from clicks in that panel, on the broker origin; see "Export" |
 
 Writes go only to `<project>/.scrubline/comments.json` and `<project>/overrides.json` on the pinned branch, through the
 contents API (`PUT` with the blob sha; on `409`/`422` it re-reads, re-applies and retries). Comments commit at once (at
@@ -255,7 +256,7 @@ escapes the count when it's authorized. So:
   (`grant_type=refresh_token`): App tokens expire after 8 hours, and the broker refreshes them a minute early.
 - The token lives in the broker origin's `localStorage` only.
 - **Pasted token** (fallback, and for self-hosting without an App): a fine-grained personal access token with
-  *Contents: Read and write* on the repo.
+  *Contents: Read and write* on the repo (and *Actions* and *Workflows: Read and write* for Export).
 - If the App isn't installed on the repo, the broker links to the App's installation page, and saves the page you're
   on (`scrubline.installReturn` in the broker origin's `localStorage`) so you can come back to it.
 - **After installing the App**, GitHub sends you to `<broker>/auth/callback.html?installation_id=…&setup_action=install`
@@ -391,6 +392,60 @@ Metadata covers the repositories); creating and deleting a branch, merging a pul
 writes; opening and listing pull requests need *Pull requests*. Without it, **Merge now** still works (through the merge
 API) and **Ask for approval** says what's missing.
 
+### Export (`hosted/exports.js`: the user's own GitHub Actions)
+
+There's no Scrubline server to render on, and none that stores files, so the hosted studio renders on the repository's
+own GitHub Actions and keeps the result on GitHub. The panel is the same one the local studio uses
+(`public/export-panel.js`); `hosted/exports.js` is its engine on the broker origin.
+
+- **Set up exports** (once per repository, writers only): the panel shows the workflow file, then a click on **Add it to
+  `<default branch>`** commits `.github/workflows/scrubline-render.yml` there (contents `PUT`, message
+  `Scrubline: set up exports …`). This is the second person-confirmed exception to "only the `scrubline/*` branch and
+  the project folder" (the first is Approve and close): `workflow_dispatch` only runs workflows on the default branch.
+  If that branch is protected (`409`/`422`), the file goes on `scrubline/setup-exports` instead with a pull request, and
+  exports start once someone merges it. The file is `hosted/scrubline-render.yml`, served by the broker with the
+  Scrubline commit the site was built from (`VERCEL_GIT_COMMIT_SHA`, or `SCRUBLINE_REF`) pinned in it, so the runner
+  uses the same `tools/export.mjs` as the deployed studio.
+- **The workflow** takes `sha` (40 hex), `project`, `format`, `round` and `export_id`, checks them, checks out that
+  commit (LFS included, no credentials kept), checks out Scrubline's tools at the pinned ref, installs ffmpeg and Chrome
+  (`hyperframes browser ensure`), runs `tools/export.mjs`, then `gh release create … --prerelease --target <sha>` and
+  `gh release upload --clobber` on the tag `scrubline-export/<project>/<short sha>`; the asset's label says who started
+  it. Its `run-name` is `Scrubline export <export_id>`, which is how the broker finds the run it dispatched. Its only
+  write permission is `contents: write`, for the release.
+- **Export:** unsaved studio edits are saved first (one commit, as Save now), then
+  `POST /actions/workflows/scrubline-render.yml/dispatches` with `ref: <default branch>`. The broker finds the run, then
+  polls it and its job's steps (`/actions/runs/{id}`, `…/jobs`, every 4 s): queued → **Starting on GitHub Actions**,
+  set-up steps → **Preparing the runner**, `Render` → **Rendering**, `Upload` → **Uploading**, then **Ready**. The
+  frame count isn't visible from the API mid-run, so progress and time left within a step come from the estimate.
+  **Cancel** is `POST /actions/runs/{id}/cancel`. A failed run says which step stopped, in plain words, with **Show the
+  log on GitHub**. Runs in progress are remembered in this browser (`scrubline.exports.<repo>`), so a reload keeps
+  following them.
+- **Past exports and reuse:** the panel lists the assets on this project's `scrubline-export/<project>/…` pre-releases
+  (commit, format, size, date, who). Exporting a commit and format that's already there downloads it; nothing runs.
+- **Download.** First through the API into a Blob (`GET /releases/assets/{id}`, `Accept: application/octet-stream`),
+  which keeps private repos private without a github.com session. Measured on 2026-11-30: that answer is a `302` to
+  `release-assets.githubusercontent.com`, which sends `Content-Disposition: attachment` and **no**
+  `Access-Control-Allow-Origin`, and answers a preflight with `405`. So browsers can't read it today, and the broker
+  falls back (and remembers that for the page) to the asset's `browser_download_url` in a new tab: anyone can download
+  from a public repo; for a private repo it's GitHub's own page, which needs the person to be signed in to github.com
+  with read access. The broker's CSP allows `release-assets.githubusercontent.com` so the Blob path works as soon as
+  GitHub sends CORS there. (Private repos could only be measured as far as the redirect from this environment.)
+- **Who may:** anyone who can read the repository sees past exports and downloads them; setting up, starting and
+  cancelling need write access (signed out: "Sign in to export").
+- **Permissions.** The GitHub App (or a fine-grained token) needs, on top of *Contents: Read and write*:
+  *Actions: Read and write* (dispatch, runs, cancel) and *Workflows: Read and write* (committing the workflow file;
+  only for Set up exports). *Pull requests: Read and write* is needed only for the protected-branch fallback (and
+  already for Ask for approval). When one is missing the panel names it and says where to approve it: for the App, an
+  owner accepts the updated permissions (Settings → Applications → Scrubline → Review request); for a token, edit the
+  token. GitHub's answers it detects: `403` on `/actions/…` (Actions), `403 refusing to allow a GitHub App to create or
+  update workflow …` (Workflows), a workflow `disabled_manually` or Actions turned off for the repository.
+- **Cost and time:** it uses the repository's Actions minutes (free for public repositories). Measured on
+  `ubuntu-latest` (2026-11-30, the same `tools/export.mjs`): installing ffmpeg and Chrome 27 s; the 10.2 s sample
+  exported in 31 s (3.0× its length; 1920×1080, 30 fps, H.264 High, AAC, faststart, 1.6 MB); a 10 s WebGL scene
+  (400 lit cubes) in 47 s (4.7×, 7.3 MB). A whole run of the sample is about 1 min 10 s of Actions time, plus the wait
+  for a runner. The panel estimates `formats × length × 3.2 + 45 s` and says it's an estimate; 3D-heavy films take
+  longer. For comparison, the local studio here (2 workers, software GL) took 28–30 s for the sample.
+
 ### Claude's side (`src/mcp.mjs`)
 
 `scrubline_open` takes `mode: "local" | "github"`; the default is `github` in cloud sessions (`CLAUDE_CODE_REMOTE=true`)
@@ -459,6 +514,14 @@ ignored, so a crafted link can't point the token at another server.
   surviving and saving after; `npm run smoke` covers the same locally, plus a plan refused for two units on one
   file, a unit that fails while the others commit, and the method in the server's instructions. `SCRUBLINE_SHOTS=<dir>`
   saves the dashboard's views (and section 17's sequence) as screenshots.
+  And Export (section 18), against the fake's Actions and releases: missing *Actions* and *Workflows* permissions named
+  in the panel, a protected default branch getting a pull request, Set up exports committing the workflow to `main`,
+  a dispatch with the right inputs, progress through the stages, the download into a Blob when the asset host sends
+  CORS and through GitHub's link when it doesn't (as today), reuse of an existing export, cancel, a failed render with
+  its log link, and a signed-out reader who can download but not start; section 16 checks **Export final video**
+  after a round closes. `npm run smoke` exports the sample locally to a real MP4 and checks it with ffprobe (size,
+  fps, duration, H.264 High + AAC, faststart), compares a frame with `scrubline_frame`, and checks that a studio edit
+  is in the file.
 
 ## Later
 

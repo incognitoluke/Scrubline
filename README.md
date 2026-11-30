@@ -204,6 +204,7 @@ Concurrent edits merge by id; when both sides changed a status, resolved beats f
 | `scrubline_unit_done` | commit only that unit's files (plus the plan and the comments), push in github mode, reply and mark its comment **Fixed · check it** |
 | `scrubline_unit_failed` | give up on a unit with a reason: a note on its comment, the others carry on |
 | `scrubline_checkpoint` | for leftovers: commit the project's folder on the session branch, and push it (optional in local mode, default in github mode); says which units are still open; changes elsewhere are left alone and listed |
+| `scrubline_export` | render one committed version (default: the latest commit, the first format) to a final MP4 with the studio edits baked in; returns the file, its checks (size, fps, codecs, faststart) and a download link. Local mode; in github mode it explains the studio's Export, which renders on the repository's GitHub Actions |
 | `scrubline_close` | stop the studio (the branch stays) |
 | `scrubline_project` | formats, sizes, scenes with start, end and source file |
 | `scrubline_comments` | open (or all) comments: timecode, scene, element, point, text, replies (`claim: true` marks them all "Claude is on it" at once; with units, each is claimed when its unit starts) |
@@ -215,7 +216,7 @@ Concurrent edits merge by id; when both sides changed a status, resolved beats f
 
 All endpoints need the session secret (cookie, `Authorization: Bearer`, or `X-Scrubline-Token`).
 
-`GET /api/project` · `GET /api/session` · `GET /api/git` · `GET /api/assets` · `GET|PUT /api/overrides` · `GET|POST /api/comments` · `PATCH /api/comments/:id` · `GET /api/events` (SSE: `change` and `git` events)
+`GET /api/project` · `GET /api/session` · `GET /api/git` · `GET /api/assets` · `GET|PUT /api/overrides` · `GET|POST /api/comments` · `PATCH /api/comments/:id` · `GET|POST /api/exports` · `GET|DELETE /api/exports/:id` · `GET /api/exports/:id.mp4` (the file, as an attachment) · `GET /api/events` (SSE: `change`, `git` and `export` events)
 
 ## What a project needs
 
@@ -229,11 +230,27 @@ More formats: any first-level folder with its own root `index.html` (for example
 
 `examples/northstar-launch/` is a small, complete example (three scenes, original icons, a synthesised beat track).
 
-## Rendering with edits
+## Export
+
+**Export MP4** (in the studio bar, on each version in the Versions tab, and as **Export final video** right after **Approve and close this round**) renders exactly one committed version: one commit, one format (or **All formats**), with the studio's edits baked in by `tools/bake.py`. Unsaved studio edits are saved first in the hosted studio; in local mode, uncommitted changes aren't in the file and the panel says so (ask Claude to checkpoint first).
+
+- **Quality:** the project's own size and frame rate; H.264 High, yuv420p, CRF 17 with the `slow` preset, `+faststart`, AAC 320 kbit/s. Hyperframes renders a near-lossless master (`--quality delivery --crf 10`) and ffmpeg encodes the final file, because the CLI has no profile, preset, AAC bitrate or faststart switches.
+- **Checked first:** `npx hyperframes lint` runs before anything renders; its errors are shown in plain words, with **Show details** for the log.
+- **File name:** `<project>-<format>-<round or version>-<short sha>.mp4`, for example `northstar-launch-landscape-client-cut-e104870.mp4`.
+- **Linked footage** (a `media.json` listing originals that aren't in the repo) uses the preview copies, and the export is labelled **Draft quality: linked footage used preview copies**. Missing footage fails with a message; it never fails silently.
+- **Who:** anyone who can read the repository can download what's been exported; starting an export needs write access.
+- **Needs:** Node 22+ (the Hyperframes CLI), ffmpeg and ffprobe, and Chrome (`npx hyperframes browser ensure`). The GitHub Actions workflow installs all three.
+
+Where it renders:
+
+- **Local mode, on this computer.** `POST /api/exports` checks out the commit with `git archive` into a temp folder outside the repo, then runs `tools/export.mjs` (lint, bake, render, encode) in a child process; progress comes over the studio's SSE stream (`export` events), with a stage, frames rendered and time left. Files are kept in `~/.scrubline/exports/<repo>/` (or `SCRUBLINE_EXPORTS`), cached by commit + format + settings (exporting the same thing again is instant), and cleaned up (the newest 20, none older than 14 days). Claude can do the same with `scrubline_export`. The sample's 10.2 s film takes about 28–30 s here (2 render workers, software GL).
+- **The hosted studio, on your own GitHub Actions.** There's no Scrubline server to render on, so a one-time **Set up exports** shows, then commits, `.github/workflows/scrubline-render.yml` to the default branch (a pull request instead when that branch is protected). Each export dispatches it (`workflow_dispatch` with the commit, project, format and round); the run checks out that commit, installs ffmpeg and Chrome, runs the same `tools/export.mjs`, and attaches the MP4 to a pre-release on the tag `scrubline-export/<project>/<short sha>`. A run of the 10.2 s sample takes about 1 min 10 s on `ubuntu-latest` (27 s of set-up, 31 s to export; a 10 s WebGL scene exports in 47 s). The studio follows the run (Starting → Preparing the runner → Rendering → Uploading → Ready) and lists past exports from those releases, so the same commit and format is downloaded again rather than rendered again. Details, permissions and the download path: [docs/github-mode.md](docs/github-mode.md#export).
+
+By hand:
 
 ```bash
-python3 tools/bake.py examples/northstar-launch        # → examples/northstar-launch/dist/
-cd examples/northstar-launch/dist && npx hyperframes render
+node tools/export.mjs --project examples/northstar-launch --out film.mp4      # lint, bake, render, encode
+python3 tools/bake.py examples/northstar-launch                               # or just the baked copy → dist/
 ```
 
 ## Hosted demo (no server)
@@ -256,13 +273,16 @@ src/studio.mjs        studio server (overrides, comments, assets, live reload, b
 src/git.mjs           git helpers (branch, state, checkpoint, push, clone, github-mode sync)
 src/merge-json.mjs    merge driver for comments.json / overrides.json (github mode)
 src/merge-core.js     the three-way merges, shared by the merge driver and the hosted studio
+src/exports.mjs       local exports: the queue, the cache and the clean-up (README "Export")
 src/server.mjs        `npm start`: a standalone studio
-public/               the studio UI (index.html, app.js, app.css)
-hosted/               the hosted studio: broker (broker.*, callback.*), scenes side (scenes.js, sw.js), origins.json
+public/               the studio UI (index.html, app.js, app.css; export-panel.js/.css, shared with the hosted broker)
+hosted/               the hosted studio: broker (broker.*, callback.*, exports.js), scenes side (scenes.js, sw.js), origins.json,
+                      scrubline-render.yml (the export workflow "Set up exports" commits)
 api/github/token.js   the hosted studio's sign-in function (GitHub App code exchange; Vercel)
 vercel.json           Vercel build, host rules and security headers
 tools/overrides.py    apply overrides.json to composition HTML (for generators)
 tools/bake.py         bake overrides into a render-ready copy of a project
+tools/export.mjs      export one version: lint, bake, render, encode (local studio and the Actions workflow)
 tools/stage_demo.py   package a static, hostable demo
 tools/stage_hosted.mjs build the hosted studio (GitHub mode) into _site/
 test/mcp-smoke.mjs    end-to-end session test, local mode, using the official MCP client
@@ -287,7 +307,7 @@ examples/northstar-launch/   sample project
 1. Map comments to pull-request review threads (a round's pull request already comes from **Approve and close this round**).
 2. Trim and stretch layers, and retime individual tweens.
 3. More property edits (position, scale, size), and swapping assets from the assets panel.
-4. A render queue with progress, and side-by-side comparison of two renders.
+4. Side-by-side comparison of two exports.
 5. Several people at once, with presence and threaded comments.
 
 ## License

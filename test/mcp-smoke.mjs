@@ -7,7 +7,7 @@
 //   npm run smoke  [-- out.png]
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -158,7 +158,9 @@ try {
   let ov = json(await call("scrubline_overrides"));
   assert.equal(ov.duration["features:feat-card-bolt"], 0.55); assert.deepEqual(ov.audio["assets/audio/northstar-beat.mp3"], { gainDb: -3, fadeOut: 0.6 });
   await call("scrubline_set_override", { kind: "length", key: "features:feat-card-bolt" }); await call("scrubline_set_override", { kind: "audio", key: "assets/audio/northstar-beat.mp3" });
-  ov = json(await call("scrubline_overrides")); assert.ok(!ov.duration && !ov.audio, "empty new buckets aren't written");
+  ov = json(await call("scrubline_overrides"));
+  assert.ok(!(ov.duration && "features:feat-card-bolt" in ov.duration) && !ov.audio, "cleared");
+  assert.ok(!ov.duration || Object.keys(ov.duration).length, "an emptied duration bucket isn't written");   // (the sample may carry length edits of its own)
   console.log("overrides: length and audio edits round-trip ✓");
 
   // an edit shows up as uncommitted, then as a commit on the branch
@@ -269,6 +271,46 @@ try {
     assert.deepEqual(cpu.units_still_open, ["u6 (queued)"]);
     await call("scrubline_unit_failed", { id: "u6", reason: "Not needed" });
     console.log("units: overlapping files refused without an order ✓ · u1 ∥ u2 (+ u5 failing) then u3 → u4 ✓ · 4 commits, each only its unit's files ✓ · no index.lock ✓ · comments open → working → fixed ✓ · failed unit leaves the rest ✓ · studio: strip, scenes swapped in place" + (pg ? " ✓" : " (skipped: no Playwright)") + " · checkpoint names open units ✓");
+  }
+
+  // ---- export: a studio edit, committed, then the version rendered to a final MP4 on this computer
+  if (process.env.SCRUBLINE_SKIP_EXPORT) console.log("export: skipped (SCRUBLINE_SKIP_EXPORT)");
+  else {
+    const { probe } = await import(path.join(here, "..", "tools", "export.mjs"));
+    await call("scrubline_set_override", { kind: "color", key: "title-w1", value: "#ff2a00" });   // NORTHSTAR. in red, big on screen at 1.8 s
+    await call("scrubline_checkpoint", { message: "Smoke: NORTHSTAR. in red", thumbnail: false });
+    const t0 = Date.now();
+    const ex = json(await call("scrubline_export", {}));
+    const secs = (Date.now() - t0) / 1000, e = ex.exports[0];
+    assert.match(e.name, /^video-landscape-video-[0-9a-f]{7}\.mp4$/, e.name);
+    // it downloads (behind the session cookie) as an attachment
+    const dl = await fetch(origin + `/api/exports/${path.basename(e.file, ".mp4")}.mp4`, { headers: { Cookie: ck } });
+    assert.equal(dl.status, 200); assert.match(dl.headers.get("content-disposition"), new RegExp(`attachment; filename="${e.name}"`));
+    assert.equal((await fetch(origin + `/api/exports/${path.basename(e.file, ".mp4")}.mp4`)).status, 401, "the download needs the session too");
+    const mp4 = path.join(tmp, e.name); fs.writeFileSync(mp4, Buffer.from(await dl.arrayBuffer()));
+    const pr = await probe(mp4);
+    assert.deepEqual([pr.width, pr.height, pr.fps, pr.video, pr.profile, pr.pix, pr.audio, pr.faststart], [1920, 1080, 30, "h264", "High", "yuv420p", "aac", true], JSON.stringify(pr));
+    assert.ok(Math.abs(pr.duration - 10.2) < 0.1, "duration " + pr.duration);
+    // a frame from the MP4 matches scrubline_frame at the same time (and the edit is in it)
+    const ssimOf = (a, b) => { const r = spawnSync("ffmpeg", ["-hide_banner", "-i", a, "-i", b, "-lavfi", "[0:v][1:v]ssim", "-f", "null", "-"], { encoding: "utf8" }); return +((r.stderr || "").match(/All:([\d.]+)/) || [])[1]; };
+    const T = 1.8, fromMp4 = path.join(tmp, "export-frame.png");
+    execFileSync("ffmpeg", ["-y", "-hide_banner", "-loglevel", "error", "-ss", String(T), "-i", mp4, "-frames:v", "1", "-vf", "scale=960:540", fromMp4]);
+    const grab = async (f) => { const fr = await call("scrubline_frame", { t: T, scale: 0.5 }); fs.writeFileSync(f, Buffer.from(fr.content.find((c) => c.type === "image").data, "base64")); return f; };
+    const live = await grab(path.join(tmp, "live-frame.png"));
+    const same = ssimOf(fromMp4, live);
+    if (process.env.SCRUBLINE_SHOTS) for (const f of [fromMp4, live]) fs.copyFileSync(f, path.join(process.env.SCRUBLINE_SHOTS, "export-" + path.basename(f)));
+    await call("scrubline_set_override", { kind: "color", key: "title-w1" });             // without the edit, the live frame differs more
+    const plain = await grab(path.join(tmp, "live-plain.png"));
+    const other = ssimOf(fromMp4, plain);
+    assert.ok(same > 0.95, `the exported frame matches the studio's (SSIM ${same})`);
+    assert.ok(same - other > 0.003, `the studio edit is in the export (SSIM with it ${same}, without ${other})`);
+    // cached: the same version again is instant
+    const t1 = Date.now(); const again = json(await call("scrubline_export", {}));
+    assert.equal(again.exports[0].file, e.file); assert.ok(Date.now() - t1 < 3000, "a second export of the same version comes from the cache");
+    const list = await (await fetch(origin + "/api/exports", { headers: { Cookie: ck } })).json();
+    assert.ok(list.exports.some((x) => x.name === e.name && x.state === "ready" && x.bytes === pr.bytes));
+    await call("scrubline_checkpoint", { message: "Smoke: back to the brand colour", thumbnail: false });
+    console.log(`export: ${e.name} in ${secs.toFixed(1)} s · ${pr.width}×${pr.height} ${pr.fps} fps ${pr.duration} s · ${pr.video} ${pr.profile} ${pr.pix} + ${pr.audio} · faststart ✓ · download (attachment, behind the session) ✓ · frame vs scrubline_frame SSIM ${same.toFixed(3)} (without the edit ${other.toFixed(3)}) ✓ · cached ✓`);
   }
 
   // a clone Scrubline makes (owner/name): partial, and only the video's folder is checked out
