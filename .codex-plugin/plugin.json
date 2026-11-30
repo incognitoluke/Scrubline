@@ -1,0 +1,13 @@
+{
+  "name": "scrubline",
+  "version": "0.7.0",
+  "description": "Create, edit and review Hyperframes videos in a GitHub repository with Scrubline.",
+  "skills": "./codex/skills/",
+  "mcpServers": "./codex/mcp.json",
+  "requires_local_executor": true,
+  "interface": {
+    "displayName": "Scrubline",
+    "shortDescription": "Create and review code-built video",
+    "category": "Productivity"
+  }
+}
