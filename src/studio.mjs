@@ -46,6 +46,18 @@ export function assetList(files, sizeOf, scenes, rootText) {
 }
 
 /** Is this folder a Hyperframes project root (an index.html with the main composition)? */
+/**
+ * Does a root composition (index.html) draw anything itself, beyond its music, scene mounts and scripts? Projects that
+ * put their photos, captions and main timeline straight in `main` get them as a whole-film scene in the studio.
+ */
+export function rootHasLayers(html) {
+  const body = (String(html).match(/<body[^>]*>([\s\S]*)<\/body>/i) || [, String(html)])[1]
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(script|style|template|audio|noscript)\b[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<audio\b[^>]*>/gi, "")
+    .replace(/<([a-z][\w-]*)\b[^>]*data-composition-src=[^>]*>\s*<\/\1\s*>/gi, "");
+  return (body.match(/<[a-z][\w-]*\b[^>]*>/gi) || []).some((t) => !/data-composition-id="main"/.test(t));
+}
 export const isProject = (dir) => { try { return /data-composition-id="main"/.test(fs.readFileSync(path.join(dir, "index.html"), "utf8")); } catch { return false; } };
 
 /** Hyperframes projects inside a repo (up to 3 levels down), as paths relative to the repo root ("" = the root itself). */
@@ -89,7 +101,7 @@ export async function createStudio({ project, repo = null, base = null, host = "
       const scenes = [...h.matchAll(/data-composition-id="([\w-]+)" data-composition-src="([^"]+)" data-start="([\d.]+)" data-duration="([\d.]+)"/g)]
         .map((s) => ({ cid: s[1], src: s[2], start: +s[3], dur: +s[4] }));
       const w = +m[2], hgt = +m[3];
-      out.push({ id: b ? b.replace(/\/$/, "") : (w >= hgt ? "landscape" : "portrait"), base: b, width: w, height: hgt, duration: +m[1], scenes });
+      out.push({ id: b ? b.replace(/\/$/, "") : (w >= hgt ? "landscape" : "portrait"), base: b, width: w, height: hgt, duration: +m[1], scenes, rootLayers: rootHasLayers(h) });
     }
     return out;
   }
