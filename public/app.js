@@ -64,6 +64,114 @@
   const playBtn = (on) => { const b = $("scrubline-play"), l = on ? "Pause (Space)" : "Play (Space)"; b.innerHTML = icon(on ? "i-pause" : "i-play", ""); b.setAttribute("aria-label", l); b.title = l; };
   if (FRAME_MODE) document.body.classList.add("frame-mode");
 
+  // ------------------------------------------------------------ panels: the left and right panels, the timeline deck and its
+  // layer-name column. Each shared edge drags to resize (double-click resets, arrows step, Enter collapses); each panel
+  // collapses to a rail (the deck to its transport row). Sizes are CSS variables; they persist per browser. The picture
+  // refits and the timeline re-renders through their ResizeObservers. Frame mode has none of this.
+  const panels = (() => {
+    const DEF = { left: 272, leftBrowse: 376, right: 360, deck: 336, labels: 232 };
+    const MIN = { left: 200, leftBrowse: 240, right: 300, deck: 160, labels: 140 };
+    const MAX = { left: 560, leftBrowse: 640, right: 600, deck: 720, labels: 420 };
+    const OFF = { left: 30, right: 30, deck: 49, labels: 28 };        // a rail; the deck keeps its transport row (48 + its edge)
+    const STAGE_W = 360, STAGE_H = 200, TRACKS_W = 240, SNAP = 48, STEP = 16, BIG = 64;
+    const NAMES = { left: "assets panel", right: "comments panel", deck: "timeline", labels: "layer names" };
+    const KEYS = { left: "[", right: "]", deck: "\\" };
+    const tl = $("scrubline-tl"), viewEl = $("scrubline-view"), handles = [...document.querySelectorAll(".scrubline-split[data-panel]")];
+    const saved = store.get("panels", null) || {}, num = (v, d) => (Number.isFinite(v) ? v : d);
+    const P = { off: {} }, E = {};                                     // P: what the person chose; E: what fits right now
+    for (const k in DEF) P[k] = num(saved.size?.[k], DEF[k]);
+    for (const p in OFF) P.off[p] = saved.off?.[p] === true;
+    const key = (p) => (p === "left" && root.classList.contains("sl-studio--assets") ? "leftBrowse" : p);   // wider while browsing assets
+    const wide = () => !matchMedia("(max-width: 900px)").matches;
+    const save = () => store.set("panels", { size: Object.fromEntries(Object.keys(DEF).map((k) => [k, P[k]])), off: P.off });
+    function bounds(p) {                                               // the stage, the deck's tracks and a thread keep their room
+      const k = key(p), W = root.clientWidth;
+      let max = MAX[k];
+      if (p === "left") max = Math.min(max, W - (E.right ?? DEF.right) - STAGE_W);
+      else if (p === "right") max = Math.min(max, W - (E.left ?? DEF.left) - STAGE_W);
+      else if (p === "deck") max = Math.min(max, root.clientHeight - viewEl.offsetTop - STAGE_H);
+      else max = Math.min(max, W - (E.right ?? DEF.right) - TRACKS_W);
+      return { min: MIN[k], max: Math.max(MIN[k], max) };
+    }
+    function apply() {
+      if (FRAME_MODE) return;
+      const W = root.clientWidth, want = (p) => (P.off[p] ? OFF[p] : clamp(P[key(p)], MIN[key(p)], MAX[key(p)]));
+      let l = want("left"), r = want("right");
+      const over = l + r + STAGE_W - W;                                // a narrow window: the open panels give way, down to their minimum
+      if (over > 0) {
+        const lr = P.off.left ? 0 : l - MIN[key("left")], rr = P.off.right ? 0 : r - MIN.right, f = lr + rr > 0 ? Math.min(1, over / (lr + rr)) : 0;
+        l -= lr * f; r -= rr * f;
+      }
+      E.left = Math.round(l); E.right = Math.round(r);
+      E.deck = P.off.deck ? OFF.deck : Math.round(clamp(P.deck, MIN.deck, bounds("deck").max));
+      E.labels = P.off.labels ? OFF.labels : Math.round(clamp(P.labels, MIN.labels, bounds("labels").max));
+      root.style.setProperty("--scrubline-left", E.left + "px"); root.style.setProperty("--scrubline-right", E.right + "px");
+      root.style.setProperty("--scrubline-deck", E.deck + "px"); tl.style.setProperty("--scrubline-labels", E.labels + "px");
+      root.classList.toggle("is-left-off", P.off.left); root.classList.toggle("is-right-off", P.off.right); root.classList.toggle("is-deck-off", P.off.deck);
+      tl.classList.toggle("is-lbl-off", P.off.labels);
+      for (const h of handles) {
+        const p = h.dataset.panel, b = bounds(p);
+        h.setAttribute("aria-valuenow", E[p]); h.setAttribute("aria-valuemin", OFF[p]); h.setAttribute("aria-valuemax", b.max);
+        h.setAttribute("aria-valuetext", P.off[p] ? "Collapsed" : E[p] + " pixels");
+        h.title = `Drag to resize the ${NAMES[p]} · double-click to reset`;
+      }
+      for (const p of ["deck", "labels"]) {                            // these keep one button that toggles
+        const b = document.querySelector(`.scrubline-collapse[data-panel="${p}"]`), l = (P.off[p] ? "Expand " : "Collapse ") + NAMES[p] + (KEYS[p] ? ` (${KEYS[p]})` : "");
+        b.setAttribute("aria-label", l); b.title = l; b.setAttribute("aria-expanded", !P.off[p]);
+      }
+    }
+    function toggle(p, on = P.off[p]) {
+      const had = document.activeElement, from = had && had.closest && had.closest("[data-panel]");
+      P.off[p] = !on; apply(); save();
+      if (from && from.dataset.panel === p && !from.matches(".scrubline-split") && !from.offsetParent) {   // its button went with it: focus the other one
+        const to = [...document.querySelectorAll(`button[data-panel="${p}"]`)].find((b) => b.offsetParent); if (to) to.focus();
+      }
+    }
+    function set(p, size) {                                            // below the minimum (less a margin) it snaps shut
+      const { min, max } = bounds(p);
+      if (size < min - SNAP) P.off[p] = true; else { P.off[p] = false; P[key(p)] = Math.round(clamp(size, min, max)); }
+      apply();
+    }
+    const grow = (p) => (p === "deck" ? { ArrowUp: 1, ArrowDown: -1 } : p === "right" ? { ArrowLeft: 1, ArrowRight: -1 } : { ArrowRight: 1, ArrowLeft: -1 });
+    function init() {
+      if (FRAME_MODE) return;
+      for (const h of handles) {
+        const p = h.dataset.panel, x = p !== "deck", sign = p === "right" || p === "deck" ? -1 : 1;
+        h.addEventListener("pointerdown", (e) => {
+          if (e.button !== 0 || !wide()) return;
+          e.preventDefault(); h.focus({ preventScroll: true });
+          const at = x ? e.clientX : e.clientY, from = E[p], k = key(p), was = P[k];   // dragged shut, it reopens at its size from before
+          let moved = false;
+          h.setPointerCapture(e.pointerId); h.classList.add("is-dragging"); root.classList.add("is-resizing"); document.body.classList.add(x ? "scrubline-resizing-x" : "scrubline-resizing-y");
+          const move = (ev) => { const d = sign * ((x ? ev.clientX : ev.clientY) - at); if (!moved && Math.abs(d) < 3) return; moved = true; set(p, from + d); };
+          const up = () => {
+            h.removeEventListener("pointermove", move); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up);
+            h.classList.remove("is-dragging"); root.classList.remove("is-resizing"); document.body.classList.remove("scrubline-resizing-x", "scrubline-resizing-y");
+            if (P.off[p]) P[k] = was;
+            if (moved) save();
+          };
+          h.addEventListener("pointermove", move); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up);
+        });
+        h.addEventListener("dblclick", () => { P[key(p)] = DEF[key(p)]; P.off[p] = false; apply(); save(); });
+        h.addEventListener("keydown", (e) => {
+          if (/^Arrow/.test(e.key)) {
+            e.preventDefault(); e.stopPropagation();
+            const g = grow(p)[e.key]; if (!g) return;
+            const { min } = bounds(p), step = e.shiftKey ? BIG : STEP;
+            set(p, P.off[p] ? (g > 0 ? min : OFF[p]) : g < 0 && E[p] <= min ? -Infinity : E[p] + g * step); save();
+          } else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); toggle(p); }
+          else if (e.key === "Home" || e.key === "End") { e.preventDefault(); e.stopPropagation(); const b = bounds(p); set(p, e.key === "Home" ? b.min : b.max); save(); }
+        });
+      }
+      document.querySelectorAll("button[data-panel]").forEach((b) => b.addEventListener("click", () => toggle(b.dataset.panel)));
+      addEventListener("resize", apply);
+      apply();
+      requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add("is-settled")));   // animate changes, not the first layout
+    }
+    return { init, apply, toggle };
+  })();
+  panels.init();
+
   // ------------------------------------------------------------ boot
   function loading(head, steps, note) {
     $("scrubline-loading").hidden = false; $("scrubline-loading-title").textContent = head;
@@ -676,7 +784,7 @@
     S.lastReview = [claude.at(-1), S.lastClaude].filter(Boolean).sort().at(-1) || null;
     const count = (f) => mine.filter((c) => (f === "open" ? isOpen(c) : c.status === f)).length;
     const open = count("open");
-    $("scrubline-open-n").textContent = open || "";
+    $("scrubline-open-n").textContent = open || ""; $("scrubline-rail-open-n").textContent = open || "";
     const filters = [["open", "Open " + open], ["fixed", "Fixed " + count("fixed")], ["resolved", "Resolved " + count("resolved")], ["all", "All" + (S.filter === "all" ? " " + mine.length : "")]];
     const scenes = [...new Set(mine.map((c) => c.scene).filter(Boolean))];
     let h = `<div class="scrubline-cfilters"><div class="sl-seg" role="group" aria-label="Show">${filters.map(([k, l]) => `<button class="sl-seg__opt" type="button" data-filter="${k}" aria-pressed="${S.filter === k}">${esc(l)}</button>`).join("")}</div>
@@ -866,6 +974,7 @@
   function renderLeft() {
     if (FRAME_MODE || !S.fmt) return;
     root.classList.toggle("sl-studio--assets", S.leftTab === "assets" && !!(!!S.aSel || S.aview === "list" || S.atype !== "all" || !!S.aquery || S.aBrowse));   // wider while browsing
+    panels.apply();
     $("scrubline-tab-assets").setAttribute("aria-selected", S.leftTab === "assets"); $("scrubline-tab-versions").setAttribute("aria-selected", S.leftTab === "versions");
     const box = $("scrubline-left");
     if (S.leftTab === "versions") return renderVersions(box);
@@ -1286,6 +1395,9 @@
       else if (e.key === "f" || e.key === "F") fitAll();
       else if (e.key === "m" || e.key === "M") toggleMute();
       else if (e.key === "p" || e.key === "P") (S.full ? exitFull() : enterFull());
+      else if (e.key === "[") panels.toggle("left");
+      else if (e.key === "]") panels.toggle("right");
+      else if (e.key === "\\") panels.toggle("deck");
       else if (e.key === "?") { $("scrubline-keys").hidden = false; $("scrubline-keys-close").focus(); }
       else if (e.key === "Escape") {
         if (!$("scrubline-keys").hidden) { $("scrubline-keys").hidden = true; return; }

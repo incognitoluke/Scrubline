@@ -32,6 +32,9 @@
 //      the studio without exchanging that code, and the install banner clears; signed out, a fresh sign-in starts; a
 //      return address on another origin goes to the broker's root; installed from Home, Home says how many repositories it
 //      can now see; a forged callback (code, no state) is refused, with Sign in again and Go to Home
+//  15. the studio's panels: a side panel collapses to a rail and comes back, the timeline to its transport (by its key);
+//      dragging an edge resizes (the picture refits, the timeline re-renders); a drag past the minimum snaps it shut;
+//      the keyboard steps a focused edge; the sizes are remembered across a reload; a double-click resets
 //
 //   npm run test:github  [-- screenshot.png]      (SCRUBLINE_SHOTS=<dir> also saves the dashboard's and sign-in views)
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -912,6 +915,65 @@ try {
     await until("compare closed, the picture back on the stage", () => sf.evaluate(() => !document.querySelector(".scrubline-cmp2") && document.getElementById("scrubline-frame").parentElement.id === "scrubline-stagewrap"));
     await c14.close();
     console.log("14 system states: couldn't save + Retry ✓ · App can't write → watch only, Comment locked ✓ · theme and Details from the bar ✓");
+  }
+
+  // ------------------------------------------------------------------ 15. panels: resizable, collapsible, remembered per browser
+  {
+    const c15 = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const pg = await studio(c15, STUDIO); let sf = await loaded(pg);
+    const box = (s) => sf.$eval(s, (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: Math.round(r.width), h: Math.round(r.height), right: r.right }; });
+    const k = () => sf.evaluate(() => window.scrubline.state.k);
+    const drag = async (sel, dx, dy) => {                                  // page coordinates: boundingBox() is relative to the top page
+      const b = await sf.locator(sel).boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2;
+      await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(x + dx / 2, y + dy / 2, { steps: 4 }); await pg.mouse.move(x + dx, y + dy, { steps: 4 }); await pg.mouse.up();
+    };
+    const lastSceneFits = () => sf.evaluate(() => { const t = document.getElementById("scrubline-tl-tracks").getBoundingClientRect(), s = [...document.querySelectorAll(".sl-tlrow.is-scene .sl-scene")].at(-1).getBoundingClientRect();
+      return Math.abs(s.right - t.right) < 3; });
+    assert.equal((await box(".sl-studio__left")).w, 272, "the assets panel starts at its designed width");
+    assert.equal((await box(".sl-studio__right")).w, 360); assert.equal((await box(".sl-studio__deck")).h, 336); assert.equal((await box("#scrubline-tl-labels")).w, 232);
+    const k0 = await k();
+    // collapse the assets panel: a rail with its name; the picture refits bigger; one click brings it back
+    await sf.click('.scrubline-collapse[data-panel="left"]');
+    await until("the assets panel is a rail", async () => (await box(".sl-studio__left")).w === 30);
+    assert.ok(await sf.isVisible('.scrubline-rail[data-panel="left"]') && !(await sf.isVisible("#scrubline-left")), "the rail shows, the panel's body doesn't");
+    assert.equal(await sf.textContent('.scrubline-rail[data-panel="left"]'), "Assets");
+    await until("the picture refits bigger", async () => (await k()) > k0 + 0.005);
+    await sf.click('.scrubline-rail[data-panel="left"]');
+    await until("the assets panel is back", async () => (await box(".sl-studio__left")).w === 272 && Math.abs((await k()) - k0) < 0.002);
+    // the timeline collapses to its transport row with its key (\), and comes back
+    await sf.press("body", "Backslash");
+    await until("the timeline is its transport row", async () => (await box(".sl-studio__deck")).h === 49 && !(await sf.isVisible("#scrubline-tl")));
+    assert.ok(await sf.isVisible("#scrubline-play") && await sf.isVisible("#scrubline-tc"), "play and the timecode stay");
+    assert.equal(await sf.getAttribute('.scrubline-collapse[data-panel="deck"]', "aria-label"), "Expand timeline (\\)");
+    await sf.press("body", "Backslash");
+    await until("the timeline is back", async () => (await box(".sl-studio__deck")).h === 336);
+    // drag the edges: each panel takes the new size; the picture refits; the timeline re-renders to the new width
+    await drag(".scrubline-split--left", 80, 0);
+    await drag(".scrubline-split--right", -60, 0);
+    await drag(".scrubline-split--deck", 0, 90);
+    await drag(".scrubline-split--labels", -60, 0);
+    await until("dragged sizes", async () => (await box(".sl-studio__left")).w === 352 && (await box(".sl-studio__right")).w === 420
+      && (await box(".sl-studio__deck")).h === 246 && (await box("#scrubline-tl-labels")).w === 172);
+    await until("the picture refits to the narrower stage", async () => { const f = await box("#scrubline-frame"), v = await box("#scrubline-stagewrap"); return (await k()) < k0 - 0.01 && f.w <= v.w; });
+    await until("the timeline re-rendered to its new width", lastSceneFits);
+    assert.equal(await sf.getAttribute(".scrubline-split--left", "aria-valuenow"), "352");
+    // the keyboard: a focused edge steps by 16 (64 with Shift); dragging past the minimum snaps the panel shut
+    await sf.focus(".scrubline-split--right"); await pg.keyboard.press("ArrowLeft"); await pg.keyboard.press("Shift+ArrowRight");
+    await until("stepped from the keyboard", async () => (await box(".sl-studio__right")).w === 420 + 16 - 64);
+    await drag(".scrubline-split--right", 400, 0);
+    await until("dragged shut", async () => (await box(".sl-studio__right")).w === 30 && await sf.isVisible('.scrubline-rail[data-panel="right"]'));
+    await sf.press("body", "BracketRight");
+    await until("] brings it back at its size", async () => (await box(".sl-studio__right")).w === 372);
+    // remembered across a reload (in the scenes origin's storage)
+    await pg.reload(); sf = await loaded(pg);
+    await until("the sizes after a reload", async () => (await box(".sl-studio__left")).w === 352 && (await box(".sl-studio__right")).w === 372
+      && (await box(".sl-studio__deck")).h === 246 && (await box("#scrubline-tl-labels")).w === 172);
+    await until("the timeline fits after a reload", lastSceneFits);
+    // a double-click resets an edge to the designed size
+    await sf.dblclick(".scrubline-split--left");
+    await until("reset", async () => (await box(".sl-studio__left")).w === 272);
+    await c15.close();
+    console.log("15 panels: collapse to a rail and back ✓ · the timeline to its transport (\\) ✓ · drag resizes, the picture refits, the timeline re-renders ✓ · keys ✓ · remembered across a reload ✓");
   }
 
   assert.deepEqual(errors, [], "no page errors");

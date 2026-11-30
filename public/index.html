@@ -32,10 +32,14 @@
   </header>
 
   <!-- Left: assets / versions -->
-  <aside class="sl-panel sl-studio__left" aria-label="Assets and versions">
-    <div class="sl-tabs" role="tablist">
-      <button class="sl-tab" role="tab" id="scrubline-tab-assets" aria-selected="true" type="button">Assets <span class="sl-count" id="scrubline-asset-n"></span></button>
-      <button class="sl-tab" role="tab" id="scrubline-tab-versions" aria-selected="false" type="button" hidden>Versions</button>
+  <aside class="sl-panel sl-studio__left" id="scrubline-pane-left" aria-label="Assets and versions">
+    <button class="scrubline-rail" type="button" data-panel="left" aria-label="Expand assets panel" title="Expand assets panel ([)" aria-expanded="false" aria-controls="scrubline-pane-left"><span class="sl-i sm i-panel-l" aria-hidden="true"></span><span class="scrubline-rail__label">Assets</span></button>
+    <div class="scrubline-panelhead">
+      <div class="sl-tabs" role="tablist">
+        <button class="sl-tab" role="tab" id="scrubline-tab-assets" aria-selected="true" type="button">Assets <span class="sl-count" id="scrubline-asset-n"></span></button>
+        <button class="sl-tab" role="tab" id="scrubline-tab-versions" aria-selected="false" type="button" hidden>Versions</button>
+      </div>
+      <button class="sl-btn sl-btn--quiet sl-btn--icon sl-btn--sm scrubline-collapse" type="button" data-panel="left" aria-label="Collapse assets panel" title="Collapse assets panel ([)" aria-expanded="true" aria-controls="scrubline-pane-left"><span class="sl-i sm i-panel-l" aria-hidden="true"></span></button>
     </div>
     <div class="sl-panel__body" id="scrubline-left"><div class="scrubline-skel"><i class="sl-skel scrubline-w70"></i><div class="scrubline-skelgrid"><i class="sl-skel"></i><i class="sl-skel"></i><i class="sl-skel"></i><i class="sl-skel"></i></div><i class="sl-skel scrubline-w50"></i></div></div>
   </aside>
@@ -67,7 +71,7 @@
   </main>
 
   <!-- Bottom: transport + timeline -->
-  <section class="sl-studio__deck" aria-label="Timeline">
+  <section class="sl-studio__deck" id="scrubline-pane-deck" aria-label="Timeline">
     <div class="sl-transport">
       <button class="sl-btn sl-btn--quiet sl-btn--icon" id="scrubline-prev" type="button" aria-label="Back one beat (Shift+Left)" title="Back one beat (Shift+←)"><span class="sl-i i-beat-back" aria-hidden="true"></span></button>
       <button class="sl-btn sl-btn--quiet sl-btn--icon" id="scrubline-fprev" type="button" aria-label="Back one frame (Left)" title="Back one frame (←)"><span class="sl-i i-frame-back" aria-hidden="true"></span></button>
@@ -81,9 +85,11 @@
         <button class="sl-btn sl-btn--sm sl-btn--quiet" id="scrubline-fit" type="button" title="Show the whole film (F)"><span class="sl-i sm i-fit" aria-hidden="true"></span>Fit</button>
         <div class="scrubline-vol"><button class="sl-btn sl-btn--quiet sl-btn--icon sl-btn--sm" id="scrubline-mute" type="button" aria-label="Mute studio sound (M)" title="Mute studio sound (M)"><span class="sl-i sm i-volume" aria-hidden="true"></span></button><label class="vh" for="scrubline-vol">Studio volume</label><input id="scrubline-vol" class="sl-range" type="range" min="0" max="100" value="80"></div>
         <button class="sl-btn sl-btn--sm sl-btn--quiet sl-btn--icon" id="scrubline-keys-btn" type="button" aria-label="Keyboard shortcuts (?)" title="Keyboard shortcuts (?)"><span class="sl-i sm i-key" aria-hidden="true"></span></button>
+        <button class="sl-btn sl-btn--quiet sl-btn--icon sl-btn--sm scrubline-collapse" type="button" data-panel="deck" aria-label="Collapse timeline" title="Collapse timeline (\)" aria-expanded="true" aria-controls="scrubline-pane-deck"><span class="sl-i sm i-panel-b" aria-hidden="true"></span></button>
       </div>
     </div>
     <div class="sl-tl" id="scrubline-tl">
+      <button class="sl-btn sl-btn--quiet sl-btn--icon sl-btn--sm scrubline-collapse scrubline-lbltoggle" id="scrubline-lbl-toggle" type="button" data-panel="labels" aria-label="Collapse layer names" title="Collapse layer names" aria-expanded="true" aria-controls="scrubline-tl-labels"><span class="sl-i sm i-panel-l" aria-hidden="true"></span></button>
       <div class="sl-tl__labels" id="scrubline-tl-labels"></div>
       <div class="sl-tl__tracks" id="scrubline-tl-tracks" tabindex="0" aria-label="Timeline, drag to scrub">
         <div class="sl-ruler" id="scrubline-ruler"></div>
@@ -91,20 +97,30 @@
         <span class="sl-playhead" id="scrubline-head"></span>
         <span class="sl-tip" id="scrubline-tip" hidden></span>
       </div>
+      <div class="scrubline-split scrubline-split--labels" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize layer names" aria-controls="scrubline-tl-labels" data-panel="labels"></div>
     </div>
   </section>
 
   <!-- Right: comments / edit -->
-  <aside class="sl-panel sl-studio__right" aria-label="Comments and edits">
-    <div class="sl-tabs" role="tablist">
-      <button class="sl-tab" role="tab" id="scrubline-tab-com" aria-selected="true" type="button">Comments <span class="sl-count sl-count--open" id="scrubline-open-n"></span></button>
-      <button class="sl-tab" role="tab" id="scrubline-tab-insp" aria-selected="false" type="button">Edit</button>
+  <aside class="sl-panel sl-studio__right" id="scrubline-pane-right" aria-label="Comments and edits">
+    <button class="scrubline-rail" type="button" data-panel="right" aria-label="Expand comments panel" title="Expand comments panel (])" aria-expanded="false" aria-controls="scrubline-pane-right"><span class="sl-i sm i-panel-r" aria-hidden="true"></span><span class="scrubline-rail__label">Comments</span><span class="sl-count sl-count--open" id="scrubline-rail-open-n"></span></button>
+    <div class="scrubline-panelhead">
+      <div class="sl-tabs" role="tablist">
+        <button class="sl-tab" role="tab" id="scrubline-tab-com" aria-selected="true" type="button">Comments <span class="sl-count sl-count--open" id="scrubline-open-n"></span></button>
+        <button class="sl-tab" role="tab" id="scrubline-tab-insp" aria-selected="false" type="button">Edit</button>
+      </div>
+      <button class="sl-btn sl-btn--quiet sl-btn--icon sl-btn--sm scrubline-collapse" type="button" data-panel="right" aria-label="Collapse comments panel" title="Collapse comments panel (])" aria-expanded="true" aria-controls="scrubline-pane-right"><span class="sl-i sm i-panel-r" aria-hidden="true"></span></button>
     </div>
     <div class="sl-panel__body">
       <section id="scrubline-com" class="scrubline-pane"></section>
       <section id="scrubline-insp" class="scrubline-pane" hidden></section>
     </div>
   </aside>
+
+  <!-- Panel edges: drag to resize, double-click to reset, arrows to step, Enter to collapse (app.js "panels") -->
+  <div class="scrubline-split scrubline-split--left" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize assets panel" aria-controls="scrubline-pane-left" data-panel="left"></div>
+  <div class="scrubline-split scrubline-split--right" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize comments panel" aria-controls="scrubline-pane-right" data-panel="right"></div>
+  <div class="scrubline-split scrubline-split--deck" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Resize timeline" aria-controls="scrubline-pane-deck" data-panel="deck"></div>
 
   <!-- Details drawer (builders: git terms live only here) -->
   <div class="sl-drawer" id="scrubline-details" role="dialog" aria-label="Details for builders" hidden>
@@ -127,6 +143,8 @@
         <dt><span class="sl-kbd">P</span></dt><dd>Full-screen preview</dd>
         <dt><span class="sl-kbd">Alt</span></dt><dd>While dragging a bar: free timing, no snapping</dd>
         <dt><span class="sl-kbd">Esc</span></dt><dd>Stop commenting, close what's open</dd>
+        <dt><span class="sl-kbd">[</span> <span class="sl-kbd">]</span></dt><dd>Hide / show the assets or comments panel</dd>
+        <dt><span class="sl-kbd">\</span></dt><dd>Hide / show the timeline (the transport stays)</dd>
         <dt><span class="sl-kbd">?</span></dt><dd>This list</dd>
       </dl></div>
       <div class="sl-dialog__foot"><button class="sl-btn" id="scrubline-keys-close" type="button">Close</button></div>
