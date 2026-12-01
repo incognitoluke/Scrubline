@@ -62,7 +62,9 @@ body:has(.mm-landing) > .b-bar { display: none; }
 
 /* Hero, boardroom painting: full-bleed art, paper fade at the top with the navbar on it, ink fade at the bottom into
    the band, and a living projector beam (pulse + dust motes) */
-.mm-hero2 { position:relative; width:100%; aspect-ratio:1429 / 1035; container-type:inline-size; overflow:hidden; background:#3B2619; }
+/* The hero is the painting's ratio, but never taller than the screen less a strip, so the band below always peeks in. */
+.mm-hero2 { position:relative; width:100%; aspect-ratio:1429 / 1035; max-height:calc(100svh - 96px); container-type:inline-size; overflow:hidden; background:#3B2619; }
+.mm-hero2__stage { position:absolute; left:0; right:0; bottom:0; aspect-ratio:1429 / 1035; }
 .mm-hero2__art { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block; }
 .mm-hero2__top { position:absolute; left:0; right:0; top:0; height:26%; pointer-events:none;
   background:linear-gradient(to bottom, var(--sl-p-paper-50) 0%, rgba(244,237,224,.92) 28%, rgba(244,237,224,.55) 58%, rgba(244,237,224,0) 100%); }
@@ -140,14 +142,14 @@ body:has(.mm-landing) > .b-bar { display: none; }
    note, so the note rises from behind his shoulder. Position = cut-out box (130,585 530×450) in the 1429×1035 painting. */
 .mm-hero2__fg { position:absolute; left:9.097%; top:56.522%; width:37.089%; height:43.478%; z-index:4; pointer-events:none; }
 .mm-memo.mm-memo--c { left:22.3%; top:61.6%; width:17.5%; padding-left:26px; transform:perspective(900px) rotateX(6deg) rotate(-2.4deg);
-  box-shadow:0 1px 0 rgba(255,255,255,.4) inset, 0 14px 22px rgba(20,17,16,.5); animation:mm-memoc-in 1s cubic-bezier(.2,.9,.25,1.1) 4s both; }
-.mm-memo--c .sl-pin { left:auto; right:-10px; animation-delay:4.6s; }
-.mm-memo--c .mm-memo__reply { animation-delay:5s; }
+  box-shadow:0 1px 0 rgba(255,255,255,.4) inset, 0 14px 22px rgba(20,17,16,.5); animation:mm-memoc-in .8s cubic-bezier(.2,.9,.25,1.1) 2.4s both; }
+.mm-memo--c .sl-pin { left:auto; right:-10px; animation-delay:2.9s; }
+.mm-memo--c .mm-memo__reply { animation-delay:3.2s; }
 @keyframes mm-memoc-in { from { opacity:0; transform:perspective(900px) translateY(130px) rotateX(24deg) rotate(4deg); } 40% { opacity:1; } to { opacity:1; transform:perspective(900px) rotateX(6deg) rotate(-2.4deg); } }
 @supports (animation-timeline: scroll()) {
-  .mm-memo.mm-memo--c { animation:mm-memoc-in linear both; animation-timeline:--mm-page; animation-range:140px 480px; }
-  .mm-memo--c .sl-pin { animation:mm-pin-in linear both; animation-timeline:--mm-page; animation-range:420px 540px; }
-  .mm-memo--c .mm-memo__reply { animation:mm-reply-in linear both; animation-timeline:--mm-page; animation-range:460px 600px; }
+  .mm-memo.mm-memo--c { animation:mm-memoc-in linear both; animation-timeline:--mm-page; animation-range:0px 260px; }
+  .mm-memo--c .sl-pin { animation:mm-pin-in linear both; animation-timeline:--mm-page; animation-range:210px 300px; }
+  .mm-memo--c .mm-memo__reply { animation:mm-reply-in linear both; animation-timeline:--mm-page; animation-range:240px 350px; }
 }
 @media (max-width: 900px) { .mm-hero2__fg { display:none; } }
 @keyframes mm-track-tight { from { letter-spacing:-0.005em; } to { letter-spacing:-0.05em; } }

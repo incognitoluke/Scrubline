@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "./mcp-stdio.mjs";
 import { createStudio, findProjects, isProject } from "./studio.mjs";
 import * as G from "./git.mjs";
+import { setEdit } from "./merge-core.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VERSION = JSON.parse(fs.readFileSync(path.join(HERE, "..", "package.json"), "utf8")).version;
@@ -119,6 +120,8 @@ const METHOD = [
   "5. Each unit: scrubline_unit_start, edit its files, run `npx hyperframes lint` in the project, check with scrubline_frame, then scrubline_unit_done with a reply on its comment. That commits only this unit's files and, in github mode, pushes at once. If it can't be done, scrubline_unit_failed: the others carry on.",
   "6. Never hold finished work for a final checkpoint: commit each unit the moment it's done. scrubline_checkpoint is for leftovers only.",
   "Building a new video: first commit a quick skeleton (every scene mounted in index.html with placeholder titles and timings) as its own unit, so the timeline shows the whole structure at once; then fill it scene by scene, one unit and one commit each.",
+  "Reviewers' hand edits (scrubline_overrides: text, styles, timing, and per format the layout and timeline: moved, resized, rotated and hidden items, text boxes, on-screen times, scene lengths and deleted scenes) are theirs: read them before you change an element, and never undo one unless a comment asks. To make one permanent, move it into the scene HTML and delete the override (scrubline_set_override with no value) in the same commit.",
+  "When the round is approved (every comment resolved, or the user says so), offer scrubline_export: it renders one committed version to a final MP4 with the studio edits baked in (github mode: the person exports from the studio, on their repository's GitHub Actions).",
   "Only the session's scrubline/* branch and the project's folder are ever written. Keep element ids stable; keep the project deterministic (no Math.random, Date.now or network at render time).",
 ].join("\n");
 const server = createServer({ name: "scrubline", version: VERSION, instructions: METHOD });
@@ -447,6 +450,38 @@ server.tool("scrubline_unit_failed", {
   return text(r);
 });
 
+server.tool("scrubline_export", {
+  title: "Export the final video",
+  description: "Render one committed version of the project to a final .mp4 on this machine: the commit's files with the studio edits baked in (tools/bake.py), at the project's own size and frame rate, H.264 High / CRF 17 / slow, AAC 320 kbit/s, +faststart. " +
+    "Runs `npx hyperframes lint` first and returns readable errors. Exports are cached by commit + format + settings, so a second export of the same version is instant. " +
+    "Offer it when a round is approved (or the user asks for the video). Default: the session branch's last commit, the first format; format \"all\" exports every format. Uncommitted changes aren't in an export: checkpoint first. " +
+    "In local mode the result has a download link that opens on this computer; in github mode the file stays in this cloud session, so point the user at Export in the hosted studio (it renders on their GitHub Actions and downloads in their browser).",
+  properties: { format: { type: "string", description: "Format id from scrubline_project (e.g. landscape, vertical), or \"all\"" },
+    sha: { type: "string", description: "Commit to export (default: the session branch's last commit)" },
+    round: { type: "string", description: "Round or version name for the file name (default: the branch's)" } },
+}, async ({ format, sha, round }) => {
+  const s = need();
+  const st = await call("exports");
+  const started = await call("exports", { method: "POST", body: JSON.stringify({ format: format || null, sha: sha || null, round: round || null, by: "claude" }) });
+  const ex = s.studio ? await s.studio.exports() : null;
+  const results = [];
+  for (const j0 of started.exports) {
+    let j = j0; const t0 = Date.now();
+    while (!["ready", "failed", "cancelled"].includes(j.state)) {
+      if (Date.now() - t0 > 45 * 60000) throw new Error(`Export ${j.id} is still running after 45 minutes.`);
+      await new Promise((r) => setTimeout(r, 1000));
+      j = await call("exports/" + j.id);
+    }
+    if (j.state !== "ready") throw new Error(`${j.error ? j.error.message : "The export " + j.state + "."}${j.log ? "\n\nLast lines of the log:\n" + j.log.split("\n").slice(-25).join("\n") : ""}`);
+    const f = ex && ex.file(j.id);
+    results.push({ file: f ? f.path : null, name: j.name, sha: j.sha, format: j.format, bytes: j.bytes, probe: j.probe, seconds: j.seconds ?? null,
+      ...(j.draft ? { draft: "Draft quality: linked footage used preview copies" } : {}),
+      download: GH() ? null : `${s.origin}/api/exports/${j.id}.mp4${s.token ? "?k=" + s.token : ""}` });
+  }
+  return text({ exports: results, ...(st.uncommitted && !sha ? { note: `${st.uncommitted} uncommitted change(s) in the project aren't in this export (it renders the last commit). Checkpoint first if they should be.` } : {}),
+    ...(GH() ? { hosted: "This file is in the cloud session. For the user's own download, they press Export in the hosted studio: it renders on their GitHub Actions." } : {}) });
+});
+
 server.tool("scrubline_close", {
   title: "End the session",
   description: "Stop the studio (the link stops working). The branch and its commits stay as they are.",
@@ -458,7 +493,7 @@ server.tool("scrubline_close", {
 
 server.tool("scrubline_project", {
   title: "Project and scenes",
-  description: "The video project open in Scrubline: each format (e.g. 16:9, 9:16) with its size, length and scenes (id, start, duration, source file). Use it to map a timecode to the scene file to edit.",
+  description: "The video project open in Scrubline: each format (e.g. 16:9, 9:16) with its size, length and scenes (id, start, duration, source file). Use it to map a timecode to the scene file to edit. Times are the source's: reviewers' scene edits (deleted, longer or shorter scenes, which ripple the later ones) are in scrubline_overrides under scenes, per format, and the studio and the render apply them.",
   annotations: { readOnlyHint: true },
 }, async () => {
   need(); await syncIn();
@@ -503,20 +538,48 @@ server.tool("scrubline_reply", {
 
 server.tool("scrubline_overrides", {
   title: "Studio edits",
-  description: "Text, colour and brand-token edits the user made in the studio (overrides.json). They show live in the studio and the generators apply them at build time. Fold them into the source when you next edit, or leave them as overrides.",
+  description: "The hand edits reviewers made in the studio (overrides.json): text, styles, brand tokens, timing and length, audio, and, per format (the format id first), layout moves/resizes/rotations (transform), text boxes (box), hidden items (hidden), on-screen time (trim) and scene lengths (scenes). They show live in the studio, and tools/overrides.py (bake, generators) applies them to renders. Read them before you change an element: never undo a reviewer's hand edit unless a comment asks. To make one permanent, move it into the scene HTML and delete the override in the same commit.",
   annotations: { readOnlyHint: true },
 }, async () => { need(); await syncIn(); return text(await call("overrides")); });
 
 server.tool("scrubline_set_override", {
   title: "Set a studio edit",
-  description: "Set or clear one override. kind=text: element id -> new text. kind=color: element id -> CSS colour. kind=token: CSS custom property (e.g. --brand-accent) -> value. kind=timing: '<scene>:<element id>' -> seconds to shift every animation of that layer (negative = earlier). kind=length: '<scene>:<element id>' -> the layer's new length in seconds (its animations scale to fit). kind=audio: the music's path (e.g. assets/audio/music.mp3) or '<scene>:<audio id>' -> JSON like {\"gainDb\":-3,\"fadeOut\":0.6,\"muted\":false,\"offset\":0}. Omit value to clear. The studio updates live; re-run the generator to bake it into renders.",
-  properties: { kind: { type: "string", enum: ["text", "color", "token", "timing", "length", "audio"] }, key: { type: "string" }, value: { type: "string" } },
+  description: "Set or clear one override. kind=text: element id -> new text. kind=color: element id -> CSS colour. kind=style: element id -> JSON of style properties to set (null clears one), strings in CSS units: {\"fontFamily\":\"\\\"Instrument Serif\\\"\",\"fontSize\":\"96px\",\"fontWeight\":\"700\",\"fontStyle\":\"italic\",\"letterSpacing\":\"2px\",\"lineHeight\":\"110px\",\"textAlign\":\"center\",\"textTransform\":\"uppercase\",\"color\":\"#fff\"}; omit value to clear them all. Per format (pass format, default the first): kind=transform: '<scene>:<element id>' -> JSON {\"x\":0,\"y\":-48,\"scale\":0.85,\"rotate\":0} (video pixels, degrees; scaleX/scaleY instead of scale), a fixed offset for the element's whole life in the scene on top of its animation. kind=hidden: '<scene>:<element id>' -> \"true\" hides it for the whole scene (omit value to show it again). kind=box: '<scene>:<element id>' -> JSON {\"width\":1180,\"fontScale\":1.15}, a text box (width in video px, the text rewraps; type size times its own). kind=scene: '<scene id>' -> JSON {\"duration\":5.6} (later scenes ripple; add \"holdExit\":true to keep its exit animation at the new end) or {\"removed\":true}. kind=trim: '<scene>:<element id>' -> JSON {\"in\":0.4,\"out\":2.6}: how long it's on screen, in scene seconds (its entrance starts at in, its exit ends at out; with no exit it's hidden from out, \"fade\":0.2 to fade). kind=token: CSS custom property (e.g. --brand-accent) -> value. kind=timing: '<scene>:<element id>' -> seconds to shift every animation of that layer (negative = earlier). kind=length: '<scene>:<element id>' -> the layer's new length in seconds (its animations scale to fit). kind=audio: the music's path (e.g. assets/audio/music.mp3) or '<scene>:<audio id>' -> JSON like {\"gainDb\":-3,\"fadeOut\":0.6,\"muted\":false,\"offset\":0}. Omit value to clear. The studio updates live; re-run the generator to bake it into renders.",
+  properties: { kind: { type: "string", enum: ["text", "color", "style", "token", "timing", "length", "audio", "transform", "hidden", "box", "scene", "trim"] }, key: { type: "string" }, value: { type: "string" },
+                format: { type: "string", description: "For transform, hidden, box, scene and trim: the format id from scrubline_project (default: the first)" } },
   required: ["kind", "key"],
-}, async ({ kind, key, value }) => {
+}, async ({ kind, key, value, format }) => {
   need(); await syncIn(true);
   const o = await call("overrides");
+  if (["transform", "hidden", "box", "scene", "trim"].includes(kind)) {
+    const p = await call("project"), f = format ? p.formats.find((x) => x.id === format) : p.formats[0];
+    if (!f) throw new Error(`no format ${format}; formats: ${p.formats.map((x) => x.id).join(", ")}`);
+    if (kind === "scene" ? !f.scenes.some((sc) => sc.cid === key) : !/^[\w-]+:[^:\s]+$/.test(key)) throw new Error(kind === "scene" ? `key must be a scene id of ${f.id}: ${f.scenes.map((sc) => sc.cid).join(", ")}` : "key must be '<scene>:<element id>'");
+    const clear = value == null || value === "";
+    const PROPS = { transform: { x: "number", y: "number", scale: "number", scaleX: "number", scaleY: "number", rotate: "number" }, box: { width: "number", fontScale: "number" },
+                    scene: { duration: "number", removed: "boolean", holdExit: "boolean" }, trim: { in: "number", out: "number", fade: "number" } };
+    if (kind === "hidden") setEdit(o, { bucket: "hidden", format: f.id, key }, clear || value === "false" ? undefined : true);
+    else {
+      let v; if (!clear) { try { v = JSON.parse(value); } catch { throw new Error(`${kind} value must be JSON, e.g. ${kind === "transform" ? '{"x":0,"y":-48,"scale":0.85}' : kind === "box" ? '{"width":1180}' : '{"duration":5.6}'}`); }
+        if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(kind + " value must be an object");
+        for (const [k, x] of Object.entries(v)) if (typeof x !== PROPS[kind][k] || (typeof x === "number" && !isFinite(x))) throw new Error(`bad ${kind} property ${k}: use ${Object.entries(PROPS[kind]).map(([a, t]) => a + " (" + t + ")").join(", ")}`); }
+      setEdit(o, { bucket: kind === "scene" ? "scenes" : kind, format: f.id, key }, clear ? undefined : v);
+    }
+    await call("overrides", { method: "PUT", body: JSON.stringify(o) });
+    await publish(OVERRIDES_FILE(), `Scrubline: ${clear ? "clear" : "set"} ${kind} override ${f.id} ${key}`);
+    return text(o);
+  }
   const bucket = kind === "text" ? (o.text ||= {}) : kind === "token" ? (o.tokens ||= {}) : kind === "timing" ? (o.timing ||= {}) : kind === "length" ? (o.duration ||= {}) : kind === "audio" ? (o.audio ||= {}) : (o.styles ||= {});
-  if (value == null || value === "") delete bucket[key];
+  const STYLE_KEYS = ["color", "fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "lineHeight", "textAlign", "textTransform"];
+  if (kind === "color" && (value == null || value === "")) { const v = { ...(bucket[key] || {}) }; delete v.color; if (Object.keys(v).length) bucket[key] = v; else delete bucket[key]; }
+  else if (kind === "style" && value != null && value !== "") {
+    let v; try { v = JSON.parse(value); } catch { throw new Error('style value must be JSON, e.g. {"fontSize":"96px","y":"-40px"}'); }
+    if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("style value must be an object");
+    const out = { ...(bucket[key] || {}) };
+    for (const [k, x] of Object.entries(v)) { if (!STYLE_KEYS.includes(k)) throw new Error(`unknown style property ${k}; use ${STYLE_KEYS.join(", ")}`); if (x == null || x === "") delete out[k]; else out[k] = String(x); }
+    if (Object.keys(out).length) bucket[key] = out; else delete bucket[key];
+  }
+  else if (value == null || value === "") delete bucket[key];
   else if (kind === "length") { const v = parseFloat(value); if (!(v > 0)) throw new Error("length value must be seconds, e.g. 0.55"); bucket[key] = v; }
   else if (kind === "audio") { let v; try { v = JSON.parse(value); } catch { throw new Error('audio value must be JSON, e.g. {"gainDb":-3,"fadeOut":0.6}'); } if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("audio value must be an object"); bucket[key] = v; }
   else if (kind === "color") bucket[key] = { ...(bucket[key] || {}), color: value };

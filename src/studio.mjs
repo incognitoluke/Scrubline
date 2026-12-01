@@ -12,6 +12,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as G from "./git.mjs";
 import { nextN, numbered, STATUSES } from "./merge-core.js";
+import { createExports } from "./exports.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const UI = path.join(HERE, "..", "public");
@@ -156,7 +157,9 @@ export async function createStudio({ project, repo = null, base = null, host = "
       if (k !== gitKey) { gitKey = k; gitState = s; broadcast({ type: "git", git: s }); }
     } catch (e) { log("git: " + e.message); } finally { polling = false; }
   }
-  const gitTimer = repo ? setInterval(pollGit, 2000) : null;            // commits, branch switches and pushes don't touch the project files
+  const gitTimer = repo ? setInterval(pollGit, 2000) : null;
+  // ---- exports: a committed version -> a final .mp4, rendered here (src/exports.mjs); progress over the event stream
+  const exportsP = createExports({ project: PROJECT, repo, broadcast: (ev) => broadcast(ev), log }).catch((e) => { log("exports: " + e.message); return null; });            // commits, branch switches and pushes don't touch the project files
   const ping = setInterval(() => { for (const c of clients) c.write(": ping\n\n"); }, 25000);
   if (repo) await pollGit();
 
@@ -224,7 +227,7 @@ export async function createStudio({ project, repo = null, base = null, host = "
       if (p === "/api/assets") return send(res, 200, assets());
       if (p === "/api/overrides" && req.method === "GET") return send(res, 200, readJSON(OVERRIDES, { text: {}, styles: {}, tokens: {}, timing: {} }));
       if (p === "/api/overrides" && req.method === "PUT") { const v = await body(req); const o = { text: v.text || {}, styles: v.styles || {}, tokens: v.tokens || {}, timing: v.timing || {} };
-        for (const k of ["duration", "audio"]) if (v[k] && typeof v[k] === "object" && Object.keys(v[k]).length) o[k] = v[k];   // newer buckets: only when used
+        for (const k of ["duration", "audio", "transform", "box", "hidden", "trim", "scenes"]) if (v[k] && typeof v[k] === "object" && !Array.isArray(v[k]) && Object.keys(v[k]).length) o[k] = v[k];   // newer buckets: only when used
         writeJSON(OVERRIDES, o); return send(res, 200, { ok: true }); }
       if (p === "/api/comments" && req.method === "GET") return send(res, 200, readJSON(COMMENTS, []));
       if (p === "/api/work" && req.method === "GET") return send(res, 200, readJSON(WORK, null));   // Claude's work units (written by the MCP server)
@@ -253,6 +256,28 @@ export async function createStudio({ project, repo = null, base = null, host = "
         }
         numbered(list); writeJSON(COMMENTS, list); return send(res, 200, c);
       }
+      if (p === "/api/exports" || p.startsWith("/api/exports/")) {
+        const ex = await exportsP; if (!ex) return send(res, 503, { error: "Exports aren't available here." });
+        if (p === "/api/exports" && req.method === "GET") {
+          const dirty = repo ? ((gitState && gitState.changes) || []).length : 0;
+          return send(res, 200, { exports: ex.list(), formats: formats().map((f) => ({ id: f.id, width: f.width, height: f.height, duration: f.duration })), head: gitState && gitState.head ? gitState.head.sha : null, uncommitted: dirty, engine: "local" });
+        }
+        if (p === "/api/exports" && req.method === "POST") {
+          const v = await body(req);
+          const fmts = v.format === "all" ? formats().map((f) => f.id) : [v.format || null];
+          const out = [];
+          for (const f of fmts) out.push(await ex.start({ sha: typeof v.sha === "string" ? v.sha : null, format: f, round: typeof v.round === "string" ? v.round : null, by: typeof v.by === "string" ? v.by.slice(0, 60) : "you" }));
+          return send(res, 200, { exports: out });
+        }
+        const em = p.match(/^\/api\/exports\/([0-9a-f]{16})(\.mp4)?$/);
+        if (!em) return send(res, 404, { error: "no such export" });
+        if (req.method === "DELETE") { const j = ex.cancel(em[1]); return j ? send(res, 200, j) : send(res, 404, { error: "not running" }); }
+        if (!em[2]) { const j = ex.get(em[1]); return j ? send(res, 200, j) : send(res, 404, { error: "no such export" }); }
+        const f = ex.file(em[1]); if (!f) return send(res, 404, { error: "not ready" });
+        const st = fs.statSync(f.path);
+        res.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": st.size, "Content-Disposition": `attachment; filename="${f.name.replace(/[^\w.-]/g, "_")}"`, "Cache-Control": "no-store" });
+        return fs.createReadStream(f.path).pipe(res);
+      }
       if (p === "/api/events") {
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
         res.write(`data: ${JSON.stringify({ type: "hello" })}\n\n`);
@@ -279,6 +304,7 @@ export async function createStudio({ project, repo = null, base = null, host = "
     url: origin + "/studio/" + (TOKEN ? "?k=" + TOKEN : ""),
     git: () => (repo ? G.state(repo, session.base, path.relative(repo, PROJECT)) : null),
     notify: (ev) => broadcast(ev),
-    close: () => new Promise((ok) => { clearInterval(gitTimer); clearInterval(ping); watcher.close(); for (const c of clients) c.end(); server.close(() => ok()); server.closeAllConnections?.(); }),
+    exports: () => exportsP,
+    close: () => new Promise((ok) => { exportsP.then((x) => x && x.close()); clearInterval(gitTimer); clearInterval(ping); watcher.close(); for (const c of clients) c.end(); server.close(() => ok()); server.closeAllConnections?.(); }),
   };
 }

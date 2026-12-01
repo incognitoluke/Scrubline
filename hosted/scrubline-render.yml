@@ -1,0 +1,64 @@
+# Scrubline: render one version of a video to an MP4 (https://github.com/incognitoluke/Scrubline#export).
+# Added by "Set up exports" in the Scrubline studio. It only runs when someone presses Export there (workflow_dispatch),
+# on this repository's own GitHub Actions minutes, and it writes one thing: an MP4 attached to a pre-release on a
+# scrubline-export/<project>/<short sha> tag. Delete this file to turn exports off.
+name: Scrubline render
+run-name: "Scrubline export ${{ inputs.export_id }}"
+on:
+  workflow_dispatch:
+    inputs:
+      sha: { description: "Commit to render (40 hex)", required: true, type: string }
+      project: { description: "Project folder in the repository (empty: the root)", required: false, default: "", type: string }
+      format: { description: "Format id (empty: the project's first)", required: false, default: "", type: string }
+      round: { description: "Round or version name, for the file name", required: false, default: "version", type: string }
+      export_id: { description: "Scrubline's id for this export (finds the run)", required: true, type: string }
+permissions:
+  contents: write
+concurrency:
+  group: scrubline-render-${{ inputs.export_id }}
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SHA: ${{ inputs.sha }}
+      PROJECT: ${{ inputs.project }}
+      FORMAT: ${{ inputs.format }}
+      ROUND: ${{ inputs.round }}
+      ACTOR: ${{ github.actor }}
+    steps:
+      - name: Check the inputs
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be a full commit id"; exit 1; }
+          [[ -z "$PROJECT" || ( "$PROJECT" =~ ^[A-Za-z0-9._/-]+$ && "$PROJECT" != *..* ) ]] || { echo "::error::bad project folder"; exit 1; }
+          [[ -z "$FORMAT" || "$FORMAT" =~ ^[A-Za-z0-9_-]{1,60}$ ]] || { echo "::error::bad format"; exit 1; }
+          [[ "$ROUND" =~ ^[A-Za-z0-9._/-]{0,80}$ ]] || { echo "::error::bad round"; exit 1; }
+      - name: Check out the version
+        uses: actions/checkout@v4
+        with: { ref: "${{ inputs.sha }}", path: repo, lfs: true, persist-credentials: false }
+      - name: Get Scrubline's export tools
+        uses: actions/checkout@v4
+        with: { repository: incognitoluke/Scrubline, ref: "__SCRUBLINE_REF__", path: .scrubline-tools, persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Install ffmpeg and Chrome
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          npx --yes hyperframes@0.9.104 browser ensure
+      - name: Render
+        run: |
+          name="$(basename "${PROJECT:-${GITHUB_REPOSITORY#*/}}")"
+          node .scrubline-tools/tools/export.mjs --project "repo/$PROJECT" ${FORMAT:+--format "$FORMAT"} --out-dir out \
+            --name-project "$name" --round "${ROUND##*/}" --short "${SHA:0:7}" | tee export.log
+          ls out/*.mp4 > /dev/null
+      - name: Upload
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          file="$(ls out/*.mp4 | head -n1)"
+          name="$(basename "${PROJECT:-${GITHUB_REPOSITORY#*/}}" | tr 'A-Z' 'a-z' | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g' | cut -c1-40)"
+          tag="scrubline-export/${name:-video}/${SHA:0:7}"
+          gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --prerelease --target "$SHA" \
+            --title "Scrubline export: ${name} ${SHA:0:7}" --notes "Rendered by Scrubline from ${SHA} (${PROJECT:-the repository root})." \
+            || gh release view "$tag" > /dev/null   # another format's run made it meanwhile
+          gh release upload "$tag" "${file}#Started by @${ACTOR}" --clobber
+          echo "Uploaded $(basename "$file") to $tag" >> "$GITHUB_STEP_SUMMARY"
