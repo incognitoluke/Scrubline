@@ -224,11 +224,11 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
 .d-sechead { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .d-recent { margin-top: 40px; }
 .d-recent .d-sechead { margin-bottom: 12px; }
-.d-recent ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); border-top: 1px solid var(--sl-line-strong); border-bottom: 1px solid var(--sl-line-hair); }
-.d-recent li { border-right: 1px solid var(--sl-line-hair); }
-.d-recent li:last-child { border-right: 0; }
-.d-recent a { display: grid; grid-template-columns: 112px 1fr; gap: 14px; padding: 16px 16px 16px 0; text-decoration: none; color: inherit; align-items: center; min-height: 44px; }
-.d-recent li + li a { padding-left: 16px; }
+/* columns that wrap: each card has its own rule under it, no dividers or padding that assume one row (a fifth card on a
+   second row would be indented, the last of the first row ruled to the edge) */
+.d-recent ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); column-gap: 32px; border-top: 1px solid var(--sl-line-strong); }
+.d-recent li { min-width: 0; border-bottom: 1px solid var(--sl-line-hair); }
+.d-recent a { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 14px; padding: 16px 0; text-decoration: none; color: inherit; align-items: center; min-height: 44px; }
 .d-recent a:hover b { text-decoration: underline; text-decoration-color: var(--sl-line-strong); text-underline-offset: 3px; }
 .d-recent__text { display: grid; gap: 4px; min-width: 0; }
 .d-recent__text > * { overflow-wrap: anywhere; }
@@ -365,9 +365,6 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
   .d .t-display-l { font-size: 32px; } .d .t-display-xl { font-size: 44px; } .d .t-display-m { font-size: 26px; }
   .d-hello .sl-search { flex-basis: 100%; }
   .d-recent ul { grid-template-columns: 1fr; }
-  .d-recent li { border-right: 0; border-bottom: 1px solid var(--sl-line-hair); }
-  .d-recent li:last-child { border-bottom: 0; }
-  .d-recent li + li a { padding-left: 0; }
   .d-recent a { padding: 12px 0; }
   .d .sl-prow, .d .sl-thead { grid-template-columns: minmax(0,1fr); gap: 4px; }
   .d .sl-prow { min-height: 56px; padding: 10px 0; }
