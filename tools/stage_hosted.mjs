@@ -32,6 +32,10 @@ const config = `window.SCRUBLINE_HOSTED = Object.freeze(${JSON.stringify({ pairs
 put("index.html", read("hosted", "broker.html"));
 copy("hosted/broker.js", "broker.js"); copy("hosted/dashboard.js", "dashboard.js"); copy("src/merge-core.js", "merge-core.js"); copy("hosted/broker.css", "broker.css"); copy("hosted/dashboard.css", "dashboard.css"); copy("hosted/auth-scene.js", "auth-scene.js"); put("config.js", config);
 copy("hosted/landing.js", "landing.js"); copy("hosted/landing.css", "landing.css");
+// Export (README "Export"): the shared panel, the Actions engine, and the workflow "Set up exports" commits, pinned to
+// the Scrubline commit this site was built from (so the runner uses the same tools/export.mjs)
+copy("public/export-panel.js", "export-panel.js"); copy("public/export-panel.css", "export-panel.css"); copy("hosted/exports.js", "exports.js");
+put("scrubline-render.yml", read("hosted", "scrubline-render.yml").replace("__SCRUBLINE_REF__", process.env.SCRUBLINE_REF || process.env.VERCEL_GIT_COMMIT_SHA || "main"));
 for (const f of fs.readdirSync(path.join(ROOT, "hosted", "art"))) copy("hosted/art/" + f, "art/" + f);
 put("auth/callback.html", read("hosted", "callback.html")); copy("hosted/callback.js", "auth/callback.js");
 // self-hosted fonts (both origins' CSP allow font-src 'self' only): broker.css and app.css load them from fonts/ beside themselves

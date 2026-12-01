@@ -42,6 +42,10 @@ export const EDITS = {
     "features:feat-p-share": { width: 260, fontScale: 1.1 },                    // a paragraph in a card: rewrapped, larger type
     "outro:outro-url": { fontScale: 1.4 },
   } },
+  trim: { landscape: {
+    "features:feat-chip": { out: 3.9, fade: 0.2 },                              // no exit: hidden (fading) from 3.9 s into the scene
+    "outro:outro-word": { in: 0.3 },                                            // the word's entrance starts earlier
+  } },
   scenes: { landscape: {
     "features": { duration: 4.2 },                                              // shorter: the outro moves up to 6.6 s
     "outro": { duration: 3.8, holdExit: true },                                 // longer, its exit (added below) at the new end
@@ -80,11 +84,13 @@ async function studioFrames(tag) {
 function renderFrames(tag) {
   const dist = path.join(tmp, tag + "-dist"), mp4 = path.join(tmp, tag + ".mp4");
   run("python3", [path.join(ROOT, "tools", "bake.py"), proj, dist]);
+  const baked = tree(dist);                                                   // what the bake wrote (Hyperframes adds its own files when it renders)
   run("npx", ["-y", HF, "render", "--quiet", "-o", mp4, "."], { cwd: dist, timeout: 900000 });
   const out = {};
   for (const t of TIMES) { const f = path.join(tmp, `${tag}-render-${t}.png`); run("ffmpeg", ["-loglevel", "error", "-y", "-ss", String(t), "-i", mp4, "-frames:v", "1", f]); out[t] = fs.existsSync(f) ? rgb(f) : null; }
-  return { out, mp4 };
+  return { out, mp4, baked };
 }
+const tree = (d) => { const out = {}; const walk = (p) => { for (const f of fs.readdirSync(p, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) { const q = path.join(p, f.name); if (f.isDirectory()) walk(q); else out[path.relative(d, q)] = fs.readFileSync(q).toString("base64"); } }; walk(d); return out; };
 const rgb = (png) => run("ffmpeg", ["-loglevel", "error", "-i", png, "-vf", "scale=1920:1080", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
 const meanDiff = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
 
@@ -129,6 +135,15 @@ try {
   assert.ok(Math.abs((m0 - m2) / 1.3 - (u0 - u2)) < 2.5, "the moved element's slide-in isn't its own any more");
   assert.ok(m2 < u2 - 150, "the move didn't apply");
   console.log("animations: a moved, scaled and rotated element still slides in, from its new place ✓");
+
+  // 4. determinism: the same version bakes to the same bytes and renders to the same frames
+  writeOv(EDITS);
+  const { mp4: v1, baked: b1 } = renderFrames("det1"), { mp4: v2, baked: b2 } = renderFrames("det2");
+  assert.ok(Object.keys(b1).length > 5 && JSON.stringify(b1) === JSON.stringify(b2), "two bakes of the same version are byte-identical");
+  const fmd5 = (f) => run("ffmpeg", ["-loglevel", "error", "-i", f, "-map", "0:v", "-f", "framemd5", "-"]).toString().split("\n").filter((l) => /^\d/.test(l)).map((l) => l.split(",").pop().trim());
+  const h1 = fmd5(v1), h2 = fmd5(v2), same = h1.filter((h, i) => h === h2[i]).length;
+  console.log(`determinism: two bakes byte-identical ✓ · two renders: ${same} of ${h1.length} frames identical${fs.readFileSync(v1).equals(fs.readFileSync(v2)) ? ", and the MP4s byte-identical" : ""}`);
+  assert.equal(h1.length, h2.length); assert.equal(same, h1.length, "every frame of the two renders is identical");
   await ctx.close();
   console.log("OK");
 } finally {

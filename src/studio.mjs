@@ -12,6 +12,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as G from "./git.mjs";
 import { nextN, numbered, STATUSES } from "./merge-core.js";
+import { createExports } from "./exports.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const UI = path.join(HERE, "..", "public");
@@ -46,6 +47,18 @@ export function assetList(files, sizeOf, scenes, rootText) {
 }
 
 /** Is this folder a Hyperframes project root (an index.html with the main composition)? */
+/**
+ * Does a root composition (index.html) draw anything itself, beyond its music, scene mounts and scripts? Projects that
+ * put their photos, captions and main timeline straight in `main` get them as a whole-film scene in the studio.
+ */
+export function rootHasLayers(html) {
+  const body = (String(html).match(/<body[^>]*>([\s\S]*)<\/body>/i) || [, String(html)])[1]
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(script|style|template|audio|noscript)\b[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<audio\b[^>]*>/gi, "")
+    .replace(/<([a-z][\w-]*)\b[^>]*data-composition-src=[^>]*>\s*<\/\1\s*>/gi, "");
+  return (body.match(/<[a-z][\w-]*\b[^>]*>/gi) || []).some((t) => !/data-composition-id="main"/.test(t));
+}
 export const isProject = (dir) => { try { return /data-composition-id="main"/.test(fs.readFileSync(path.join(dir, "index.html"), "utf8")); } catch { return false; } };
 
 /** Hyperframes projects inside a repo (up to 3 levels down), as paths relative to the repo root ("" = the root itself). */
@@ -89,7 +102,7 @@ export async function createStudio({ project, repo = null, base = null, host = "
       const scenes = [...h.matchAll(/data-composition-id="([\w-]+)" data-composition-src="([^"]+)" data-start="([\d.]+)" data-duration="([\d.]+)"/g)]
         .map((s) => ({ cid: s[1], src: s[2], start: +s[3], dur: +s[4] }));
       const w = +m[2], hgt = +m[3];
-      out.push({ id: b ? b.replace(/\/$/, "") : (w >= hgt ? "landscape" : "portrait"), base: b, width: w, height: hgt, duration: +m[1], scenes });
+      out.push({ id: b ? b.replace(/\/$/, "") : (w >= hgt ? "landscape" : "portrait"), base: b, width: w, height: hgt, duration: +m[1], scenes, rootLayers: rootHasLayers(h) });
     }
     return out;
   }
@@ -144,7 +157,9 @@ export async function createStudio({ project, repo = null, base = null, host = "
       if (k !== gitKey) { gitKey = k; gitState = s; broadcast({ type: "git", git: s }); }
     } catch (e) { log("git: " + e.message); } finally { polling = false; }
   }
-  const gitTimer = repo ? setInterval(pollGit, 2000) : null;            // commits, branch switches and pushes don't touch the project files
+  const gitTimer = repo ? setInterval(pollGit, 2000) : null;
+  // ---- exports: a committed version -> a final .mp4, rendered here (src/exports.mjs); progress over the event stream
+  const exportsP = createExports({ project: PROJECT, repo, broadcast: (ev) => broadcast(ev), log }).catch((e) => { log("exports: " + e.message); return null; });            // commits, branch switches and pushes don't touch the project files
   const ping = setInterval(() => { for (const c of clients) c.write(": ping\n\n"); }, 25000);
   if (repo) await pollGit();
 
@@ -241,6 +256,28 @@ export async function createStudio({ project, repo = null, base = null, host = "
         }
         numbered(list); writeJSON(COMMENTS, list); return send(res, 200, c);
       }
+      if (p === "/api/exports" || p.startsWith("/api/exports/")) {
+        const ex = await exportsP; if (!ex) return send(res, 503, { error: "Exports aren't available here." });
+        if (p === "/api/exports" && req.method === "GET") {
+          const dirty = repo ? ((gitState && gitState.changes) || []).length : 0;
+          return send(res, 200, { exports: ex.list(), formats: formats().map((f) => ({ id: f.id, width: f.width, height: f.height, duration: f.duration })), head: gitState && gitState.head ? gitState.head.sha : null, uncommitted: dirty, engine: "local" });
+        }
+        if (p === "/api/exports" && req.method === "POST") {
+          const v = await body(req);
+          const fmts = v.format === "all" ? formats().map((f) => f.id) : [v.format || null];
+          const out = [];
+          for (const f of fmts) out.push(await ex.start({ sha: typeof v.sha === "string" ? v.sha : null, format: f, round: typeof v.round === "string" ? v.round : null, by: typeof v.by === "string" ? v.by.slice(0, 60) : "you" }));
+          return send(res, 200, { exports: out });
+        }
+        const em = p.match(/^\/api\/exports\/([0-9a-f]{16})(\.mp4)?$/);
+        if (!em) return send(res, 404, { error: "no such export" });
+        if (req.method === "DELETE") { const j = ex.cancel(em[1]); return j ? send(res, 200, j) : send(res, 404, { error: "not running" }); }
+        if (!em[2]) { const j = ex.get(em[1]); return j ? send(res, 200, j) : send(res, 404, { error: "no such export" }); }
+        const f = ex.file(em[1]); if (!f) return send(res, 404, { error: "not ready" });
+        const st = fs.statSync(f.path);
+        res.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": st.size, "Content-Disposition": `attachment; filename="${f.name.replace(/[^\w.-]/g, "_")}"`, "Cache-Control": "no-store" });
+        return fs.createReadStream(f.path).pipe(res);
+      }
       if (p === "/api/events") {
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
         res.write(`data: ${JSON.stringify({ type: "hello" })}\n\n`);
@@ -267,6 +304,7 @@ export async function createStudio({ project, repo = null, base = null, host = "
     url: origin + "/studio/" + (TOKEN ? "?k=" + TOKEN : ""),
     git: () => (repo ? G.state(repo, session.base, path.relative(repo, PROJECT)) : null),
     notify: (ev) => broadcast(ev),
-    close: () => new Promise((ok) => { clearInterval(gitTimer); clearInterval(ping); watcher.close(); for (const c of clients) c.end(); server.close(() => ok()); server.closeAllConnections?.(); }),
+    exports: () => exportsP,
+    close: () => new Promise((ok) => { exportsP.then((x) => x && x.close()); clearInterval(gitTimer); clearInterval(ping); watcher.close(); for (const c of clients) c.end(); server.close(() => ok()); server.closeAllConnections?.(); }),
   };
 }

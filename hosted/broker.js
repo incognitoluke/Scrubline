@@ -421,12 +421,21 @@
     }
     return { ...(await closeRound(f.D)), merged: true };
   }
+  // ---------------------------------------------------------------- Export (hosted/exports.js): the panel on this origin, rendering on the repo's own Actions
+  let exportsX = null;
+  function openExport(v = {}) {
+    if (!window.ScrublineBrokerExports || !window.ScrublineExportPanel) return toast("Export didn't load. Reload the page.");
+    exportsX ||= window.ScrublineBrokerExports.create({ OWNER, NAME, R, gh, ghJSON, esc, enc, G, LOCAL, b64, tree, project: () => PROJECT, branch: () => BRANCH,
+      authKind: () => (auth.get() || {}).kind || "pat", pending: () => (draft ? pendingCount() : 0), flush: () => flush("export"), headNow: async () => (await headSha()).sha });
+    exportsX.open(v);
+  }
   function roundClosed() {
     G.closed = true; G.head = null; recent.drop(`${OWNER}/${NAME}`, BRANCH);
     const main = $("b-main"), home = dashboardLink(), repoHome = home + `#repo=${encodeURIComponent(OWNER + "/" + NAME)}`;
     main.innerHTML = `<div class="b-note b-closed"><span class="b-status b-status--resolved">${svg("check")}Round closed</span><h1>This review round is approved and closed.</h1>
       <p>Everything in it is now in the main version${G.defaultBranch ? ` (<code>${esc(G.defaultBranch)}</code>)` : ""}, and the round’s branch <code>${esc(BRANCH)}</code> was deleted.</p>
-      <p class="b-row"><a class="b-btn b-primary" href="${esc(repoHome)}">See the video’s versions</a><a class="b-btn" href="${esc(home)}">Go to Home</a></p></div>`;
+      <p class="b-row"><button class="b-btn b-primary" type="button" id="b-export-final">${svg("download")}Export final video</button><a class="b-btn" href="${esc(repoHome)}">See the video’s versions</a><a class="b-btn" href="${esc(home)}">Go to Home</a></p></div>`;
+    $("b-export-final").addEventListener("click", () => openExport({ round: BRANCH.replace(/^scrubline\//, "") }));
     G.frame = null; renderBar(); renderLive(); renderSave();
   }
   async function finishRound() {
@@ -539,6 +548,10 @@
       if (!canFinish()) throw err(isRound() ? "Sign in with write access to finish this round." : "This isn't a review round.", 403);
       finishRound(); return { ok: true };
     },
+    "export.open": async (v) => {                                         // "Export MP4": only opens the broker's own Export panel (a version and a label to show)
+      const sha = v.sha == null ? null : hex(v.sha, "sha"), label = v.label == null ? null : str(v.label, 120, "label");
+      openExport({ sha, label }); return { ok: true };
+    },
     "overrides.put": async ({ value }) => {                                 // held, not committed (see "Studio edits" above)
       const o = overridesValue(value);
       if (!(await token())) { openMenu(); throw err("Sign in (top right) to save edits.", 401); }
@@ -597,7 +610,8 @@
     lock: '<rect x="5" y="11" width="14" height="9"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
     alert: '<path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17.2v.3"/>', sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
     moon: '<path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z"/>', code: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/>',
-    link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>' };
+    link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+    download: '<path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/>' };
   const svg = (n) => `<svg class="b-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ""}</svg>`;
 
   // ---------------------------------------------------------------- theme: the studio's dark / light, on both origins
@@ -640,7 +654,7 @@
     $("b-project").setAttribute("href", dashboardLink() + `#repo=${encodeURIComponent(OWNER + "/" + NAME)}`);
     $("b-project").title = studio ? `Other projects in ${OWNER}/${NAME}` : "";
     $("b-repo").innerHTML = "";
-    $("b-details").innerHTML = `${svg("code")}Details`; $("b-share").innerHTML = `${svg("link")}Share`;
+    $("b-details").innerHTML = `${svg("code")}Details`; $("b-export").innerHTML = `${svg("download")}Export`; $("b-export").hidden = !studio || G.closed; $("b-share").innerHTML = `${svg("link")}Share`;
     theme.apply(); renderRound();
     const acct = $("b-account");
     acct.replaceChildren();
@@ -774,6 +788,7 @@
     $("b-theme").addEventListener("click", theme.toggle);
     $("b-details").addEventListener("click", () => tell({ event: "details" }));
     $("b-share").addEventListener("click", share);
+    $("b-export").addEventListener("click", () => openExport({}));
     $("b-round").addEventListener("click", (e) => { e.stopPropagation(); const m = $("b-round-menu"); m.hidden = !m.hidden; $("b-round").setAttribute("aria-expanded", String(!m.hidden)); });
     $("b-round-menu").addEventListener("click", (e) => { const b = e.target.closest("[data-round]"); if (!b) return; $("b-round-menu").hidden = true; tell({ event: "versions", round: +b.dataset.round }); });
     document.addEventListener("click", (e) => { if (!e.target.closest(".b-menuwrap")) $("b-round-menu").hidden = true; });

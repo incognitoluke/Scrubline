@@ -52,12 +52,19 @@ What changed, unit by unit (the studio already shows it), and which comments sti
 the fixed ones waiting for them to check and resolve. Only pass `resolve: true` in a reply when the user asked you to
 close a comment yourself.
 
+When every comment is resolved, or the user says the round is approved, offer the final file: in local mode
+`scrubline_export` renders the latest commit to an MP4 with the studio edits baked in (it lints first and returns the
+file, its checks and a download link; uncommitted work isn't in it, so checkpoint leftovers first). In github mode the
+export runs on the repository's own GitHub Actions from the studio: point the user to **Export final video** after
+**Approve and close this round**, or **Export MP4** in the studio bar.
+
 In github mode (cloud sessions; `scrubline_status` says `mode`), the comments come from GitHub: each tool pulls the
 branch first, and each unit is pushed when it's done, so the hosted studio shows it within seconds.
 
 Studio edits the user made by hand are in `scrubline_overrides`: text, colours and fonts, retiming, sound, and per
-format (the format id first) the layout: items moved, resized or rotated on the frame (`transform`) and hidden ones
-(`hidden`). Read them before you change an element, and never undo a reviewer's hand edit unless a comment asks. To make
+format (the format id first) the layout and the timeline: items moved, resized or rotated on the frame (`transform`),
+text boxes (`box`), hidden items (`hidden`), how long items stay on screen (`trim`), and scene lengths or deleted scenes
+(`scenes`). Read them before you change an element, and never undo a reviewer's hand edit unless a comment asks. To make
 one permanent, move it into the scene HTML and delete the override (`scrubline_set_override` with no value) in the same
 commit, so nothing applies twice. If you rename or remove an element an override points at, the studio lists that edit
 as "No longer applies"; say so in your reply. Edits the reviewer hasn't saved yet stay in their browser and are merged

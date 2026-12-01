@@ -15,6 +15,14 @@
 //   (POST/GET /pulls, GET /pulls/{n}, PUT /pulls/{n}/merge, a real merge commit, or 405 when it doesn't merge cleanly) and
 //   POST /merges. gh.setNoPulls(true): pull-request calls answer 403, as for a GitHub App without "Pull requests" access.
 //   gh.pulls lists the pull requests made.
+//   Exports (GitHub Actions): GET /actions/workflows/{file}, /actions/workflows (list), POST …/{file}/dispatches (a run
+//   named by the workflow's run-name, "Scrubline export <export_id>"), GET …/{file}/runs, /actions/runs/{id}, …/jobs
+//   (steps that move on by time: set-up, Render, Upload, gh.setRunStep(ms) per step), POST /actions/runs/{id}/cancel.
+//   A successful run makes the pre-release scrubline-export/<project>/<short> with the MP4 as an asset: GET /releases,
+//   GET /releases/assets/{id} (Accept: application/octet-stream) answers 302 to the raw host (gh.setAssetCORS(bool):
+//   whether that answer carries Access-Control-Allow-Origin; GitHub's doesn't), browser_download_url on the raw host too.
+//   gh.setActions("ok" | "noActions" (403 on /actions) | "noWorkflows" (writes to .github/workflows/ refused) | "disabled")
+//   · gh.setProtected(bool) (contents PUTs to the default branch: 409) · gh.setRunFail(stepName|null) · gh.runs · gh.releases
 //
 // Tokens: "ghu_…" (from the OAuth exchange), "github_pat_…" and "test-token" are accepted, all as the login "reviewer".
 // Rate limit: 60 an hour without a token, 5000 with; a 304 doesn't count when authorized (as on GitHub).
@@ -48,7 +56,7 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
     const [msg, an, ad, cd] = git(["log", "-1", "--format=%B%x00%an%x00%aI%x00%cI", sha]).split("\0");
     return { sha, html_url: `${html()}/commit/${sha}`, commit: { message: msg.trim(), author: { name: an, date: ad }, committer: { date: cd } } };
   };
-  const state = { installed: true, private: false, remaining: { anon: 60, auth: 5000 }, reset: Math.floor(Date.now() / 1000) + 3600 };
+  const state = { actions: "ok", step: 400, installed: true, private: false, remaining: { anon: 60, auth: 5000 }, reset: Math.floor(Date.now() / 1000) + 3600 };
   const tokens = new Set(["test-token"]);
   const validToken = (t) => tokens.has(t) || /^github_pat_/.test(t);
   const oauth = { codes: new Map(), exchanges: [], attempts: [], refreshes: [] };
@@ -58,6 +66,40 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
                  "Access-Control-Expose-Headers": "ETag, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, X-RateLimit-Used" };
   const readBody = (req) => new Promise((ok) => { let s = ""; req.on("data", (c) => (s += c)); req.on("end", () => ok(s)); });
   const blobAt = (ref, file) => { const sha = resolve(ref); return sha && tryGit(["rev-parse", "--verify", "--quiet", `${sha}:${file}`]); };
+  let rawSrv = null;
+  const runs = [], releases = [];                                           // Actions runs and releases (exports)
+  const WFP = ".github/workflows/scrubline-render.yml";
+  const xslug = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+  const STEPS = ["Set up job", "Check the inputs", "Check out the version", "Get Scrubline's export tools", "Install ffmpeg and Chrome", "Render", "Upload"];
+  const runNow = (r) => {                                                   // where a run is now, by time since dispatch
+    if (r.status === "completed") return r;
+    const i = Math.floor((Date.now() - r.t0) / state.step) - 1;            // one step of "queued" first
+    if (i < 0) return r;
+    r.status = "in_progress"; r.run_started_at ||= new Date().toISOString();
+    const fail = state.runFail && STEPS.indexOf(state.runFail);
+    if (fail != null && fail >= 0 && i > fail) { r.status = "completed"; r.conclusion = "failure"; r.failedAt = fail; return r; }
+    if (i >= STEPS.length) {
+      r.status = "completed"; r.conclusion = "success";
+      const tag = `scrubline-export/${xslug(r.inputs.project ? r.inputs.project.split("/").pop() : r.repo) || "video"}/${r.inputs.sha.slice(0, 7)}`;
+      let rel = releases.find((x) => x.repo === r.repo && x.tag_name === tag);
+      if (!rel) { rel = { id: 100 + releases.length, repo: r.repo, tag_name: tag, target_commitish: r.inputs.sha, prerelease: true, assets: [] }; releases.push(rel); }
+      const nm = `${xslug(r.inputs.project ? r.inputs.project.split("/").pop() : r.repo)}-${xslug(r.inputs.format)}-${xslug(r.inputs.round.split("/").pop()) || "version"}-${r.inputs.sha.slice(0, 7)}.mp4`;
+      const body = Buffer.from(`FAKE-MP4 ${r.inputs.sha} ${r.inputs.format} ${r.inputs.export_id}`);
+      rel.assets = rel.assets.filter((a) => a.name !== nm);
+      const id = 5000 + releases.reduce((n, x) => n + x.assets.length, 0) + runs.length;
+      rel.assets.push({ id, name: nm, size: body.length, label: `Started by @${r.actor}`, state: "uploaded", created_at: new Date().toISOString(), updated_at: new Date().toISOString(), body, tag });
+    }
+    return r;
+  };
+  const runJSON = (r) => ({ id: r.id, name: "Scrubline render", display_title: `Scrubline export ${r.inputs.export_id}`, event: "workflow_dispatch", status: r.status, conclusion: r.conclusion || null,
+    html_url: `https://github.com/${owner}/${r.repo}/actions/runs/${r.id}`, created_at: r.created_at, run_started_at: r.run_started_at || null, updated_at: new Date().toISOString() });
+  const jobsJSON = (r) => { const i = r.status === "completed" ? (r.failedAt ?? STEPS.length) : Math.floor((Date.now() - r.t0) / state.step) - 1;
+    return { total_count: 1, jobs: [{ id: r.id * 10, status: r.status, conclusion: r.conclusion || null, steps: STEPS.map((name, k) => ({ name, number: k + 1,
+      status: k < i || (r.status === "completed" && k <= i) ? "completed" : k === i && r.status !== "completed" ? "in_progress" : "queued",
+      conclusion: r.failedAt === k ? "failure" : k < i ? "success" : r.conclusion === "cancelled" && k === i ? "cancelled" : null })) }] }; };
+  const assetJSON = (a) => { const { body, tag, ...x } = a; return { ...x, browser_download_url: `${rawBase()}/_release-download/${owner}/${name}/${tag}/${a.name}`, url: `${apiBase()}/repos/${owner}/${name}/releases/assets/${a.id}` }; };
+  const findAsset = (id) => { for (const r of releases) for (const a of r.assets) if (a.id === id) return a; return null; };
+  const rawBase = () => `http://localhost:${rawSrv.address().port}`, apiBase = () => `http://localhost:${api.address().port}`;
   const pulls = [];                                                        // { number, repo, head, base, title, body, state, merged, merged_at, merge_commit_sha }
   const pullJSON = (pr) => ({ number: pr.number, html_url: `https://github.com/${owner}/${pr.repo}/pull/${pr.number}`, state: pr.state, title: pr.title, body: pr.body,
     merged: pr.merged, merged_at: pr.merged_at, merge_commit_sha: pr.merge_commit_sha, head: { ref: pr.head, label: `${owner}:${pr.head}` }, base: { ref: pr.base } });
@@ -243,6 +285,36 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
         const behind = +git(["rev-list", "--count", `${b}..${a}`]);
         return send(200, { status, ahead_by: commits.length, behind_by: behind, total_commits: commits.length, commits, files });
       }
+      if (p.startsWith("/actions/")) {
+        if (state.actions === "noActions") return send(403, { message: "Resource not accessible by integration" });
+        const has = !!blobAt(defaultBranch, WFP);
+        if (p === "/actions/workflows") return send(200, { total_count: has ? 1 : 0, workflows: has ? [{ id: 1, path: WFP, state: state.actions === "disabled" ? "disabled_manually" : "active" }] : [] });
+        if (p === "/actions/workflows/scrubline-render.yml") return has ? send(200, { id: 1, name: "Scrubline render", path: WFP, state: state.actions === "disabled" ? "disabled_manually" : "active", html_url: `https://github.com/${owner}/${repoName}/actions/workflows/scrubline-render.yml` }) : send(404, { message: "Not Found" });
+        if (p === "/actions/workflows/scrubline-render.yml/dispatches" && req.method === "POST") {
+          if (!authed) return send(401, { message: "Requires authentication" });
+          const v = JSON.parse(await readBody(req)); pin();
+          if (!has || v.ref !== defaultBranch) return send(404, { message: "Not Found" });
+          if (state.actions === "disabled") return send(422, { message: "Actions has been disabled for this repository." });
+          const inputs = v.inputs || {};
+          if (!/^[0-9a-f]{40}$/.test(inputs.sha || "") || !inputs.export_id) return send(422, { message: "Required input missing" });
+          runs.push({ id: 9000 + runs.length, repo: repoName, inputs: { project: "", format: "", round: "version", ...inputs }, actor: "reviewer", status: "queued", t0: Date.now(), created_at: new Date().toISOString() });
+          return send(204, "");
+        }
+        if (p === "/actions/workflows/scrubline-render.yml/runs") return send(200, { total_count: runs.length, workflow_runs: runs.filter((r) => r.repo === repoName).map(runNow).slice().reverse().map(runJSON) });
+        if ((m = p.match(/^\/actions\/runs\/(\d+)(\/jobs|\/cancel)?$/))) {
+          const r = runs.find((x) => x.id === +m[1] && x.repo === repoName); if (!r) return send(404, { message: "Not Found" });
+          runNow(r);
+          if (m[2] === "/cancel") { if (req.method !== "POST") return send(404, { message: "Not Found" }); if (r.status === "completed") return send(409, { message: "Cannot cancel a workflow run that is completed." }); r.status = "completed"; r.conclusion = "cancelled"; r.failedAt = Math.max(0, Math.floor((Date.now() - r.t0) / state.step) - 1); return send(202, {}); }
+          return send(200, m[2] ? jobsJSON(r) : runJSON(r));
+        }
+        return send(404, { message: "Not Found" });
+      }
+      if (p === "/releases") return send(200, page(releases.filter((r) => r.repo === repoName).slice().reverse().map((r) => ({ id: r.id, tag_name: r.tag_name, name: "Scrubline export", target_commitish: r.target_commitish, prerelease: true, assets: r.assets.map(assetJSON) })), url));
+      if ((m = p.match(/^\/releases\/assets\/(\d+)$/))) {
+        const a = findAsset(+m[1]); if (!a) return send(404, { message: "Not Found" });
+        if (!accept.includes("application/octet-stream")) return send(200, assetJSON(a));
+        res.writeHead(302, { ...CORS, Location: `${rawBase()}/_release-assets/${a.id}?sig=test` }); entry.status = 302; return res.end();
+      }
       if ((m = p.match(/^\/contents\/(.+)$/))) {
         const file = m[1];
         if (req.method === "GET") {
@@ -257,6 +329,8 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
           if (state.failWrites) return send(503, { message: "Service unavailable (test)" });
           if (state.refuseWrites) return send(403, { message: "Resource not accessible by integration" });   // the App isn't on the repo: read yes, write no
           const v = JSON.parse(await readBody(req)); pin();
+          if (file.startsWith(".github/workflows/") && state.actions === "noWorkflows") return send(403, { message: `refusing to allow a GitHub App to create or update workflow \`${file}\` without \`workflows\` permission` });
+          if (state.protected && (v.branch || defaultBranch) === defaultBranch) return send(409, { message: "Repository rule violations found\n\nChanges must be made through a pull request." });
           const branch = v.branch || defaultBranch, parent = resolve("refs/heads/" + branch);
           if (!parent) return send(404, { message: "Branch not found" });
           const cur = tryGit(["rev-parse", "--verify", "--quiet", `${parent}:${file}`]);
@@ -285,6 +359,14 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
     const entry = { method: req.method, path: url.pathname, range: req.headers.range || null, auth: !!req.headers.authorization, status: 0 };
     rawRequests.push(entry);
     const done = (code, body, headers = {}) => { entry.status = code; res.writeHead(code, { "Access-Control-Allow-Origin": "*", ...headers }); res.end(body); };
+    if (url.pathname.startsWith("/_release-")) {                        // release-assets.githubusercontent.com and github.com/…/releases/download/…
+      const a = url.pathname.startsWith("/_release-assets/") ? findAsset(+url.pathname.split("/")[2]) : (() => { const nm = decodeURIComponent(url.pathname.split("/").pop()); for (const r of releases) for (const x of r.assets) if (x.name === nm) return x; return null; })();
+      entry.status = a ? 200 : 404;
+      const h = { "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename=${a ? a.name : "x"}` };
+      if (state.assetCORS) h["Access-Control-Allow-Origin"] = "*";
+      if (req.method === "OPTIONS") { res.writeHead(state.assetCORS ? 204 : 405, state.assetCORS ? { ...h, "Access-Control-Allow-Headers": CORS["Access-Control-Allow-Headers"], "Access-Control-Allow-Methods": "GET" } : h); return res.end(); }
+      res.writeHead(a ? 200 : 404, h); return res.end(a ? a.body : "Not Found");
+    }
     if (req.method === "OPTIONS") return done(403, "");                 // raw refuses every preflight (Authorization, or Range where it's preflighted)
     const parts = url.pathname.split("/").slice(1).map(decodeURIComponent);
     const [o, n, ref, ...rest] = parts;
@@ -301,6 +383,7 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
     return done(200, data, { "Accept-Ranges": "bytes", "Content-Type": "application/octet-stream" });
   });
 
+  rawSrv = raw;
   await Promise.all([api, raw].map((s) => new Promise((ok) => s.listen(0, "127.0.0.1", ok))));
   return {
     url: `http://localhost:${api.address().port}`, raw: `http://localhost:${raw.address().port}`, requests, rawRequests, oauth,
@@ -311,7 +394,9 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
     failReads: (re, status = 503) => { state.failReads = re ? { re, status } : null; },   // API GETs whose path matches answer status (GitHub unreachable); 200: an empty list
     setNoInstallations: (v) => { state.noInstalls = !!v; },
     setNoPulls: (v) => { state.noPulls = !!v; },                            // pull-request calls answer 403 (an App without "Pull requests")
-    pulls,                 // /user/installations lists none (the App is installed nowhere yet)
+    pulls, runs, releases,
+    setActions: (v) => { state.actions = v; }, setProtected: (v) => { state.protected = !!v; }, setAssetCORS: (v) => { state.assetCORS = !!v; },
+    setRunStep: (ms) => { state.step = ms; }, setRunFail: (step) => { state.runFail = step; },
     setRemaining: (n, { auth = false } = {}) => { state.remaining[auth ? "auth" : "anon"] = n; },
     close: () => Promise.all([api, raw].map((s) => new Promise((ok) => { s.closeAllConnections?.(); s.close(() => ok()); }))),
   };
