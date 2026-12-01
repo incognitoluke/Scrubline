@@ -35,6 +35,9 @@
 //  15. the studio's panels: a side panel collapses to a rail and comes back, the timeline to its transport (by its key);
 //      dragging an edge resizes (the picture refits, the timeline re-renders); a drag past the minimum snaps it shut;
 //      the keyboard steps a focused edge; the sizes are remembered across a reload; a double-click resets
+//  19. permissions: the Permissions panel (every permission approved; Actions waiting for an organisation's owner, with
+//      the link to send them), Home's card, the studio's Export off before acting with a link to the panel, a focus
+//      re-check after the update is approved, a pasted token explained, no installation, and the welcome step
 //  16. review rounds: the open round is preselected (last change, open notes, who); a new round is named for its purpose,
 //      after a one-line "there's already an open round"; two reviewers land on the same round; "Clean up merged rounds"
 //      deletes only fully merged scrubline/* branches (never claude/* or main; one that gets a commit meanwhile is kept);
@@ -398,7 +401,10 @@ try {
     const listCalls = since.slice(cb + 1);
     console.log(`9 dashboard: signed-out pages 0 API calls · callback 3 · Home ${listCalls.length} (${listCalls.map(path0).join(", ")})`);
     assert.deepEqual(listCalls.slice(0, 3).map(path0), ["/user", "/user/installations", "/user/installations/7/repositories"], "the list: 3 calls");
-    assert.equal(listCalls.length, 3 + 4 * 3, "then the 4 most recently pushed repositories are looked inside (repo, head, tree each), the rest aren't");
+    assert.equal(listCalls.filter((c) => path0(c) === "/apps/scrubline-test").length, 1, "Home asks once what the App requests (the Permissions check; installations are shared with the list)");
+    assert.equal(listCalls.filter((c) => path0(c) === "/user/installations").length, 1, "one installations read for the list and the Permissions check");
+    assert.equal(listCalls.length, 3 + 1 + 4 * 3, "then the 4 most recently pushed repositories are looked inside (repo, head, tree each), the rest aren't");
+    assert.equal(await p9.locator("#d-permcard-in").count(), 0, "every permission approved: no Permissions card on Home");
     assert.equal(listCalls.filter((c) => c.path.includes("/git/trees/")).length, 4);
     assert.match(await p9.getAttribute("#b-account", "aria-label"), /^Account: Robin Reviewer, @reviewer$/); assert.equal(await p9.locator("#b-account img.b-avatar").count(), 1);
     assert.match(await p9.textContent(".d-hello h1"), /^Good (morning|afternoon|evening), Robin\.$/);
@@ -1310,6 +1316,145 @@ try {
     assert.match(await rp.textContent(".xp"), /Sign in to export/); assert.ok(!(await rp.isVisible(".xp [data-start]")));
     await c18r.close(); await c18.close();
     console.log(`18 export: missing Actions / Workflows permissions named ✓ · protected main → pull request ✓ · set up: the workflow committed to main ✓ · dispatch (sha, project, format, id) ✓ · progress ${[...stages].join(" → ")} ✓ · download: Blob (CORS) ✓, GitHub link (no CORS) ✓ · reuse ✓ · cancel ✓ · failure with the log ✓ · reader downloads, can't start ✓`);
+  }
+  // ------------------------------------------------------------------ 19. Permissions: what the Scrubline app can do on each account
+  {
+    const DASH = `${srv.broker}/?` + TEST("").slice(1);
+    const tok = gh.issueToken();                                          // an App user token, as after "Continue with GitHub"
+    const appCtx = async (viewport = { width: 1440, height: 900 }) => { const c = await browser.newContext({ viewport });
+      await c.addInitScript(([b, t]) => { if (location.origin === b) try { localStorage.setItem("scrubline.auth", JSON.stringify({ kind: "app", access: t })); } catch {} }, [srv.broker, tok]); return c; };
+    const shot = async (pg, n, full = true) => { if (process.env.SCRUBLINE_SHOTS) await pg.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, "p-" + n + ".png"), fullPage: full }); };
+    const FULL = gh.APP_SET, NO_ACTIONS = { contents: "write", metadata: "read", pull_requests: "write" };
+    const ME = { id: 8, account: { login: "reviewer", type: "User" }, repository_selection: "all", repos: [] };
+    const ORG = { id: 7, account: { login: "example", type: "Organization" }, repository_selection: "selected", repos: "all" };
+    const ORG_URL = "https://github.com/organizations/example/settings/installations/7";
+    try {
+      // a) every permission approved: every feature works, on both accounts
+      gh.setInstallations([{ ...ME, permissions: FULL }, { ...ORG, permissions: FULL }]);
+      const c1 = await appCtx(); const p1 = await studio(c1, DASH);
+      await p1.waitForSelector("#d-groups .sl-prow");
+      await p1.click("#b-account"); assert.ok(await p1.isVisible("#b-perms"), "the account menu has Permissions");
+      await p1.click("#b-perms"); await p1.waitForSelector(".d-perm");
+      assert.equal(new URL(p1.url()).hash, "#permissions");
+      assert.equal(await p1.locator(".d-perm").count(), 2, "one row per installation: the user's account and the organisation");
+      for (const id of [8, 7]) {
+        assert.equal(await p1.locator(`#d-perm-${id} .d-perm__f`).count(), 3, "three features (Create a repo for me isn't built: not shown)");
+        assert.equal(await p1.locator(`#d-perm-${id} .d-perm__f.is-ok`).count(), 3);
+        assert.equal(await p1.textContent(`#d-perm-${id} [data-status]`), "Everything works");
+        assert.equal(await p1.locator(`#d-perm-${id} a:has-text('Approve new permissions')`).count(), 0, "nothing to approve");
+      }
+      assert.match(await p1.textContent("#d-perm-8 .d-perm__who"), /Your account · All repositories/);
+      await until("the selected repositories counted", async () => /Organization · 10 selected repositories/.test(await p1.textContent("#d-perm-7 .d-perm__who")), 8000).catch(async (e) => { throw new Error(e.message + ": " + JSON.stringify(await p1.textContent("#d-perm-7 .d-perm__who"))); });
+      assert.equal(await p1.getAttribute("#d-perm-7 a:has-text('Choose repositories')", "href"), ORG_URL);
+      assert.equal(await p1.getAttribute("#d-perm-8 a:has-text('Choose repositories')", "href"), "https://github.com/settings/installations/8");
+      assert.equal(await p1.getAttribute(".d-perm-actions a:has-text('Add another account')", "href"), "https://github.com/apps/scrubline-test/installations/new");
+      await shot(p1, "1-all-working");
+      await c1.close();
+
+      // b) the App now asks for Actions and Workflows; the organisation hasn't approved the update
+      gh.setInstallations([{ ...ME, permissions: FULL }, { ...ORG, permissions: NO_ACTIONS }]);
+      const c2 = await appCtx(); await c2.grantPermissions(["clipboard-read", "clipboard-write"], { origin: srv.broker });
+      // Home: a card, before anyone tries to export
+      const home = await studio(c2, DASH); await home.waitForSelector("#d-permcard-in");
+      assert.match(await home.textContent("#d-permcard-in"), /Scrubline needs your OK on GitHub[\s\S]*example: Export MP4 on GitHub needs approval \(Only an owner of example can approve this\.\)/);
+      assert.equal(await home.getAttribute("#d-permcard-in a", "href"), "#permissions&account=example");
+      await shot(home, "2-home-card", false);
+      // the studio: Export is off before anything starts, with the reason and a link to the panel, filtered to this account
+      const actions0 = gh.requests.length;
+      const st = await studio(c2, STUDIO); const sf19 = await loaded(st);
+      await until("Export checked before acting", () => st.evaluate(() => document.getElementById("b-export").disabled));
+      assert.ok(await st.isVisible("#b-export-why")); assert.match(await st.textContent("#b-export-why"), /Needs approval/);
+      assert.match(await st.getAttribute("#b-export", "title"), /Export runs on your repo’s GitHub Actions, so Scrubline needs permission to start and read those runs\./);
+      assert.match(await st.getAttribute("#b-export-why", "href"), /^\/\?.*#permissions&account=example$/);
+      assert.equal(await st.getAttribute("#b-export-why", "target"), "_blank");
+      // the frame's own Export (a version in Versions) opens the broker's panel: no Export button, the reason, the panel link; never a failed run
+      await sf19.evaluate(() => window.scrublineHosted.exportOpen({}));
+      await st.waitForSelector(".xp-ver");
+      assert.ok(!(await st.isVisible(".xp [data-start]")), "no Export button while Actions isn't approved");
+      assert.match(await st.textContent("#xp-why"), /Export needs your OK on GitHub first\. Needs Actions: Read and write and Workflows: Read and write\./);
+      assert.match(await st.getAttribute(".xp [data-fix]", "href"), /#permissions&account=example$/);
+      assert.ok(!gh.requests.slice(actions0).some((r) => /\/actions\//.test(r.path)), "nothing on GitHub Actions was even asked for");
+      assert.ok(!(await st.textContent("body")).includes("Settings → Applications"), "no bare GitHub-settings message");
+      await shot(st, "3-studio-export-blocked", false);
+      await st.click(".xp [data-x]");
+      // the link opens the panel, filtered to example
+      const [panel] = await Promise.all([c2.waitForEvent("page"), st.click("#b-export-why")]);
+      panel.on("pageerror", (e) => errors.push(e.message));
+      await panel.waitForSelector(".d-perm");
+      assert.equal(await panel.locator(".d-perm").count(), 1, "filtered to the repository's installation");
+      assert.match(await panel.textContent(".d-perm-filter"), /Showing example only\./);
+      const ex = "#d-perm-7 [data-feature=export]";
+      assert.equal(await panel.getAttribute(ex, "class"), "d-perm__f is-approve");
+      assert.match(await panel.textContent(ex), /Needs approval[\s\S]*Needs Actions: Read and write and Workflows: Read and write\. Export runs on your repo’s GitHub Actions, so Scrubline needs permission to start and read those runs\./);
+      assert.equal(await panel.locator("#d-perm-7 .d-perm__f.is-ok").count(), 2, "comments and approving still work");
+      assert.match(await panel.textContent("#d-perm-7 .d-perm__pending"), /Scrubline now asks for Actions: Read and write, Workflows: Read and write/);
+      assert.equal(await panel.getAttribute("#d-perm-7 a:has-text('Approve new permissions')", "href"), ORG_URL, "Approve opens the installation's own page");
+      // c) an organisation the user may not own: who can approve, and the exact link to send them
+      assert.match(await panel.textContent("#d-perm-7 .d-perm__owner"), /Only an owner of example can approve this\./);
+      assert.equal(await panel.textContent("#d-perm-7 .d-perm__url"), ORG_URL);
+      await panel.click("#d-perm-7 [data-copy]");
+      await until("copied", async () => /Copied/.test(await panel.textContent("#d-perm-7 [data-copied]")));
+      assert.equal(await panel.evaluate(() => navigator.clipboard.readText()), ORG_URL);
+      await shot(panel, "4-needs-approval-org");
+      // d) the owner approves on GitHub; coming back to the tab checks again and clears the warning
+      gh.approveUpdate(7);
+      await sleep(3100);                                                  // the panel re-checks at most every 3 s
+      await panel.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await panel.waitForSelector(".d-permupdated");
+      assert.match(await panel.textContent(".d-permupdated"), /Permissions updated\. Export MP4 on GitHub works now in example\./);
+      assert.equal(await panel.getAttribute(ex, "class"), "d-perm__f is-ok");
+      assert.equal(await panel.locator("#d-perm-7 .d-perm__owner").count(), 0); assert.equal(await panel.textContent("#d-perm-7 [data-status]"), "Everything works");
+      await shot(panel, "5-updated");
+      await sleep(5100);                                                  // the studio re-checks at most every 5 s
+      await st.bringToFront(); await st.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await until("the studio's Export is back", () => st.evaluate(() => !document.getElementById("b-export").disabled));
+      assert.ok(!(await st.isVisible("#b-export-why")));
+      assert.match(await st.textContent("#b-toast"), /Permissions updated\. Export MP4 on GitHub works now\./);
+      await c2.close();
+
+      // e) a pasted token: no installations to read, so say what it needs instead of an empty panel
+      const c3 = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+      await c3.addInitScript((b) => { if (location.origin === b) try { localStorage.setItem("scrubline.auth", JSON.stringify({ kind: "pat", access: "github_pat_perms" })); } catch {} }, srv.broker);
+      const n3 = gh.requests.length;
+      const p3 = await studio(c3, DASH + "#permissions"); await p3.waitForSelector("#d-perm-token");
+      assert.equal(await p3.textContent("#d-perm-token h2"), "You’re signed in with a pasted token.");
+      assert.match(await p3.textContent("#d-perm-token"), /GitHub doesn’t show them to Scrubline/);
+      assert.equal(await p3.locator(".d-perm-need li").count(), 3);
+      assert.match(await p3.textContent(".d-perm-need"), /Export MP4 on GitHubActions: Read and write and Workflows: Read and write/);
+      assert.ok(!gh.requests.slice(n3).some((r) => r.path.startsWith("/user/installations") || r.path.startsWith("/apps/")), "nothing to ask GitHub for a token");
+      assert.ok(await p3.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll on a phone");
+      await shot(p3, "6-pasted-token");
+      await c3.close();
+      // and an App sign-in on no account yet: a way to add one, not an empty list
+      gh.setNoInstallations(true);
+      const c4 = await appCtx({ width: 390, height: 844 }); const p4 = await studio(c4, DASH + "#permissions"); await p4.waitForSelector("#d-perm-none");
+      assert.match(await p4.textContent("#d-perm-none"), /Scrubline isn’t on any account yet\./);
+      assert.equal(await p4.getAttribute("#d-perm-none a", "href"), "https://github.com/apps/scrubline-test/installations/new");
+      await shot(p4, "7-no-installations");
+      await c4.close(); gh.setNoInstallations(false);
+      // Approve and close without Pull requests: "Ask for approval" is off (with why, and the panel); Merge now still works
+      gh.setInstallations([{ ...ORG, permissions: { contents: "write", metadata: "read", actions: "write", workflows: "write" } }]);
+      const c6 = await appCtx(); const p6 = await studio(c6, STUDIO); const sf6 = await loaded(p6);
+      await until("checked", () => p6.evaluate(() => !!document.getElementById("b-export") && !document.getElementById("b-export").disabled));
+      await sleep(300); await sf6.evaluate(() => window.scrublineHosted.finish()); await p6.waitForSelector("#b-fin-go");
+      assert.match(await p6.textContent("#b-fin-noask"), /Needs Pull requests: Read and write\..*Merge now still works without it\./s);
+      assert.match(await p6.getAttribute("#b-fin-noask a", "href"), /#permissions&account=example$/);
+      assert.equal(await p6.locator('input[name="b-fin"][value="ask"]').count(), 0); assert.equal(await p6.locator('input[name="b-fin"][value="merge"]').count(), 1);
+      await shot(p6, "8-approve-no-pull-requests", false);
+      await c6.close(); gh.setInstallations(null);
+      // only Workflows missing, and the workflow is already on main (section 18): Export still works (Workflows only adds the file)
+      gh.setInstallations([{ ...ORG, permissions: { contents: "write", metadata: "read", pull_requests: "write", actions: "write" } }]);
+      const c7 = await appCtx(); const p7 = await studio(c7, STUDIO); await loaded(p7);
+      await until("checked", () => p7.evaluate(() => window.__scrublineBroker && !document.getElementById("b-export").disabled));
+      await sleep(500); assert.ok(!(await p7.isVisible("#b-export-why")), "Export stays on");
+      await p7.click("#b-export"); await p7.waitForSelector(".xp [data-start]");
+      await c7.close(); gh.setInstallations(null);
+      // the first sign-in's welcome step says what GitHub will ask for, Actions included
+      const c5 = await appCtx(); const p5 = await studio(c5, DASH + "#install"); await p5.waitForSelector("#d-askperms");
+      assert.match(await p5.textContent("#d-askperms"), /Actions is only used when you export a video\./);
+      await c5.close();
+      console.log("19 permissions: all approved → every feature works ✓ · Actions not approved → Export needs approval, the installation's link ✓ · Home card ✓ · studio Export off before acting, link to the panel (filtered) ✓ · org: only an owner can approve, link copied ✓ · approved on GitHub → focus re-check clears it (panel and studio) ✓ · pasted token explained ✓ · no installation ✓ · Ask for approval off without Pull requests, Merge now kept ✓ · only Workflows missing with the workflow set up: Export on ✓ · welcome step names Actions ✓");
+    } finally { gh.setInstallations(null); gh.setAppPermissions(gh.APP_SET); gh.setNoInstallations(false); }
   }
   assert.deepEqual(errors, [], "no page errors");
   const bad = await client.callTool({ name: "scrubline_open", arguments: { repo: (() => { const d = path.join(tmp, "lonely"); fs.cpSync(path.join(ROOT, "examples", "northstar-launch"), d, { recursive: true }); run(d, "init", "-q"); return d; })(), mode: "github" } });

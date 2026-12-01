@@ -8,6 +8,7 @@
 //   engine: "local" | "actions",
 //   state({ sha }) -> { formats: [{ id, width, height, duration }], exports: [job], canStart, why, setup: null | { needed: true, ... },
 //                       pending: null | { kind: "uncommitted" | "unsaved", n }, estimate: (duration, nFormats) -> string, version: { sha, short, label } }
+//                       fix?: { href, label } (a link that fixes `why`, e.g. the hosted studio's Permissions panel)
 //   start({ sha, format, round }) -> [job]     cancel(id)     download(job)     setup?() -> state     onClose?()
 // }
 // job: { id, sha, short, format, name, state: queued|running|ready|failed|cancelled, stage, done, total, pct, eta, bytes, finished, by,
@@ -70,7 +71,7 @@
           <label class="xp-chip"><input type="radio" name="xp-fmt" value="all"${fmt === "all" ? " checked" : ""}>All formats</label></fieldset>` : f0 ? `<p class="xp-dim">${esc(FMT(f0))} · ${f0.width}×${f0.height}</p>` : ""}
         <p class="xp-dim">H.264 High, the project’s own size and frame rate, AAC 320 kbit/s. ${dur ? esc(S.estimate(dur, nF)) : ""}</p>
         ${S.pending && S.pending.n ? `<p class="xp-note">${S.pending.kind === "unsaved" ? `Your ${S.pending.n} unsaved edit${S.pending.n === 1 ? "" : "s"} will be saved first, so the file has everything on screen.` : `${S.pending.n} change${S.pending.n === 1 ? " isn’t" : "s aren’t"} committed yet, so ${S.pending.n === 1 ? "it isn’t" : "they aren’t"} in this export (it renders the last commit). Ask Claude to checkpoint first if ${S.pending.n === 1 ? "it" : "they"} should be.`}</p>` : ""}
-        <div class="xp-row">${S.canStart ? `<button class="xp-btn xp-primary" type="button" data-start${busy || exporting ? " disabled" : ""}>${exporting ? "Exporting…" : already ? "Download (already exported)" : fmt === "all" ? `Export ${S.formats.length} formats` : "Export"}</button>` : `<p class="xp-dim">${esc(S.why || "You can download existing exports; starting a new one needs write access to the repository.")}</p>`}</div>`}
+        <div class="xp-row">${S.canStart ? `<button class="xp-btn xp-primary" type="button" data-start${busy || exporting ? " disabled" : ""}>${exporting ? "Exporting…" : already ? "Download (already exported)" : fmt === "all" ? `Export ${S.formats.length} formats` : "Export"}</button>` : `<p class="xp-dim" id="xp-why">${esc(S.why || "You can download existing exports; starting a new one needs write access to the repository.")}</p>${fixLink(S.fix)}`}</div>`}
         <p class="xp-err" id="xp-msg" role="alert"></p>
         ${live.length ? `<h3>In progress</h3><ul class="xp-list">${live.map(row).join("")}</ul>` : ""}
         <h3>This version</h3>${mine.length ? `<ul class="xp-list">${mine.map(row).join("")}</ul>` : `<p class="xp-dim">No exports of this version yet.</p>`}
@@ -82,15 +83,16 @@
       p.querySelector("[data-start]")?.addEventListener("click", start);
       p.querySelectorAll("[data-dl]").forEach((b) => b.addEventListener("click", async () => { b.disabled = true; try { await backend.download(jobs.get(b.dataset.dl)); } catch (e) { msg(e.message || e); } finally { b.disabled = false; } }));
       p.querySelectorAll("[data-cancel]").forEach((b) => b.addEventListener("click", async () => { b.disabled = true; try { const j = await backend.cancel(b.dataset.cancel); if (j) update(j); } catch (e) { msg(e.message || e); } }));
-      p.querySelectorAll("[data-setup]").forEach((b) => b.addEventListener("click", async () => { b.disabled = true; try { S = await backend.setup(b.dataset.setup); draw(); } catch (e) { msg(e.message || e); b.disabled = false; } }));
+      p.querySelectorAll("[data-setup]").forEach((b) => b.addEventListener("click", async () => { b.disabled = true; try { S = await backend.setup(b.dataset.setup); draw(); } catch (e) { msg(e.message || e, e.fix); b.disabled = false; } }));
     }
-    const msg = (t) => { const m = box.querySelector("#xp-msg"); if (m) m.textContent = t; };
+    const fixLink = (f) => (f && typeof f.href === "string" && /^\/(?!\/)/.test(f.href) ? `<a class="xp-btn" data-fix href="${esc(f.href)}" target="_blank" rel="noopener">${esc(f.label || "Fix this")}</a>` : "");
+    const msg = (t, f) => { const m = box.querySelector("#xp-msg"); if (m) m.innerHTML = esc(t) + (f ? " " + fixLink(f) : ""); };
     async function start() {
       const already = fmt !== "all" && [...jobs.values()].find((j) => j.state === "ready" && j.sha === vSha() && j.format === fmt);
       if (already) return backend.download(already);
       busy = true; draw();
       try { for (const j of await backend.start({ sha: vSha(), format: fmt, round: ver && ver.round })) { j._mine = true; jobs.set(j.id, j); } }
-      catch (e) { busy = false; draw(); return msg(e.message || e); }
+      catch (e) { busy = false; draw(); return msg(e.message || e, e.fix); }
       busy = false; draw();
     }
     function update(j) { if (!j || !j.id) return; const was = jobs.get(j.id); jobs.set(j.id, { ...was, ...j, _mine: was ? was._mine : j._mine }); draw(); }

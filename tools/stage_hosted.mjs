@@ -4,7 +4,8 @@
 //   node tools/stage_hosted.mjs [OUT_DIR]        (default _site/; vercel.json runs this on every deploy)
 //
 //   OUT/index.html, broker.js, broker.css,     the broker: the link people open; holds the token; runs no project code;
-//       dashboard.js, dashboard.css            with no session link, the dashboard (pick a repo, project and branch)
+//       dashboard.js, dashboard.css,           with no session link, the dashboard (pick a repo, project and branch)
+//       permissions.js                         what the GitHub App may do per account (the Permissions panel, Export's check)
 //   OUT/landing.js, landing.css, art/          the signed-out landing page; art/ also has the sign-in pages' art
 //   OUT/auth/callback.html, callback.js        GitHub sign-in callback (broker origin)
 //   OUT/scenes/index.html, scenes.js, sw.js,   the studio + the project's code, in a sandboxed iframe on the scenes
@@ -30,7 +31,7 @@ const config = `window.SCRUBLINE_HOSTED = Object.freeze(${JSON.stringify({ pairs
 
 // broker origin
 put("index.html", read("hosted", "broker.html"));
-copy("hosted/broker.js", "broker.js"); copy("hosted/dashboard.js", "dashboard.js"); copy("src/merge-core.js", "merge-core.js"); copy("hosted/broker.css", "broker.css"); copy("hosted/dashboard.css", "dashboard.css"); copy("hosted/auth-scene.js", "auth-scene.js"); put("config.js", config);
+copy("hosted/broker.js", "broker.js"); copy("hosted/dashboard.js", "dashboard.js"); copy("hosted/permissions.js", "permissions.js"); copy("src/merge-core.js", "merge-core.js"); copy("hosted/broker.css", "broker.css"); copy("hosted/dashboard.css", "dashboard.css"); copy("hosted/auth-scene.js", "auth-scene.js"); put("config.js", config);
 copy("hosted/landing.js", "landing.js"); copy("hosted/landing.css", "landing.css");
 // Export (README "Export"): the shared panel, the Actions engine, and the workflow "Set up exports" commits, pinned to
 // the Scrubline commit this site was built from (so the runner uses the same tools/export.mjs)

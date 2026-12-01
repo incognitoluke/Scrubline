@@ -14,6 +14,7 @@
   <script src="/merge-core.js" type="module"></script>
   <script src="/landing.js" defer></script>
   <script src="/auth-scene.js" defer></script>
+  <script src="/permissions.js" defer></script>
   <script src="/dashboard.js" defer></script>
   <script src="/export-panel.js" defer></script>
   <script src="/exports.js" defer></script>
@@ -39,6 +40,7 @@
     <span class="b-vr b-studio-only" aria-hidden="true"></span>
     <button class="b-btn b-quiet b-icon b-studio-only" id="b-theme" type="button" aria-label="Switch to light theme" title="Switch to light theme"></button>
     <button class="b-btn b-studio-only" id="b-export" type="button" title="Render this version to an MP4 on GitHub Actions"></button>
+    <a class="b-btn b-quiet b-needs" id="b-export-why" target="_blank" rel="noopener" hidden></a>
     <button class="b-btn b-studio-only" id="b-details" type="button"></button>
     <button class="b-btn b-primary b-studio-only" id="b-share" type="button"></button>
     <button class="b-btn b-account" id="b-account" type="button">Sign in</button>
@@ -63,6 +65,7 @@
       </details>
     </div>
     <p class="b-small" id="b-msg"></p>
+    <a class="b-btn b-menulink" id="b-perms" href="/#permissions" hidden>Permissions<span class="b-small">What the Scrubline app can do on each account</span></a>
     <div class="b-row"><button class="b-btn" id="b-signout" type="button">Sign out</button><button class="b-btn" id="b-cancel" type="button">Close</button></div>
   </div>
   <main class="b-main" id="b-main"><div class="b-note">Loading…</div></main>

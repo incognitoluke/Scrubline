@@ -258,3 +258,11 @@ body.b-studio .b-live.off { color: var(--sl-text-secondary); }
 .b-swatch { display: inline-block; width: 18px; height: 18px; flex: none; border-radius: var(--sl-radius-2); box-shadow: inset 0 0 0 1px rgba(127,127,127,.45); }
 @media (max-width: 640px) { .b-cf-2 { grid-template-columns: 1fr; } body.b-studio #b-details, body.b-studio .b-vr, body.b-studio .b-save span { display: none; } }
 
+
+/* Permissions (hosted/permissions.js): Export off until its permissions are approved, with the reason beside it; the
+   account menu's way to the dashboard's Permissions panel; "Ask for approval" shown but off without Pull requests */
+.b-btn:disabled { opacity: .5; cursor: not-allowed; } .b-btn:disabled:hover { background: transparent; }
+.b-btn.b-needs { color: var(--sl-status-open); text-decoration: none; } .b-btn.b-needs:hover { color: var(--sl-status-open); background: var(--sl-status-open-bg); }
+.b-menulink { display: grid; justify-items: start; gap: 2px; height: auto; padding: 8px 10px; text-decoration: none; border: 1px solid var(--sl-line-hair); }
+.b-choice--off { cursor: default; margin: 0; } .b-choice--off b { color: var(--sl-text-tertiary); grid-column: 1 / -1; } .b-choice--off .b-choice__val { grid-column: 1 / -1; display: block; }
+.b-choice--off a { color: inherit; }

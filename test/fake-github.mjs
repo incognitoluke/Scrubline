@@ -24,6 +24,11 @@
 //   gh.setActions("ok" | "noActions" (403 on /actions) | "noWorkflows" (writes to .github/workflows/ refused) | "disabled")
 //   · gh.setProtected(bool) (contents PUTs to the default branch: 409) · gh.setRunFail(stepName|null) · gh.runs · gh.releases
 //
+//   Permissions: GET /user/installations answers each installation's permissions, repository_selection, html_url and
+//   account (as GitHub does); GET /apps/{slug} the App's requested permissions. gh.setInstallations([{ id, account: { login,
+//   type }, permissions, repository_selection, repos: "all" | [] }] | null (back to the default: one on the owner, every
+//   permission)) · gh.setAppPermissions({...}) · gh.approveUpdate(id) (that installation now has the App's set, as when its
+//   owner approves on GitHub) · gh.issueToken() (an App user token, "ghu_…") · gh.APP_SET
 // Tokens: "ghu_…" (from the OAuth exchange), "github_pat_…" and "test-token" are accepted, all as the login "reviewer".
 // Rate limit: 60 an hour without a token, 5000 with; a 304 doesn't count when authorized (as on GitHub).
 import http from "node:http";
@@ -37,6 +42,8 @@ export const CLIENT = { id: "Iv1.testclient", secret: "test-secret", slug: "scru
 
 export const AVATAR = "https://avatars.githubusercontent.com/u/1?v=4";
 export const INSTALLATION = 7;
+/** Everything Scrubline's App asks for (hosted/permissions.js APP_SET). */
+export const APP_SET = Object.freeze({ contents: "write", metadata: "read", pull_requests: "write", actions: "write", workflows: "write" });
 
 export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "main" }) {
   repos ||= { [name]: bare };
@@ -58,6 +65,11 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
   };
   const state = { actions: "ok", step: 400, installed: true, private: false, remaining: { anon: 60, auth: 5000 }, reset: Math.floor(Date.now() / 1000) + 3600 };
   const tokens = new Set(["test-token"]);
+  const defaultInstalls = () => [{ id: INSTALLATION, account: { login: owner, type: "Organization" }, permissions: { ...APP_SET }, repository_selection: "selected", repos: "all" }];
+  state.installs = defaultInstalls(); state.appPerms = { ...APP_SET };
+  const installJSON = (i) => ({ id: i.id, app_id: 1, app_slug: CLIENT.slug, target_type: i.account.type, repository_selection: i.repository_selection || "selected",
+    account: { login: i.account.login, type: i.account.type, avatar_url: AVATAR }, permissions: { ...i.permissions }, events: [], suspended_at: i.suspended_at || null,
+    html_url: i.account.type === "Organization" ? `https://github.com/organizations/${i.account.login}/settings/installations/${i.id}` : `https://github.com/settings/installations/${i.id}` });
   const validToken = (t) => tokens.has(t) || /^github_pat_/.test(t);
   const oauth = { codes: new Map(), exchanges: [], attempts: [], refreshes: [] };
   const requests = [], rawRequests = [];
@@ -168,12 +180,18 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
         if (!authed) return send(401, { message: "Requires authentication" });
         if (!bearer.startsWith("ghu_")) return send(403, { message: "You must authenticate with an access token authorized to a GitHub App in order to list installations" });
         if (state.noInstalls) return send(200, { total_count: 0, installations: [] });
-        return send(200, { total_count: 1, installations: page([{ id: INSTALLATION, account: { login: owner, avatar_url: AVATAR, type: "Organization" } }], url) });
+        return send(200, { total_count: state.installs.length, installations: page(state.installs.map(installJSON), url) });
       }
-      if (url.pathname === `/user/installations/${INSTALLATION}/repositories`) {
+      let im;
+      if ((im = url.pathname.match(/^\/user\/installations\/(\d+)\/repositories$/))) {
         if (!authed || !bearer.startsWith("ghu_")) return send(403, { message: "Forbidden" });
-        const all = Object.keys(repos).map(repoJSON);
+        const inst = state.installs.find((i) => i.id === +im[1]); if (!inst) return send(404, { message: "Not Found" });
+        const all = inst.repos === "all" ? Object.keys(repos).map(repoJSON) : [];
         return send(200, { total_count: all.length, repositories: page(all, url) });
+      }
+      if ((im = url.pathname.match(/^\/apps\/([^/]+)$/))) {             // public App: anyone may read it
+        if (decodeURIComponent(im[1]) !== CLIENT.slug) return send(404, { message: "Not Found" });
+        return send(200, { id: 1, slug: CLIENT.slug, name: "Scrubline (test)", owner: { login: owner }, html_url: `https://github.com/apps/${CLIENT.slug}`, permissions: { ...state.appPerms }, events: [] });
       }
       if (url.pathname === "/user/repos") return authed ? send(200, page(Object.keys(repos).map(repoJSON), url)) : send(401, { message: "Requires authentication" });
       const rm = url.pathname.match(new RegExp(`^/repos/${owner}/([^/]+)`));
@@ -393,7 +411,12 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
     refuseWrites: (v) => { state.refuseWrites = !!v; },                     // contents PUTs answer 403 (the sign-in can read but the App can't write)
     failReads: (re, status = 503) => { state.failReads = re ? { re, status } : null; },   // API GETs whose path matches answer status (GitHub unreachable); 200: an empty list
     setNoInstallations: (v) => { state.noInstalls = !!v; },
-    setNoPulls: (v) => { state.noPulls = !!v; },                            // pull-request calls answer 403 (an App without "Pull requests")
+    setNoPulls: (v) => { state.noPulls = !!v; },
+    setInstallations: (list) => { state.installs = list ? list.map((i) => ({ ...i, permissions: { ...i.permissions } })) : defaultInstalls(); },
+    setAppPermissions: (p) => { state.appPerms = { ...p }; },
+    approveUpdate: (id) => { const i = state.installs.find((x) => x.id === id); if (i) i.permissions = { ...state.appPerms }; },
+    issueToken: () => { const t = "ghu_" + crypto.randomBytes(8).toString("hex"); tokens.add(t); return t; },
+    installations: () => state.installs, APP_SET,                            // pull-request calls answer 403 (an App without "Pull requests")
     pulls, runs, releases,
     setActions: (v) => { state.actions = v; }, setProtected: (v) => { state.protected = !!v; }, setAssetCORS: (v) => { state.assetCORS = !!v; },
     setRunStep: (ms) => { state.step = ms; }, setRunFail: (step) => { state.runFail = step; },

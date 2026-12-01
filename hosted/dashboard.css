@@ -406,3 +406,39 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
 /* A project's own image standing in for a thumbnail (a logo, a still): shown whole on the stage grey, never cropped */
 .d-thumb.is-img.is-asset { background: var(--sl-bg-stage); }
 .d-thumb.is-img.is-asset > img { object-fit: contain; object-position: center; padding: 8%; }
+
+/* ── Permissions (hosted/permissions.js): one row per installation, each feature with whether it works ── */
+.d .d-perm-lede { max-width: 720px; margin-top: 12px; }
+.d-perm-actions { margin-top: 24px; }
+.d .d-perm-filter { margin-top: 20px; }
+.d-perm { margin-top: 28px; padding-top: 24px; border-top: 1px solid var(--sl-line-strong); display: grid; gap: 16px; max-width: 880px; }
+.d-perm__head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.d .d-perm__av { width: 36px; height: 36px; font-size: 13px; }
+.d-perm__who { display: grid; gap: 2px; min-width: 0; margin-right: auto; }
+.d-perm__who h2 { overflow-wrap: anywhere; }
+.d .d-perm__pending { padding: 10px 12px; background: var(--sl-status-open-bg); border-radius: var(--sl-radius-4); }
+.d-perm__list { display: grid; border-top: 1px solid var(--sl-line-hair); }
+.d-perm__f { display: grid; grid-template-columns: 24px 1fr; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--sl-line-hair); align-items: start; }
+.d-perm__f > div { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.d-perm__f > div > p { flex-basis: 100%; max-width: 680px; }
+.d-perm__ic { display: grid; place-items: center; height: 22px; color: var(--sl-status-open); }
+.d-perm__f.is-ok .d-perm__ic { color: var(--sl-status-resolved); }
+.d-perm__f.is-unavailable .d-perm__ic, .d-perm__f.is-suspended .d-perm__ic { color: var(--sl-status-conflict); }
+.d-perm__owner { display: grid; gap: 8px; padding: 12px; border: 1px dashed var(--sl-status-open); border-radius: var(--sl-radius-4); }
+.d-perm__url { padding: 6px 8px; background: var(--sl-surface-2); border-radius: var(--sl-radius-2); overflow-wrap: anywhere; min-width: 0; flex: 1 1 260px; }
+.d-permupdated { display: flex; align-items: center; gap: 10px; margin-top: 20px; padding: 10px 12px; background: var(--sl-status-resolved-bg); border-radius: var(--sl-radius-4); font: 400 13px/1.4 var(--sl-font-ui); }
+.d-permupdated .sl-i { color: var(--sl-status-resolved); flex: none; }
+.d-perm-need { display: grid; margin: 4px 0 8px; border-top: 1px solid var(--sl-line-hair); }
+.d-perm-need li { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--sl-line-hair); }
+.d-permcard { display: grid; grid-template-columns: auto 1fr auto; gap: 12px 14px; align-items: center; margin-top: 28px; padding: 16px; border: 1px solid var(--sl-status-open); border-radius: var(--sl-radius-4); background: var(--sl-status-open-bg); }
+.d-permcard > .sl-i { color: var(--sl-status-open); align-self: start; margin-top: 2px; }
+.d-permcard ul { display: grid; gap: 2px; margin-top: 4px; }
+.d-permnote { display: flex; align-items: center; gap: 12px; margin-top: 20px; padding: 12px 14px; border-radius: var(--sl-radius-4); background: var(--sl-status-open-bg); }
+.d-permnote > .sl-i { color: var(--sl-status-open); flex: none; }
+.d-permnote p { flex: 1; }
+.d-askperms { display: grid; gap: 6px; }
+.d-askperms ul { display: grid; gap: 4px; list-style: disc; padding-left: 18px; }
+@media (max-width: 720px) {
+  .d-permcard { grid-template-columns: auto 1fr; } .d-permcard > .sl-btn { grid-column: 1 / -1; justify-self: start; }
+  .d-permnote { flex-wrap: wrap; }
+}

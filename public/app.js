@@ -1196,7 +1196,7 @@
       h += `<li class="sl-thread scrubline-round${open ? " is-selected" : ""}" data-round="${r.n}"><div class="scrubline-round-h"><span class="t-title-m">${esc(r.name)}</span>${r === cur ? `<span class="sl-chip sl-chip--solid">NOW</span>` : ""}<span class="t-caption c-3">${esc(r.at ? ago(r.at) : "")}</span></div>
         <div class="scrubline-round-w"><span class="sl-av sl-av--sm ${claude ? "sl-av--claude" : avCls(r.who || "?")}">${claude ? "" : esc(initials(r.who || "?"))}</span><span class="t-body-s c-2">${esc(r.what)}</span></div>
         ${open && r.commits.length ? `<ul class="scrubline-changes">${r.commits.slice().reverse().slice(0, 12).map((c) => { const hc = humanCommit(c); return `<li class="t-caption c-2">${icon(hc.icon)}${esc(hc.text)}</li>`; }).join("")}${r.commits.length > 12 ? `<li class="t-caption c-3">…and ${r.commits.length - 12} more</li>` : ""}</ul>` : ""}
-        ${open ? `<div class="scrubline-acts">${cmpTo && compareAvailable() && (r.sha || r === cur) ? `<button class="sl-btn sl-btn--sm" type="button" data-cmp-round="${r.n}">${icon("i-split")}Compare with ${prev ? "round " + prev.n : "the main version"}</button>` : ""}${r.sha && !STATIC ? `<button class="sl-btn sl-btn--sm" type="button" data-export-round="${r.n}">${icon("i-download")}Export MP4</button>` : ""}<button class="sl-btn sl-btn--sm sl-btn--quiet" type="button" data-open-details>Details</button></div>` : ""}</li>`;
+        ${open ? `<div class="scrubline-acts">${cmpTo && compareAvailable() && (r.sha || r === cur) ? `<button class="sl-btn sl-btn--sm" type="button" data-cmp-round="${r.n}">${icon("i-split")}Compare with ${prev ? "round " + prev.n : "the main version"}</button>` : ""}${r.sha && !STATIC ? `<button class="sl-btn sl-btn--sm" type="button" data-export-round="${r.n}"${S.exportWhy ? ` title="${esc("Starting an export needs your OK on GitHub: " + S.exportWhy + " Past exports can still be downloaded.")}"` : ""}>${icon("i-download")}${S.exportWhy ? "Exports" : "Export MP4"}</button>` : ""}<button class="sl-btn sl-btn--sm sl-btn--quiet" type="button" data-open-details>Details</button></div>` : ""}</li>`;
     }
     h += `<li class="sl-thread scrubline-round" data-round="0"><div class="scrubline-round-h"><span class="t-title-m">Main version</span></div><div class="scrubline-round-w"><span class="t-body-s c-2">Where round 1 started${S.git && S.git.base ? " · " + esc(S.git.base) : ""}</span></div></li></ol>`;
     box.innerHTML = h;
@@ -1516,7 +1516,8 @@
     if (m.event === "details") { $("scrubline-details").hidden ? openDetails() : closeDetails(); }
     if (m.event === "versions") { S.leftTab = "versions"; if (Number.isInteger(m.round)) S.openRound = m.round; renderLeft(); }
     if (m.event === "preview") enterFull();
-    if (m.event === "access") { S.canFinish = !!m.finish; S.canComment = !!m.comment; S.canEdit = !!m.edit; S.cantWhy = typeof m.why === "string" ? m.why.slice(0, 200) : ""; S.me = typeof m.login === "string" ? m.login : S.me; applyAccess(); }
+    if (m.event === "access") { S.canFinish = !!m.finish; S.canComment = !!m.comment; S.canEdit = !!m.edit; S.cantWhy = typeof m.why === "string" ? m.why.slice(0, 200) : ""; S.me = typeof m.login === "string" ? m.login : S.me;
+      S.exportWhy = m.export === false && typeof m.exportWhy === "string" ? m.exportWhy.slice(0, 300) : ""; applyAccess(); }
   };
   function applyAccess() {
     if (S.leftTab === "versions") renderLeft();

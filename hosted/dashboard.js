@@ -11,6 +11,8 @@
 //   #repo=o/n              3.1/3.4/3.5 that repo's videos: on its main version (its tree is loaded only now), and, when
 //                          there are none there or the user asks, in its other places (branches: review rounds and Claude's
 //                          working copies first, newest first; a budget of tree reads per pass, "Look in N more places")
+//   #permissions[&account=a]  what the Scrubline app can do on each account (hosted/permissions.js), filtered to one
+//                          account from the studio and the repo pages; Home shows a card when something needs approval
 //   #repo=o/n&project=p[&branch=b]   3.2/3.3 where the notes go: start a review round from the version the video is
 //                          in (b, or the main version), continue one, or write to b / the main version directly (asked
 //                          first), then Open -> ?repo=&branch=&project= (the studio). 9.4 when the link doesn't open.
@@ -73,7 +75,8 @@
     };
     const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
     const html = (h, { auth: isAuth = false } = {}) => { document.body.classList.toggle("d-auth", isAuth); main.innerHTML = `<div class="d">${h}</div>`; main.scrollTop = 0; };
-    const route = () => { const q = new URLSearchParams(location.hash.slice(1)); return { repo: q.get("repo"), project: q.get("project"), branch: q.get("branch"), page: /^#(signin|signin-token|install)$/.test(location.hash) ? location.hash.slice(1) : null }; };
+    const route = () => { const q = new URLSearchParams(location.hash.slice(1)); return { repo: q.get("repo"), project: q.get("project"), branch: q.get("branch"), page: /^#(signin|signin-token|install)$/.test(location.hash) ? location.hash.slice(1) : null,
+      perms: q.has("permissions"), account: q.get("account") }; };
     const hash = (repo, project, branch) => "#" + new URLSearchParams({ ...(repo ? { repo } : {}), ...(project != null ? { project } : {}), ...(branch ? { branch } : {}) }).toString();
     const BRANCH_OK = (b) => typeof b === "string" && b.length > 0 && b.length <= 255 && !/\.\.|[\x00-\x20~^:?*[\\]|^\/|\/$|@\{|\.lock$|^-/.test(b);
     const ext = (href, label, cls = "sl-btn sl-btn--quiet", icon = "external") => `<a class="${cls}" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${I(icon, "sm")}${label}</a>`;
@@ -169,8 +172,15 @@
         </ol>
         <div class="d-cancant">
           <div><span class="t-label d-can">Scrubline can</span><ul class="t-caption c-2"><li>Read the video’s files</li><li>Save comments and edits as new versions</li><li>Start review rounds</li></ul></div>
-          <div><span class="t-label d-cant">Scrubline can’t</span><ul class="t-caption c-2"><li>See repositories you didn’t pick</li><li>Change settings or delete anything</li><li>Read issues, pull requests or secrets</li></ul></div>
+          <div><span class="t-label d-cant">Scrubline can’t</span><ul class="t-caption c-2"><li>See repositories you didn’t pick</li><li>Change settings, or delete anything but its own finished review rounds</li><li>Read issues or secrets</li></ul></div>
         </div>
+        <div class="d-askperms" id="d-askperms"><span class="t-label">What GitHub will ask you to allow</span>
+          <ul class="t-caption c-2">
+            <li><b>Contents: Read and write</b>, to save comments and studio edits as new versions</li>
+            <li><b>Pull requests: Read and write</b>, to approve and close a review round</li>
+            <li><b>Actions</b> and <b>Workflows: Read and write</b>, to export MP4s on your repository’s GitHub Actions. Actions is only used when you export a video.</li>
+            <li><b>Metadata: Read-only</b>, which every GitHub app has</li>
+          </ul></div>
         <div class="d-row"><a class="sl-btn sl-btn--primary sl-btn--lg" id="d-install-go" href="${esc(K.appInstallURL)}">${I("github")}Continue on GitHub</a><a class="sl-btn sl-btn--lg sl-btn--quiet" href="#">Not now</a></div>`), { auth: true });
       // GitHub sends people to /auth/callback.html after installing; callback.js comes back to the page saved here (Home)
       $("d-install-go").addEventListener("click", () => { try { localStorage.setItem("scrubline.installReturn", location.origin + location.pathname + location.search); } catch {} });
@@ -180,7 +190,10 @@
     async function loadRepos(onProgress) {
       if (kind() === "app") {
         try {
-          const installs = await cached("installs", async () => (await all("/user/installations", (j) => j.installations)).map((i) => ({ id: i.id, account: i.account?.login || "", avatar: i.account?.avatar_url || null })));
+          const installs = K.perms                                          // one /user/installations read, shared with the Permissions check
+            ? await (async () => { const v = await K.perms.installations(); if (v.token) throw Object.assign(new Error("not an App token"), { status: v.status === 404 ? 404 : 403 });
+                return v.list.map((i) => ({ id: i.id, account: i.account.login, avatar: i.account.avatar })); })()
+            : await cached("installs", async () => (await all("/user/installations", (j) => j.installations)).map((i) => ({ id: i.id, account: i.account?.login || "", avatar: i.account?.avatar_url || null })));
           const groups = [];
           for (const [n, i] of installs.entries()) {
             onProgress?.(n + 1, installs.length);
@@ -358,7 +371,7 @@
     const homeShell = (sub, body, query = "") => `<div class="d-wrap d-page">
         <div class="d-hello"><div><h1 class="t-display-l">${esc(greeting())}</h1><p class="t-body-m c-2" id="d-sub">${sub}</p></div>
           <label class="sl-search">${I("search")}<span class="vh">Search videos and repositories</span><input class="sl-input sl-input--lg" id="d-search" type="search" placeholder="Search videos and repositories" autocomplete="off" spellcheck="false" value="${esc(query)}"></label></div>
-        ${recentHTML()}<div id="d-body">${body}</div></div>`;
+        <div id="d-permcard"></div>${recentHTML()}<div id="d-body">${body}</div></div>`;
     const banner = () => `<div id="d-banner"></div>`;
     const openOther = `<form class="d-other" id="d-other" hidden><label for="d-other-input">Open a repository by name</label>
         <div class="d-row"><input id="d-other-input" class="sl-input d-mono" placeholder="owner/name" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="sl-btn" type="submit">Open</button></div></form>`;
@@ -437,6 +450,7 @@
         returned(data);
       };
       draw();
+      if (data.via === "app" && K.perms) permCard(my);                             // something waiting for approval: one card, above the list
       $("d-search").addEventListener("input", () => filter($("d-search").value.trim(), repos.length));
       for (const r of todo) {                                                // one at a time: the page fills in as each answers
         if (my !== seq) return;
@@ -589,6 +603,7 @@
       st.branches.set(info.defaultBranch, { name: info.defaultBranch, sha: info.head, date: null, isDefault: true });
       html(`<div class="d-wrap d-page">${crumbs(full)}
         <div class="d-title"><h1 class="t-display-l">${esc(full.split("/")[1])}</h1>${info.private ? lockChip : ""}<span class="t-body-s c-2" id="d-repo-sub"></span></div>
+        <div id="d-permnote"></div>
         <div class="d-scanbox" id="d-scanbox" role="status" hidden><div><b class="t-body-s-strong" id="d-scan-status"></b><span class="t-caption c-3">Claude often builds videos in its own working copy first.</span>
           <button class="sl-btn sl-btn--sm sl-btn--quiet" id="d-scan-stop" type="button">Stop</button></div><div class="sl-progress" id="d-scan-bar" aria-hidden="true"></div></div>
         <div id="d-found"></div>
@@ -599,6 +614,7 @@
       $("d-scan-stop").addEventListener("click", () => { st.stop = true; });
       wireOnBranch(my, info);
       showFound(my, info);
+      repoPerm(full).then((px) => { if (my !== seq) return; st.perm = px; permNote(px); showFound(my, info); }).catch(() => {});
       if (!here.list.length) scan(my, info, scanBudget());                  // nothing in the main version: look elsewhere
       if (auth.get()) branchList(info).then((br) => allRounds(info, br)).then((rs) => { st.rounds = new Map(rs.map((r) => [r.name, r])); if (my === seq) showFound(my, info); }).catch(() => {});
     }
@@ -683,7 +699,7 @@
       progress(my, info);
       if (st.running) return;
       const merged = st.rounds ? [...st.rounds.values()].filter((r) => r.status === "finished") : [];
-      if (merged.length && canWrite(info)) {                                // 4. for writers: delete the fully merged rounds, after asking
+      if (merged.length && canWrite(info) && !blocked(st.perm, "edit")) {   // 4. for writers: delete the fully merged rounds, after asking
         const c = document.createElement("button"); c.type = "button"; c.className = "sl-btn sl-btn--quiet"; c.id = "d-cleanup"; c.textContent = `Clean up merged rounds (${merged.length})`;
         c.addEventListener("click", () => cleanup(info, merged, () => { scans.delete(info.full); render(); })); actions.appendChild(c);
       }
@@ -814,10 +830,12 @@
       if (my !== seq) return;
       if (!here) return cantOpen(full, project, source, { status: 404, said: `no Hyperframes project in ${project ? project + "/" : "the root"} at ${from.slice(0, 7)}` }, info);
       const D = info.defaultBranch, signedIn = !!auth.get(), fromDefault = source === D;
-      const [onDefault, rounds] = await Promise.all([
+      const [onDefault, rounds, px] = await Promise.all([
         fromDefault ? true : projectsAt(info, info.head).then((x) => x.list.some((p) => p.dir === project)).catch(() => false),
         allRounds(info, br).catch(() => []),
+        repoPerm(full).catch(() => null),                                   // checked before acting: a new round needs Contents write
       ]);
+      const noEdit = blocked(px, "edit");
       if (my !== seq) return;
       const names = br.map((b) => b.name), dateOf = (n) => br.find((b) => b.name === n)?.date || null;
       const pfx = roundPrefix(project, full);
@@ -838,8 +856,8 @@
       const purposeField = `<span class="d-purpose"><label class="t-caption" for="d-purpose">What’s this round for? <span class="c-3">(optional)</span></label>
           <input class="sl-input" id="d-purpose" maxlength="60" placeholder="e.g. client cut, legal pass" autocomplete="off" spellcheck="false"${signedIn ? "" : " disabled"}></span>`;
       const newChoice = (recommended) => choice("__review__", "Start a new review round",
-        signedIn ? `A fresh copy of ${fromDefault ? "the main version" : "this version (" + esc(srcName) + (srcWhen ? ", " + esc(srcWhen) : "") + ")"}, for a separate set of notes.` : "Sign in to start one.",
-        `new branch <span id="d-newname">${esc(fresh0)}</span> from ${esc(source)}`, recommended ? tag("Recommended", "sl-status--resolved") : "", { checked: recommended && signedIn, disabled: !signedIn, extra: purposeField });
+        noEdit ? `Needs your OK on GitHub first. ${esc(noEdit.why)}` : signedIn ? `A fresh copy of ${fromDefault ? "the main version" : "this version (" + esc(srcName) + (srcWhen ? ", " + esc(srcWhen) : "") + ")"}, for a separate set of notes.` : "Sign in to start one.",
+        `new branch <span id="d-newname">${esc(fresh0)}</span> from ${esc(source)}`, recommended && !noEdit ? tag("Recommended", "sl-status--resolved") : noEdit ? tag("Needs approval", "sl-status--open") : "", { checked: recommended && signedIn && !noEdit, disabled: !signedIn || !!noEdit, extra: purposeField });
       const roundChoice = (r, i) => i === 0 && r === rec
         ? choice(r.name, "Continue review round", `${lastChange(r)} ${esc(notesLine(notes))}`.trim(), esc(r.name), tag("Recommended", "sl-status--resolved"), { checked: true })
         : choice(r.name, "Review round", `Another open round${r.name === source ? " (the one this link points to)" : ""}. ${lastChange(r)}`, esc(r.name), "");
@@ -855,7 +873,7 @@
       const olderBlock = older.length ? `<details class="d-more" id="d-older"><summary class="t-body-s-strong">${esc(plural(older.length, "older round"))}</summary>
           <p class="t-caption c-2">Finished rounds (everything in them is in the main version) and rounds nobody has touched for ${STALE_DAYS} days.</p>
           ${older.map((r) => choice(r.name, r.status === "finished" ? "Finished round" : "Old round", `${esc(oldWhy(r, D))} ${lastChange(r)}`, esc(r.name), "")).join("")}
-          ${canWrite(info) && rounds.some((r) => r.status === "finished") ? `<button class="sl-btn sl-btn--sm" id="d-cleanup" type="button">Clean up merged rounds</button>` : ""}</details>` : "";
+          ${canWrite(info) && !noEdit && rounds.some((r) => r.status === "finished") ? `<button class="sl-btn sl-btn--sm" id="d-cleanup" type="button">Clean up merged rounds</button>` : ""}</details>` : "";
       const body = rec
         ? `${open.map(roundChoice).join("")}
            <details class="d-more" id="d-more"><summary class="t-body-s-strong">More options</summary>${newChoice(false)}${rest}</details>${olderBlock}`
@@ -864,6 +882,7 @@
       const fm = here.formats.filter((f) => f.ratio).map((f) => `${f.ratio}${f.size && !f.name ? ` (${f.size})` : ""}`);
       html(`<div class="d-wrap d-page">${crumbs(full, title)}
         <div class="d-title"><h1 class="t-display-l">${esc(title)}</h1>${info.private ? lockChip : ""}<span class="t-body-s c-2">${esc(full.replace("/", " / "))} · ${esc(project ? project + "/" : "(repository root)")}</span></div>
+        <div id="d-permnote"></div>
         <div class="d-pick">
           <form id="d-open"><fieldset>
             <legend class="t-title-l">Where should your notes go?</legend>
@@ -881,10 +900,12 @@
           </dl></aside>
         </div>
         <div id="d-mainwarn" hidden></div></div>`);
+      permNote(px);
       const pick = () => (main.querySelector('input[name="d-branch"]:checked') || {}).value;
       if (!pick()) { const first = main.querySelector('input[name="d-branch"]:not(:disabled)'); if (first) first.checked = true; }
       const purpose = () => ($("d-purpose") ? $("d-purpose").value : "");
       const newName = () => newRoundName(pfx, purpose(), names);
+      if (noEdit && $("d-purpose")) $("d-purpose").disabled = true;
       $("d-purpose")?.addEventListener("input", () => { $("d-newname").textContent = newName(); main.querySelector('input[value="__review__"]').checked = true; });
       $("d-purpose")?.addEventListener("focus", () => { main.querySelector('input[value="__review__"]').checked = true; });
       $("d-cleanup")?.addEventListener("click", () => cleanup(info, rounds, () => render()));
@@ -976,17 +997,150 @@
       });
     }
 
+    // ------------------------------------------------------------------ Permissions (hosted/permissions.js; docs/github-mode.md "Permissions")
+    // What the Scrubline app can do on each account it's installed on, checked against what each feature needs. GitHub
+    // App permissions are set on the App: when it asks for more, each installation keeps its old set until its owner
+    // approves the update on GitHub. Scrubline can't approve it; it shows the gap and links to the installation's page.
+    const PM = K.PM || null;
+    const blocked = (px, id) => { const f = PM && px ? PM.feature(px, id) : null; return f && !f.ok ? f : null; };
+    /** The App's installation on a repository's owner (null for a pasted token, no App, or no installation there). */
+    async function repoPerm(full) {
+      if (!K.perms || kind() !== "app") return null;
+      return PM.forAccount(await K.perms.load(), full.split("/")[0]);
+    }
+    const STATE = { ok: ["Works", "sl-status--resolved", "check"], approve: ["Needs approval", "sl-status--open", "alert"], unavailable: ["Not available yet", "sl-status--conflict", "alert"], suspended: ["Suspended", "sl-status--conflict", "alert"] };
+    const permsHref = (account) => "#" + new URLSearchParams({ permissions: "", ...(account ? { account } : {}) }).toString().replace("permissions=", "permissions");
+    /** On a repo or project page: what doesn't work in this account yet, in one line, with the way to fix it. */
+    function permNote(px) {
+      const box = $("d-permnote"); if (!box) return;
+      const off = px ? px.features.filter((f) => !f.future && !f.ok) : [];
+      if (!off.length) { box.replaceChildren(); return; }
+      box.innerHTML = `<div class="d-permnote" role="status">${I("alert")}<p class="t-body-s"><b>Scrubline can’t do everything in ${esc(px.account.login)} yet.</b> <span class="c-2">${off.map((f) => `${esc(f.name)}: ${esc(f.why)}`).join(" ")}</span></p>
+        <a class="sl-btn sl-btn--sm" href="${esc(permsHref(px.account.login))}">Review permissions</a></div>`;
+    }
+    /** Home: one card when an account needs someone to approve something (an update waiting, or a feature that's off). */
+    async function permCard(my) {
+      let st; try { st = await K.perms.load(); } catch { return; }
+      const box = $("d-permcard"); if (my !== seq || !box) return;
+      const need = st.installations.filter((x) => x.attention);
+      if (!need.length) { box.replaceChildren(); return; }
+      const lines = need.slice(0, 3).map((x) => { const off = x.features.filter((f) => !f.future && !f.ok).map((f) => f.name);
+        return `<li><b>${esc(x.account.login)}</b>: ${off.length ? `${esc(off.join(", "))} ${off.length === 1 ? "needs" : "need"} approval` : "new permissions are waiting for approval"}${x.owner === true ? "" : ` <span class="c-3">(${esc(PM.approver(x))})</span>`}</li>`; }).join("");
+      box.innerHTML = `<section class="d-permcard" id="d-permcard-in" aria-labelledby="d-permcard-h">${I("alert")}<div><h2 class="t-title-m" id="d-permcard-h">Scrubline needs your OK on GitHub</h2>
+        <ul class="t-body-s c-2">${lines}${need.length > 3 ? `<li>and ${esc(plural(need.length - 3, "more account"))}</li>` : ""}</ul></div>
+        <a class="sl-btn sl-btn--primary" href="${esc(permsHref(need.length === 1 ? need[0].account.login : null))}">Review permissions</a></section>`;
+    }
+    let unwatch = null;                                                     // the panel's "came back to this tab" check
+    const stopWatch = () => { if (unwatch) { unwatch(); unwatch = null; } };
+    const plainSel = (x, n) => (x.selection === "all" ? "All repositories" : n == null ? "Selected repositories" : `${plural(n, "selected repository", "selected repositories")}`);
+    /** The panel: one row per installation, each feature with whether it works; filtered to one account from a repo or the studio. */
+    async function permissionsView(my, only) {
+      const head = (sub) => `${crumbsHome("Permissions")}<div class="d-title"><h1 class="t-display-l">Permissions</h1>${sub ? `<span class="t-body-s c-2" id="d-perm-checked">${sub}</span>` : ""}</div>
+        <p class="t-body-m c-2 d-perm-lede">What the Scrubline app can do on each account it’s installed on. GitHub sets an app’s permissions once for each account, and asks that account’s owner to approve anything new.</p>`;
+      const addNew = K.appInstallURL ? ext(K.appInstallURL, "Add another account", "sl-btn", "plus") : "";
+      if (kind() !== "app" || !K.perms) return permsToken(head(""));
+      html(`<div class="d-wrap d-page d-perms">${head("")}<p class="t-body-s c-2 d-scanbox" role="status" id="d-perm-status">Checking with GitHub…</p></div>`);
+      let st, counts = new Map(), note = null;
+      try { st = await K.perms.load(); } catch (e) { if (my !== seq) return; return permsFailed(head(""), e); }
+      if (my !== seq) return;
+      if (st.kind === "token") return permsToken(head(""));
+      const draw = () => {
+        if (my !== seq) return;
+        const list = only ? st.installations.filter((x) => x.account.login.toLowerCase() === only.toLowerCase()) : st.installations;
+        const filterBar = only ? `<p class="t-body-s c-2 d-perm-filter">Showing <b>${esc(only)}</b> only. <a class="sl-link" href="#permissions">Show all accounts</a></p>` : "";
+        const body = !st.installations.length
+          ? `<section class="sl-empty d-none" id="d-perm-none"><h2 class="t-display-m">Scrubline isn’t on any account yet.</h2><p class="t-body-m c-2">Add it to your account or an organisation, and choose the repositories with your videos. New installs get every permission Scrubline asks for.</p><div class="d-row">${addNew}</div></section>`
+          : !list.length
+            ? `<section class="sl-empty d-none" id="d-perm-none"><h2 class="t-display-m">Scrubline isn’t installed on ${esc(only)}.</h2><p class="t-body-m c-2">Someone who owns ${esc(only)} can add it, and choose which repositories it can open.</p><div class="d-row">${addNew}</div></section>`
+            : list.map((x) => permRow(x, counts.get(x.id))).join("");
+        $("d-perm-body").innerHTML = filterBar + body;
+        $("d-perm-checked").textContent = `Checked ${K.clock(st.at)}${st.app ? "" : " · couldn’t read what the app asks for, so anything missing is shown as needing approval"}`;
+        $("d-perm-note").innerHTML = note ? `<div class="d-permupdated" role="status">${I("check")}<span><b>Permissions updated.</b> ${esc(note)}</span></div>` : "";
+        for (const b of main.querySelectorAll("[data-copy]")) b.addEventListener("click", async () => {
+          const out = b.closest(".d-perm__owner").querySelector("[data-copied]");
+          try { await navigator.clipboard.writeText(b.dataset.copy); out.textContent = "Copied. Send it to them: GitHub shows the request on that page."; }
+          catch { out.textContent = "Couldn’t copy here. Select the link above and copy it."; }
+        });
+      };
+      html(`<div class="d-wrap d-page d-perms">${head("x")}<div id="d-perm-note"></div><div class="d-row d-perm-actions">${addNew}<button class="sl-btn sl-btn--quiet" id="d-perm-refresh" type="button">${I("refresh", "sm")}Refresh</button></div><div id="d-perm-body"></div></div>`);
+      draw();
+      // "N selected repositories": the count of what this person can open there (1 call each, once per session)
+      for (const x of st.installations) {
+        if (x.selection === "all" || (only && x.account.login.toLowerCase() !== only.toLowerCase())) continue;
+        const known = cache.get("inst." + x.id);
+        const n = known ? known.length : await cached("instcount." + x.id, async () => +((await ghJSON(`/user/installations/${encodeURIComponent(x.id)}/repositories?per_page=1`)).total_count) || 0).catch(() => null);
+        if (my !== seq) return;
+        if (n != null) { counts.set(x.id, n); const el = main.querySelector(`#d-perm-${x.id} .d-perm-repos`); if (el) el.textContent = plainSel(x, n); }
+      }
+      const recheck = async (why) => {
+        if (my !== seq) return;
+        const before = st;
+        $("d-perm-refresh").disabled = true;
+        try { st = await K.perms.load({ fresh: true }); } catch (e) { if (my === seq) { $("d-perm-refresh").disabled = false; $("d-perm-checked").textContent = `GitHub didn’t answer (${e.status || "offline"}). Showing what was checked at ${K.clock(before.at)}.`; } return; }
+        if (my !== seq) return;
+        const fixed = [];
+        for (const x of st.installations) { const was = before.installations.find((y) => y.id === x.id);
+          for (const f of x.features) if (!f.future && f.ok && was && !PM.feature(was, f.id).ok) fixed.push(`${f.name} works now in ${x.account.login}.`);
+          if (was && was.pending && was.pending.length && x.pending && !x.pending.length && !fixed.some((t) => t.endsWith(`in ${x.account.login}.`))) fixed.push(`${x.account.login} has the app’s new permissions.`); }
+        note = fixed.length ? fixed.join(" ") : why === "refresh" ? null : note;
+        draw(); $("d-perm-refresh").disabled = false;
+      };
+      $("d-perm-refresh").addEventListener("click", () => recheck("refresh"));
+      // back from approving on GitHub (another tab): check again, at most every 3 s
+      let last = Date.now();
+      const wake = () => { if (document.hidden || Date.now() - last < 3000) return; last = Date.now(); recheck("focus"); };
+      document.addEventListener("visibilitychange", wake); window.addEventListener("focus", wake);
+      unwatch = () => { document.removeEventListener("visibilitychange", wake); window.removeEventListener("focus", wake); };
+    }
+    function permRow(x, n) {
+      const shown = x.features.filter((f) => !f.future), toApprove = shown.some((f) => f.state === "approve") || !!(x.pending && x.pending.length);
+      const who = PM.approver(x);
+      const [stText, stCls] = x.suspended ? ["Suspended", "sl-status--conflict"] : toApprove ? ["Needs approval", "sl-status--open"] : x.works ? ["Everything works", "sl-status--resolved"] : ["Some features aren’t available", "sl-status--conflict"];
+      const kindText = x.account.type === "Organization" ? "Organization" : x.owner ? "Your account" : "Personal account";
+      return `<section class="d-perm" id="d-perm-${esc(x.id)}" data-account="${esc(x.account.login)}" aria-labelledby="d-perm-h-${esc(x.id)}">
+        <div class="d-perm__head">${avatar(x.account.avatar, x.account.login, "sl-av d-perm__av")}<div class="d-perm__who"><h2 class="t-title-l" id="d-perm-h-${esc(x.id)}">${esc(x.account.login)}</h2>
+          <span class="t-caption c-2">${esc(kindText)} · <span class="d-perm-repos">${esc(plainSel(x, n))}</span></span></div><span class="sl-status ${stCls}" data-status>${esc(stText)}</span></div>
+        ${x.pending && x.pending.length ? `<p class="t-body-s d-perm__pending">Scrubline now asks for ${esc(x.pending.join(", "))}. GitHub keeps this account on the old permissions until ${x.owner === true ? "you approve" : "an owner approves"} the update.</p>` : ""}
+        <ul class="d-perm__list">${shown.map((f) => { const [t, c, ic] = STATE[f.state];
+          return `<li class="d-perm__f is-${esc(f.state)}" data-feature="${esc(f.id)}"><span class="d-perm__ic">${I(ic, "sm")}</span><div><b class="t-body-s-strong">${esc(f.name)}</b> <span class="sl-status ${c}">${esc(t)}</span>
+            ${f.ok ? "" : `<p class="t-caption c-2">${esc(f.why)}${f.state === "unavailable" ? " Scrubline’s app doesn’t ask GitHub for this yet, so there’s nothing to approve." : ""}</p>`}</div></li>`; }).join("")}</ul>
+        ${who && toApprove ? `<div class="d-perm__owner"><p class="t-body-s"><b>${esc(who)}</b> ${x.owner === null ? "If that’s you, press Approve new permissions. If not, send an owner this link:" : "Send them this link:"}</p>
+          <div class="d-row"><code class="t-mono d-perm__url">${esc(x.url)}</code><button class="sl-btn sl-btn--sm" type="button" data-copy="${esc(x.url)}">${I("link", "sm")}Copy link</button></div><p class="t-caption c-2" role="status" data-copied></p></div>` : ""}
+        <div class="d-row d-perm__actions">${toApprove ? ext(x.url, "Approve new permissions", "sl-btn sl-btn--primary") : ""}${ext(x.url, "Choose repositories", "sl-btn")}</div>
+      </section>`;
+    }
+    /** A pasted token (or no App on this Scrubline): its permissions aren't visible to Scrubline, so say what it needs instead. */
+    function permsToken(head) {
+      const rows = PM ? PM.FEATURES.filter((f) => !f.future).map((f) => `<li><b class="t-body-s-strong">${esc(f.name)}</b><span class="t-caption c-2">${esc(Object.entries(f.needs).map(([k, l]) => PM.label(k, l)).join(" and "))}</span></li>`).join("") : "";
+      html(`<div class="d-wrap d-page d-perms">${head}<section class="d-panel d-perm-token" id="d-perm-token"><div class="sl-empty">
+        <h2 class="t-display-m">You’re signed in with a pasted token.</h2>
+        <p class="t-body-m c-2">A token carries its own permissions, and GitHub doesn’t show them to Scrubline, so there’s nothing to check here. For everything to work, give the token these permissions on your video repositories:</p>
+        <ul class="d-perm-need">${rows}</ul>
+        <div class="d-row">${ext("https://github.com/settings/personal-access-tokens", "Edit your tokens on GitHub", "sl-btn sl-btn--primary")}</div>
+        ${K.C && K.C.clientId ? `<p class="t-caption c-2">Prefer not to manage a token? Sign out and use <b>Continue with GitHub</b>: Scrubline then checks the app’s permissions on each account for you.</p>` : ""}
+      </div></section></div>`);
+    }
+    function permsFailed(head, e) {
+      html(`<div class="d-wrap d-page d-perms">${head}<section class="d-panel"><div class="sl-empty"><span class="sl-status sl-status--conflict">${I("offline", "sm")}GitHub didn’t answer</span>
+        <h2 class="t-display-m">We couldn’t check the permissions.</h2><p class="t-body-m c-2">${esc((e && e.message) || e)}</p>
+        <div class="d-row"><button class="sl-btn sl-btn--primary" id="d-retry" type="button">${I("refresh")}Try again</button></div></div></section></div>`);
+      $("d-retry").addEventListener("click", () => { cache.drop("perms"); try { for (const k of Object.keys(sessionStorage)) if (k.startsWith("scrubline.dash.perms.")) sessionStorage.removeItem(k); } catch {} render(); });
+    }
+    const crumbsHome = (last) => `<nav class="t-body-s c-2 d-crumbs" aria-label="Breadcrumb"><a href="#" class="sl-link">Home</a><span aria-hidden="true">/</span><span>${esc(last)}</span></nav>`;
+
     // ------------------------------------------------------------------ routing
     function render() {
       const my = ++seq; K.renderLive(); bar();
       clearTimeout(retryTimer);
       $("b-refresh").hidden = !auth.get();                                    // signed out there's no list to refresh
       $("b-refresh").title = "Reload the lists from GitHub";
-      const { repo, project, branch, page } = route();
+      const { repo, project, branch, page, perms, account } = route();
+      stopWatch();
       if (page === "install") return install();
       if (page) { if (!auth.get()) return signin(page === "signin-token");                // signed in (e.g. a pasted token): back where sign-in started
         const next = K.nextURL(); try { sessionStorage.removeItem("scrubline.next"); } catch {} return location.replace(next || "#"); }
       if (!auth.get() && !repo) return landing();                            // signed out, a public repo can still be looked at
+      if (perms) return permissionsView(my, account && /^[A-Za-z0-9-]{1,39}$/.test(account) ? account : null);
       if (repo && !NAME_OK(repo)) return cantOpen(String(repo).slice(0, 140), null, null, { status: 404, said: "not a repository name (owner/name)" });
       if (repo && project != null) return projectView(my, repo, project.replace(/^\/+|\/+$/g, ""), branch);
       if (repo) return repoView(my, repo);

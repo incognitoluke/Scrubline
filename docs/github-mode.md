@@ -283,6 +283,7 @@ the scenes origin and the postMessage API are unchanged).
 | `#signin` (`#signin-token`) | sign in: **Continue with GitHub**; "Other ways to sign in" (a pasted token) tucked away (open) | 0 |
 | `#install` | add repositories, in plain words (what GitHub will ask, what Scrubline can and can't do), then **Continue on GitHub** (`github.com/apps/<slug>/installations/new`, same tab; Home is saved as the way back) | 0 |
 | `#` (signed in) | a greeting, search, "Continue where you left off" (recent sessions), and **Your videos**: the 4 most recently pushed repositories are looked inside and their videos listed (title from `meta.json` or the folder, length, formats, the main version, open notes on it); the others are listed to open. Loading, error (Try again, and again automatically after 2 minutes), nothing-to-review and no-results states | 3 for the list: `/user`, `/user/installations`, one `/user/installations/{id}/repositories` page per installation per 100 repos (a pasted token: `/user/repos`, up to 3 pages), then 3 per repository looked inside (the repo, its head, the tree; cached, so going back costs nothing) |
+| `#permissions[&account=a]` | what the Scrubline app can do on each account (see "Permissions") | 0 more on Home's session (installations shared with the list, `/apps/<slug>` read once), + 1 per installation with selected repositories for the count |
 | `#repo=o/n` | that repo's videos, grouped by folder, with length, formats, scenes and files, and the places (branches) each is in, in plain words (see "Projects on other branches") | 3 for the main version: the repo, its head, the tree. Each candidate's `index.html` (and `meta.json`, format folders' `index.html`, `.scrubline/comments.json`) comes from raw (public) or the contents API (private, 1 each). Other branches: below |
 | `#repo=o/n&project=p[&branch=b]` | "Where should your notes go?" (see "Review rounds"): with an open round for the video, **Continue review round** (the most recently changed, preselected and recommended, with its last change, open notes and who wrote them), then the other open rounds; **More options** holds **Start a new review round** (with "What's this round for?"), Claude's working copies, `b` itself and the **Main version** (only if the video is on it). With no open round, **Start a new review round** is first and preselected. Finished and old rounds are behind "N older rounds", with **Clean up merged rounds** for writers. Writing straight to the main version (or to `b`, unless it's a review round) asks first, in a dialog. A link to a branch or project that isn't there says so ("We can't find this video"), with details for builders | the branch list and the activity feed (shared with the repo view, cached), + 1 for `b`'s head, + 1 for its tree if it wasn't read already, + 1 compare per `scrubline/*` branch (the newest 20; cached per pair of heads), + the open round's comments file (raw for a public repo, 1 call for a private one) |
 | Open | a new round is created from the head of the branch the project was found on, `b` (or the default branch) (`POST /repos/{o}/{r}/git/refs`; `422` "already exists" means reuse it), after the one-line "There's already an open round…" question when one is open; then `?repo=&branch=&project=`, the studio as before | 0–1 |
@@ -386,8 +387,8 @@ A `scrubline/*` branch is a review round. The picker used to recommend a new rou
   the project's other open rounds (`G.reviewRounds` in `src/git.mjs`, from the clone's refs: local mode reads its own
   branches, github mode fetches `refs/heads/scrubline/*` first), and the count of finished or old ones.
 
-**GitHub App permissions:** *Contents: Read and write*, *Metadata: Read-only*, and, for **Ask for approval**, *Pull
-requests: Read and write*. Listing installations and their repositories with a user token needs no extra permission (and
+**GitHub App permissions** (the full set is under "Permissions" below): *Contents: Read and write*, *Metadata:
+Read-only*, and, for **Ask for approval**, *Pull requests: Read and write*. Listing installations and their repositories with a user token needs no extra permission (and
 Metadata covers the repositories); creating and deleting a branch, merging a pull request and `POST /merges` are Contents
 writes; opening and listing pull requests need *Pull requests*. Without it, **Merge now** still works (through the merge
 API) and **Ask for approval** says what's missing.
@@ -435,8 +436,10 @@ own GitHub Actions and keeps the result on GitHub. The panel is the same one the
 - **Permissions.** The GitHub App (or a fine-grained token) needs, on top of *Contents: Read and write*:
   *Actions: Read and write* (dispatch, runs, cancel) and *Workflows: Read and write* (committing the workflow file;
   only for Set up exports). *Pull requests: Read and write* is needed only for the protected-branch fallback (and
-  already for Ask for approval). When one is missing the panel names it and says where to approve it: for the App, an
-  owner accepts the updated permissions (Settings → Applications → Scrubline → Review request); for a token, edit the
+  already for Ask for approval). Signed in with the App, the studio knows before anyone presses Export (see
+  "Permissions" below): **Export** in the bar is off, with **Needs approval** beside it linking to the Permissions panel
+  filtered to the repository's account, and the panel shows the reason instead of an Export button, so an export never
+  fails after it started. If GitHub refuses anyway, the message links to the same panel; for a token, it says to edit the
   token. GitHub's answers it detects: `403` on `/actions/…` (Actions), `403 refusing to allow a GitHub App to create or
   update workflow …` (Workflows), a workflow `disabled_manually` or Actions turned off for the repository.
 - **Cost and time:** it uses the repository's Actions minutes (free for public repositories). Measured on
@@ -445,6 +448,83 @@ own GitHub Actions and keeps the result on GitHub. The panel is the same one the
   (400 lit cubes) in 47 s (4.7×, 7.3 MB). A whole run of the sample is about 1 min 10 s of Actions time, plus the wait
   for a runner. The panel estimates `formats × length × 3.2 + 45 s` and says it's an estimate; 3D-heavy films take
   longer. For comparison, the local studio here (2 workers, software GL) took 28–30 s for the sample.
+
+### Permissions (`hosted/permissions.js`)
+
+A GitHub App's permissions are set on the App, not per repository. A new install gets the App's current set. When the
+App asks for more, **every existing installation keeps its old set** until its owner approves the update on GitHub: the
+account's owner for a personal account, an owner of the organisation for an organisation. Until then, the new
+permissions just aren't there (GitHub answers `403 Resource not accessible by integration`). Scrubline can't approve an
+update through the API; it can see the gap and link to the page where GitHub shows the request.
+
+**The full set the App should request:**
+
+| Permission | Level | For |
+|---|---|---|
+| Contents | Read and write | comments and studio edits (commits to the two data files), starting and deleting review rounds, merging (`POST /merges`), Set up exports |
+| Metadata | Read-only | every App has it: the repository, its branches, who can write |
+| Pull requests | Read and write | Approve and close a round (**Ask for approval**, and **Merge now** through a pull request); the protected-branch fallback of Set up exports. Without it, Merge now still works through the merge API |
+| Actions | Read and write | Export: dispatch the workflow, follow the run and its steps, cancel it |
+| Workflows | Read and write | Set up exports: commit `.github/workflows/scrubline-render.yml` (GitHub refuses that file from an App without it) |
+
+`hosted/permissions.js` holds that list once, as features (what the person can do) and the permissions each needs:
+*Comments and studio edits* (Contents write, Metadata read), *Approve and close a round* (Pull requests write),
+*Export MP4 on GitHub* (Actions write, Workflows write), and *Create a repo for me*, a hook for later (not shown, not
+counted; GitHub's docs file repository creation with an App user token under Administration: write, to be confirmed
+when it's built). Each permission has one line saying why, shown when it's missing.
+
+**Add permissions in batches.** Every change to the App's permissions asks every installation's owner to approve again,
+and until each does, the new features don't work there. Collect what the next features need and change the App once.
+
+**What Scrubline reads** (App sign-ins only, from the broker origin, cached in `sessionStorage` for the tab's session
+under `scrubline.dash.perms.v1.<login>.`, so Home's **Refresh** and an install return drop it):
+
+- `GET /user/installations`: each installation's `permissions` (what its owner has approved), `repository_selection`,
+  `html_url` and `account`. Home's repository list uses the same read, so Home costs one call more than before
+  (`/apps/<slug>`). A pasted token gets `403` here (only an App user token can list installations).
+- `GET /apps/<GITHUB_APP_SLUG>`: the App's current requested `permissions`. A permission the App requests that an
+  installation doesn't have means an update is waiting for that installation's owner. If this read fails, a gap is still
+  shown as "Needs approval" (the likely reason), with a note that the App's own set couldn't be read.
+- A feature is **Works**, **Needs approval** (the App asks for what's missing: approve the update), **Not available
+  yet** (Scrubline's App doesn't ask for it, so there's nothing to approve) or **Suspended**.
+
+*Verifying with a real token:* both calls are GitHub's documented REST endpoints (`/user/installations` needs a user
+access token of the App, and its items carry `permissions`; `/apps/{slug}` answers anyone for a public App and carries
+`permissions`). They couldn't be called from the environment this was built in (its GitHub proxy only allows
+repository-scoped paths), so they're tested against `test/fake-github.mjs` only. To check on the deployed studio, signed
+in with the App, run in the console on `scrubline.video`:
+`const t = JSON.parse(localStorage["scrubline.auth"]).access, h = { Authorization: "Bearer " + t };
+for (const p of ["/user/installations", "/apps/" + SCRUBLINE_HOSTED.appSlug]) console.log(p, await (await fetch("https://api.github.com" + p, { headers: h })).json());`
+
+**The panel** (`#permissions`, from the account menu's **Permissions**; `#permissions&account=<login>` filters it to one
+account): one row per installation (your account and each organisation) with its avatar and name, *All repositories*
+or *N selected repositories* (the count of those this person can open: `…/repositories?per_page=1`, once per session),
+the features with whether each works and, if not, which permission it needs and why in one line. **Approve new
+permissions** (when something's waiting) and **Choose repositories** open the installation's `html_url`
+(`github.com/settings/installations/<id>`, or `github.com/organizations/<org>/settings/installations/<id>`), where
+GitHub shows the pending request; **Add another account** opens `github.com/apps/<slug>/installations/new`. When the
+signed-in person may not be the one who approves (an organisation, or someone else's personal account), the row says
+"Only an owner of <org> can approve this." with the exact link and **Copy link**. Whether someone owns an organisation
+isn't checked: that needs the Members permission, which Scrubline doesn't ask for. Coming back to the tab checks again
+(fresh, at most every 3 s) and says "Permissions updated." for each feature that now works; **Refresh** does the same.
+A pasted token gets a page saying what the token needs (its permissions aren't visible to Scrubline); an App sign-in on
+no account yet gets **Add another account**.
+
+**Checked before acting:**
+
+- Home shows a card ("Scrubline needs your OK on GitHub") when any installation has an update waiting or a feature that
+  needs approval, with **Review permissions**.
+- In the studio (signed in with the App) the broker reads the repository owner's installation once (an App is
+  installed at most once per account) and, when Export isn't allowed, turns **Export** off with **Needs approval**
+  beside it (to the panel, filtered, in a new tab); the Export panel shows the reason and **Review permissions** instead
+  of an Export button, and past exports can still be downloaded. Missing only *Workflows* blocks Export only while the
+  workflow file isn't on the default branch yet (it's needed to add that file, not to run it). Without Pull requests, **Approve and close this round**
+  shows **Ask for approval** off with the reason, and keeps **Merge now**. Without Contents write the studio is
+  watch-only, with the reason. Coming back to the tab re-checks (at most every 5 s) and says "Permissions updated".
+- The repo and project pages say what doesn't work in that account, with **Review permissions**; without Contents write,
+  **Start a new review round** and **Clean up merged rounds** are off.
+- The first sign-in's welcome step (`#install`) lists what GitHub will ask to allow, including "Actions is only used when
+  you export a video."
 
 ### Claude's side (`src/mcp.mjs`)
 
@@ -514,6 +594,13 @@ ignored, so a crafted link can't point the token at another server.
   surviving and saving after; `npm run smoke` covers the same locally, plus a plan refused for two units on one
   file, a unit that fails while the others commit, and the method in the server's instructions. `SCRUBLINE_SHOTS=<dir>`
   saves the dashboard's views (and section 17's sequence) as screenshots.
+  And permissions (section 19), with the fake's installations (`permissions`, `repository_selection`, `html_url`,
+  `account`) and `/apps/<slug>`: every permission approved shows every feature working; an organisation without
+  *Actions* shows Export as needing approval with its installation link, Home's card, the studio's Export off before
+  acting with a link to the panel filtered to that account (and no call to `/actions/` at all); "Only an owner of example
+  can approve this" with the link copied; after the fake approves the update, a focus re-check clears the warning in the
+  panel and in the studio; without *Pull requests*, Ask for approval off and Merge now kept; a pasted token explained
+  instead of an empty panel; no installation; and the welcome step naming Actions.
   And Export (section 18), against the fake's Actions and releases: missing *Actions* and *Workflows* permissions named
   in the panel, a protected default branch getting a pull request, Set up exports committing the workflow to `main`,
   a dispatch with the right inputs, progress through the stages, the download into a Blob when the asset host sends

@@ -49,6 +49,9 @@
   const studioLink = (repo, branch, project) => `/?repo=${encodeURIComponent(repo)}&branch=${encodeURIComponent(branch)}${project ? "&project=" + encodeURIComponent(project) : ""}${testQuery()}`;
   const dashboardLink = () => "/" + (testQuery() ? "?" + testQuery().slice(1) : "");
 
+  /** The dashboard's Permissions panel (hosted/dashboard.js), filtered to one account when `owner` is given. */
+  const permsLink = (owner) => dashboardLink() + "#permissions" + (owner ? "&account=" + encodeURIComponent(owner) : "");
+
   // ---------------------------------------------------------------- recent sessions (this browser, this origin)
   const RK = "scrubline.recent";
   const recent = {
@@ -113,6 +116,10 @@
     return r.json();
   }
   const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  // What the GitHub App may do on each account (hosted/permissions.js): read with the App's user token only (a pasted
+  // token's permissions aren't visible to Scrubline), cached for the tab's session.
+  const PM = window.ScrublinePermissions;
+  const perms = PM && C.appSlug ? PM.create({ gh, slug: C.appSlug, login: () => G.login }) : null;
   const b64 = (s) => { const u = new TextEncoder().encode(s); let out = ""; for (let i = 0; i < u.length; i += 0x8000) out += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(out); };
   const unb64 = (s) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g, "")), (c) => c.charCodeAt(0)));
 
@@ -394,7 +401,8 @@
   function openExport(v = {}) {
     if (!window.ScrublineBrokerExports || !window.ScrublineExportPanel) return toast("Export didn't load. Reload the page.");
     exportsX ||= window.ScrublineBrokerExports.create({ OWNER, NAME, R, gh, ghJSON, esc, enc, G, LOCAL, b64, tree, project: () => PROJECT, branch: () => BRANCH,
-      authKind: () => (auth.get() || {}).kind || "pat", pending: () => (draft ? pendingCount() : 0), flush: () => flush("export"), headNow: async () => (await headSha()).sha });
+      authKind: () => (auth.get() || {}).kind || "pat", pending: () => (draft ? pendingCount() : 0), flush: () => flush("export"), headNow: async () => (await headSha()).sha,
+      blocked: () => blockedBy("export"), permsLink: () => permsLink(OWNER), recheck: () => checkPerms(true) });
     exportsX.open(v);
   }
   function roundClosed() {
@@ -440,11 +448,13 @@
       box.querySelector("#b-fin-go").addEventListener("click", () => act("close")); return box.querySelector("#b-fin-go").focus();
     }
     const openPR = f.pr && f.pr.state === "open" ? f.pr : null;
+    const noPR = blockedBy("finish");                                       // checked before acting: without Pull requests, only Merge now (the merge API)
     shell("Approve and close this round", `<p>${esc(f.ahead)} change${f.ahead === 1 ? "" : "s"} in this round (comments, studio edits and Claude’s fixes) ${f.ahead === 1 ? "isn’t" : "aren’t"} in ${esc(main)} yet.${openPR ? ` Approval was asked in pull request #${esc(openPR.number)}.` : ""}</p>
       <fieldset class="b-cf"><legend class="b-vh">How to finish</legend><div class="b-cf-1">
         <label class="b-choice is-on"><input type="radio" name="b-fin" value="merge" checked><b>Merge now</b><span class="b-choice__val">Put this round into ${esc(main)} now and close it. If it doesn’t merge cleanly, nothing changes.</span></label>
-        ${openPR ? "" : `<label class="b-choice"><input type="radio" name="b-fin" value="ask"><b>Ask for approval</b><span class="b-choice__val">Open a pull request so someone can approve it on GitHub. The round closes once it’s merged.</span></label>`}
-      </div></fieldset>${git(`A pull request from <code>${esc(BRANCH)}</code> into <code>${esc(f.D)}</code>${openPR ? ` (#${esc(openPR.number)})` : ""}, merged with a merge commit${f.pullsOk ? "" : " (without access to pull requests: GitHub’s merge API, the same merge commit)"}.`)}<p class="b-fin-status" id="b-fin-status" role="status"></p>`,
+        ${openPR ? "" : noPR ? `<p class="b-choice b-choice--off" id="b-fin-noask"><b>Ask for approval</b><span class="b-choice__val">${esc(noPR.why)} <a href="${esc(permsLink(OWNER))}" target="_blank" rel="noopener">Review permissions</a></span></p>`
+          : `<label class="b-choice"><input type="radio" name="b-fin" value="ask"><b>Ask for approval</b><span class="b-choice__val">Open a pull request so someone can approve it on GitHub. The round closes once it’s merged.</span></label>`}
+      </div></fieldset>${git(`A pull request from <code>${esc(BRANCH)}</code> into <code>${esc(f.D)}</code>${openPR ? ` (#${esc(openPR.number)})` : ""}, merged with a merge commit${f.pullsOk && !noPR ? "" : " (without access to pull requests: GitHub’s merge API, the same merge commit)"}.`)}<p class="b-fin-status" id="b-fin-status" role="status"></p>`,
       `<button class="b-btn" type="button" data-cancel>Cancel</button><button class="b-btn b-primary" type="button" id="b-fin-go">Approve and close</button>`);
     const go = box.querySelector("#b-fin-go");
     box.querySelectorAll('input[name="b-fin"]').forEach((r) => r.addEventListener("change", () => { go.textContent = r.value === "ask" && r.checked ? "Ask for approval" : "Approve and close"; }));
@@ -623,6 +633,12 @@
     $("b-project").title = studio ? `Other projects in ${OWNER}/${NAME}` : "";
     $("b-repo").innerHTML = "";
     $("b-details").innerHTML = `${svg("code")}Details`; $("b-export").innerHTML = `${svg("download")}Export`; $("b-export").hidden = !studio || G.closed; $("b-share").innerHTML = `${svg("link")}Share`;
+    const xb = studio && !G.closed ? exportBlocked() : null, why = $("b-export-why");   // checked before acting: off, with the reason and the way to fix it
+    $("b-export").disabled = !!xb;
+    $("b-export").title = xb ? `Export needs your OK on GitHub. ${xb.why}` : "Render this version to an MP4 on GitHub Actions";
+    if (xb) $("b-export").setAttribute("aria-describedby", "b-export-why"); else $("b-export").removeAttribute("aria-describedby");
+    why.hidden = !xb;
+    if (xb) { why.innerHTML = `${svg("alert")}<span>${xb.state === "unavailable" ? "Not available" : "Needs approval"}</span>`; why.href = permsLink(OWNER); why.title = xb.why; why.setAttribute("aria-label", `Export needs approval: ${xb.why} Open Permissions.`); }
     theme.apply(); renderRound();
     const acct = $("b-account");
     acct.replaceChildren();
@@ -686,7 +702,37 @@
     const acc = { event: "access", ...accessNow() };
     const k = JSON.stringify(acc); if (k === G.accessSent) return; G.accessSent = k; tell(acc);
   }
-  const accessNow = () => ({ comment: !!G.login && !G.readOnly, edit: !!G.login && !G.readOnly, finish: canFinish(), why: !G.login ? "Sign in to comment and edit" : G.readOnly || "", login: G.login || null });
+  const accessNow = () => { const x = exportBlocked();
+    return { comment: !!G.login && !G.readOnly, edit: !!G.login && !G.readOnly, finish: canFinish(), why: !G.login ? "Sign in to comment and edit" : G.readOnly || "", login: G.login || null,
+      export: !x, exportWhy: x ? x.why : "" }; };
+
+  // ---------------------------------------------------------------- permissions, checked before acting (hosted/permissions.js)
+  // In a studio signed in with the App: the installation on this repository's owner, read once per tab session (2 calls,
+  // shared with the dashboard), so Export and "Ask for approval" are off, with the reason and a link to the Permissions
+  // panel, before anyone starts them. Coming back to the tab while something's missing checks again (at most every 5 s).
+  G.perm = null;
+  /** A feature this repository's installation can't do yet ({ why, state }), or null (it can, or it isn't known). */
+  function blockedBy(id) {
+    const f = PM && G.perm ? PM.feature(G.perm, id) : null;
+    return f && !f.ok ? f : null;
+  }
+  let permAt = 0, permWhy = null;
+  async function checkPerms(fresh) {
+    if (!perms || !G.login || (auth.get() || {}).kind !== "app" || G.mode !== "studio") return;
+    if (fresh && Date.now() - permAt < 5000) return;
+    permAt = Date.now();
+    const was = ["edit", "finish", "export"].filter((id) => blockedBy(id));
+    try { G.perm = PM.forAccount(await perms.load({ fresh }), OWNER); } catch { return; }
+    const edit = blockedBy("edit");
+    if (edit && !G.readOnly) { G.readOnly = permWhy = `Scrubline can’t save to ${OWNER}/${NAME} yet: ${edit.why}`; }
+    else if (!edit && permWhy && G.readOnly === permWhy) { G.readOnly = null; permWhy = null; }
+    const fixed = was.filter((id) => !blockedBy(id));
+    if (fixed.length) toast(`Permissions updated. ${fixed.map((id) => PM.FEATURES.find((f) => f.id === id).name).join(", ")} ${fixed.length === 1 ? "works" : "work"} now.`);
+    renderBar(); renderSave(); renderAccess();
+  }
+  /** Export, as far as the bar can tell: Workflows alone is only needed to add the workflow, so the panel decides that one. */
+  const exportBlocked = () => { const f = blockedBy("export"); return f && !(f.missing.length && f.missing.every((m) => m.key === "workflows")) ? f : null; };
+  const permsMissing = () => ["edit", "finish", "export"].some((id) => blockedBy(id));
   function toast(text) { const t = $("b-toast"); t.textContent = text; t.hidden = false; clearTimeout(G.toastT); G.toastT = setTimeout(() => { t.hidden = true; }, 4000); }
   async function share() {
     const link = location.origin + studioLink(`${OWNER}/${NAME}`, BRANCH, PROJECT).replace(/&(scenes|api|raw|oauth|poll|anon)=[^&]*/g, LOCAL ? "$&" : "");
@@ -718,6 +764,7 @@
     $("b-signout").hidden = !a;
     $("b-github").hidden = !C.clientId;
     $("b-patnote").hidden = !!C.clientId;
+    $("b-perms").hidden = !a; $("b-perms").href = permsLink();
   }
   /** Check a pasted token with GitHub and keep it. Returns an error message, or nothing (and reloads). */
   async function savePat(t, next) {
@@ -748,6 +795,9 @@
     $("b-refresh").addEventListener("click", () => (G.mode === "studio" ? poll(true) : G.onRefresh && G.onRefresh()));
     $("b-github").addEventListener("click", () => signInWithGitHub());
     $("b-cancel").addEventListener("click", () => ($("b-menu").hidden = true));
+    $("b-perms").addEventListener("click", () => { $("b-menu").hidden = true; });
+    const permWake = () => { if (!document.hidden && G.mode === "studio" && permsMissing()) checkPerms(true); };   // back from approving on GitHub
+    document.addEventListener("visibilitychange", permWake); window.addEventListener("focus", permWake);
     $("b-signout").addEventListener("click", async () => {
       if (draft && (await flush("signout")) !== "saved" && draft && !confirm("Your studio edits couldn't be saved yet. Sign out anyway? They stay in this browser as a draft.")) return;
       auth.clear(); location.reload();
@@ -824,7 +874,7 @@
     if (!OWNER) {
       if (!window.ScrublineDashboard) return fail("The dashboard didn't load. Reload the page.");
       return window.ScrublineDashboard.start({ C, LOCAL, API, RAW, OAUTH, G, $, esc, enc, gh, ghJSON, token, auth, rate, clock, renderBar, renderLive,
-        signInWithGitHub, savePat, nextURL, recent, studioLink, fail, appInstallURL: C.appSlug ? `https://github.com/apps/${encodeURIComponent(C.appSlug)}/installations/new` : null });
+        signInWithGitHub, savePat, nextURL, recent, studioLink, fail, perms, PM, appInstallURL: C.appSlug ? `https://github.com/apps/${encodeURIComponent(C.appSlug)}/installations/new` : null });
     }
     if (!linkOk) return fail("This link's repo, branch or project isn't valid.");
     let info;
@@ -860,6 +910,7 @@
     renderSave(); renderAccess();
     if (info.permissions && info.permissions.push === false && G.login) { G.readOnly = `Your GitHub account can read ${OWNER}/${NAME} but not write to it.`; renderSave(); renderAccess(); }
     startLive();
+    checkPerms(false);
     window.__scrublineBroker = { calls: () => G.calls, head: () => G.head, rate: () => ({ ...rate }) };   // read-only, for tests and debugging
   }
   // after every deferred script (hosted/dashboard.js) has run

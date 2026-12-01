@@ -33,10 +33,13 @@
     const exportId = async (sha, format) => [...new Uint8Array(await crypto.subtle.digest("SHA-1", new TextEncoder().encode([sha, format || "default", SETTINGS_KEY].join("|"))))]
       .map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 16);
     const isApp = () => ctx.authKind() === "app";
+    // A permission GitHub refused anyway (the check before acting didn't know, or the App changed since): for the App,
+    // the way to fix it is the dashboard's Permissions panel, filtered to this account; for a token, the token's settings.
+    const fix = () => (isApp() && ctx.permsLink ? { href: ctx.permsLink(), label: "Review permissions" } : null);
     const ask = (perm) => isApp()
-      ? `The Scrubline app needs “${perm}” on ${OWNER}/${NAME}. An owner of ${OWNER} accepts it on GitHub: Settings → Applications (Installed GitHub Apps) → Scrubline → Review request.`
+      ? `The Scrubline app doesn’t have “${perm}” on ${OWNER} yet. Permissions shows what’s waiting for approval, and who can approve it.`
       : `Your token needs “${perm}” on ${OWNER}/${NAME}: edit it at github.com/settings/personal-access-tokens.`;
-    const permErr = (perm) => err(ask(perm), { kind: "permission", perm });
+    const permErr = (perm) => { if (isApp() && ctx.recheck) ctx.recheck(); return err(ask(perm), { kind: "permission", perm, fix: fix() }); };
 
     /** The project's formats at a commit, read from its index.html files (as tools/export.mjs formatsIn does; no project code runs). */
     async function formatsAt(sha) {
@@ -102,12 +105,19 @@
       const at = sha && HEX40.test(sha) ? sha : head;
       const fl = await formatsAt(at);
       const canWrite = !!G.login && !G.readOnly;
-      const w = canWrite ? await workflow(true).catch((e) => ({ error: e })) : { ok: true };
+      // checked before acting (hosted/permissions.js), so no dispatch fails later. Workflows alone is only needed to add the
+      // workflow: once it's on the default branch, Export works without it.
+      const blocked = canWrite && ctx.blocked ? ctx.blocked() : null;
+      const wfOnly = !!blocked && blocked.missing.length > 0 && blocked.missing.every((m) => m.key === "workflows");
+      let w = blocked && !wfOnly ? { blocked } : canWrite ? await workflow(true).catch((e) => ({ error: e })) : { ok: true };
+      if (wfOnly && w.needed) w = { blocked };
       const list = (await past()).concat([...live.values()]);
       const c = (G.commits || []).find((x) => x.sha === at);
       const n = at === G.head && !G.closed ? ctx.pending() : 0;
       return { formats: fl, exports: list, canStart: canWrite && !!w.ok,
-        why: !G.login ? "Sign in to export. Anyone who can read the repository can download what’s been exported." : G.readOnly ? `${G.readOnly} You can download exports, but starting one needs write access.` : w.error ? w.error.message : "",
+        why: !G.login ? "Sign in to export. Anyone who can read the repository can download what’s been exported." : G.readOnly ? `${G.readOnly} You can download exports, but starting one needs write access.`
+          : w.blocked ? `Export needs your OK on GitHub first. ${w.blocked.why} You can still download past exports.` : w.error ? w.error.message : "",
+        fix: w.blocked ? { href: ctx.permsLink(), label: "Review permissions" } : w.error && w.error.fix ? w.error.fix : null,
         setup: canWrite && w.needed ? { needed: true, text: "Exports render on this repository’s own GitHub Actions. Set it up once:", html: setupHTML(await yaml()) } : null,
         pending: n ? { kind: "unsaved", n } : null,
         estimate: (d, k) => `About ${mmss(k * d * FACTOR + SETUP_S)} on GitHub Actions (an estimate; it uses this repository’s Actions minutes).`,
@@ -169,7 +179,7 @@
         if (live.has(id)) { out.push(live.get(id)); continue; }
         const j = { id, sha: at, short: at.slice(0, 7), format: f.id, round: rd, name: `${PROJ}-${slug(f.id)}-${rd}-${at.slice(0, 7)}.mp4`, state: "running", stage: "dispatch", pct: 2, eta: null,
           total: Math.round(f.duration * f.fps), duration: f.duration, created: new Date().toISOString(), dispatched: Date.now(), by: G.login, runId: null, link: null };
-        try { await dispatch(j); } catch (e) { Object.assign(j, { state: "failed", error: { kind: e.kind || "render", message: e.message } }); }
+        try { await dispatch(j); } catch (e) { Object.assign(j, { state: "failed", error: { kind: e.kind || "render", message: e.message, action: e.fix ? `<a class="xp-btn" href="${esc(e.fix.href)}" target="_blank" rel="noopener">${esc(e.fix.label)}</a>` : "" } }); }
         tell(j); out.push(j);
       }
       return out;
