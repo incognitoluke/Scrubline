@@ -267,7 +267,13 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
 .d-other { width: 100%; display: grid; gap: 6px; max-width: 480px; }
 .d-other > label { font: 500 12px/1.3 var(--sl-font-ui); color: var(--sl-text-secondary); }
 .d-others { margin-top: 28px; }
-.d-others ul { border-top: 1px solid var(--sl-line-strong); }
+.d-others .d-sechead { border-bottom: 1px solid var(--sl-line-strong); padding-bottom: 8px; }
+.d-acct { margin-top: 20px; }
+.d-acct__head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 0 8px; border-bottom: 1px solid var(--sl-line-hair); }
+.d-acct__head b { font: 600 14px/1.3 var(--sl-font-ui); }
+.d-acct__more { margin-left: auto; }
+.d-acct ul { padding-left: 34px; }
+@media (max-width: 600px) { .d-acct ul { padding-left: 0; } }
 .d-others a { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 10px 0; border-bottom: 1px solid var(--sl-line-hair); text-decoration: none; color: inherit; flex-wrap: wrap; }
 .d-others a:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .d-others b { font: 500 13px/1.3 var(--sl-font-ui); overflow-wrap: anywhere; }

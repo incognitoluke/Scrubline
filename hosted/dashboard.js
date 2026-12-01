@@ -192,12 +192,13 @@
         try {
           const installs = K.perms                                          // one /user/installations read, shared with the Permissions check
             ? await (async () => { const v = await K.perms.installations(); if (v.token) throw Object.assign(new Error("not an App token"), { status: v.status === 404 ? 404 : 403 });
-                return v.list.map((i) => ({ id: i.id, account: i.account.login, avatar: i.account.avatar })); })()
-            : await cached("installs", async () => (await all("/user/installations", (j) => j.installations)).map((i) => ({ id: i.id, account: i.account?.login || "", avatar: i.account?.avatar_url || null })));
+                return v.list.map((i) => ({ id: i.id, account: i.account.login, avatar: i.account.avatar, selection: i.selection, url: i.url })); })()
+            : await cached("installs", async () => (await all("/user/installations", (j) => j.installations)).map((i) => ({ id: i.id, account: i.account?.login || "", avatar: i.account?.avatar_url || null,
+                selection: i.repository_selection === "all" ? "all" : "selected", url: typeof i.html_url === "string" && /^https:\/\/github\.com\//.test(i.html_url) ? i.html_url : null })));
           const groups = [];
           for (const [n, i] of installs.entries()) {
             onProgress?.(n + 1, installs.length);
-            groups.push({ id: i.id, account: i.account, avatar: i.avatar, repos: await cached("inst." + i.id, async () => (await all(`/user/installations/${encodeURIComponent(i.id)}/repositories`, (j) => j.repositories)).map(slim)) });
+            groups.push({ id: i.id, account: i.account, avatar: i.avatar, selection: i.selection, url: i.url, repos: await cached("inst." + i.id, async () => (await all(`/user/installations/${encodeURIComponent(i.id)}/repositories`, (j) => j.repositories)).map(slim)) });
           }
           return { groups, via: "app" };
         } catch (e) { if (e.status !== 403 && e.status !== 404) throw e; }   // not an App token after all: fall back
@@ -435,9 +436,12 @@
             ${checking ? `<div class="sl-progress sl-progress--short" role="progressbar" aria-label="Looking inside your repositories" aria-valuemin="0" aria-valuemax="${todo.length}" aria-valuenow="${todo.length - checking}">${todo.map((r) => `<i${found.has(r.full) ? "" : ' class="todo"'}></i>`).join("")}</div>` : ""}
             <div id="d-groups">${sorted.map((r) => repoGroup(r, found.get(r.full))).join("")}</div>
             ${rest.length ? `<section class="d-others" id="d-others"><div class="d-sechead"><h3 class="t-mono-label c-3">${withVideos.length ? "More repositories" : "Your repositories"}</h3><span class="t-caption c-3">open one to look for videos</span></div>
-              <ul>${rest.map((r) => { const f = found.get(r.full);
-                return `<li data-name="${esc(r.full.toLowerCase())}"><a href="${esc(hash(r.full))}">${avatar(r.avatar, r.owner)}<b>${esc(r.owner)} / ${esc(r.full.split("/")[1])}</b>${r.private ? lockChip : ""}
-                  <span class="t-caption c-3">${f && f.list ? "No video in the main version" : f && f.error ? "Couldn’t look inside" : !f && todo.includes(r) ? "Looking…" : r.pushed ? "Updated " + esc(ago(r.pushed)) : ""}</span>${I("right")}</a></li>`; }).join("")}</ul></section>` : ""}
+              ${othersByAccount(rest, data).map(({ g, list }) => `<div class="d-acct" data-name="${esc(String(g.account).toLowerCase())}">
+                <div class="d-acct__head">${avatar(g.avatar, g.account)}<b>${esc(g.account)}</b><span class="t-caption c-3">${esc(plural(list.length, "repository", "repositories"))}${data.via === "app" ? (g.selection === "all" ? " · all of them" : " · the ones you picked") : ""}</span>
+                  ${data.via === "app" && g.url && g.selection !== "all" ? ext(g.url, "Show more from " + esc(g.account), "sl-btn sl-btn--sm sl-btn--quiet d-acct__more") : ""}</div>
+                <ul>${list.map((r) => { const f = found.get(r.full);
+                return `<li data-name="${esc(r.full.toLowerCase())}"><a href="${esc(hash(r.full))}"><b>${esc(r.full.split("/")[1])}</b>${r.private ? lockChip : ""}
+                  <span class="t-caption c-3">${f && f.list ? "No video in the main version" : f && f.error ? "Couldn’t look inside" : !f && todo.includes(r) ? "Looking…" : r.pushed ? "Updated " + esc(ago(r.pushed)) : ""}</span>${I("right")}</a></li>`; }).join("")}</ul></div>`).join("")}</section>` : ""}
             <div id="d-noresults" hidden></div>
             <div class="d-footer"><p class="t-body-s c-2">Don’t see a repository? ${data.via === "app" ? "GitHub asks which ones Scrubline may use, and you can change that any time." : "Your token decides which repositories Scrubline can see."}</p>
               ${K.appInstallURL && data.via === "app" ? `<a class="sl-btn sl-btn--sm" href="#install">Add repositories</a>` : ""}<button class="sl-btn sl-btn--sm sl-btn--quiet d-openname" type="button">Open by name…</button>${openOther}</div>
@@ -459,6 +463,14 @@
         draw();
       }
     }
+    /** The repositories without a video, one block per user or organization (the account's own order: most recently pushed first). */
+    function othersByAccount(rest, data) {
+      const by = new Map();
+      for (const r of rest) { if (!by.has(r.group)) by.set(r.group, []); by.get(r.group).push(r); }
+      const own = String(G.login || "").toLowerCase();
+      return [...by].map(([g, list]) => ({ g, list }))
+        .sort((a, b) => (String(b.g.account).toLowerCase() === own) - (String(a.g.account).toLowerCase() === own) || String(a.g.account).localeCompare(String(b.g.account)));
+    }
     function repoGroup(r, f) {
       return `<div class="d-repo" data-name="${esc(r.full.toLowerCase())}"><div class="d-repo__head">${avatar(r.avatar, r.owner)}<a class="t-title-m" href="${esc(hash(r.full))}">${esc(r.owner)} / ${esc(r.full.split("/")[1])}</a>${r.private ? lockChip : ""}<span class="t-caption c-3">${r.pushed ? "Updated " + esc(ago(r.pushed)) : ""}</span></div>
         <div class="sl-thead" aria-hidden="true"><span class="sl-eyebrow">Video</span><span></span><span class="sl-eyebrow">Length</span><span class="sl-eyebrow">Format</span><span class="sl-eyebrow">Version</span><span class="sl-eyebrow">Notes</span><span class="sl-eyebrow">Last activity</span></div>
@@ -476,6 +488,7 @@
       const s = q.toLowerCase();
       for (const el of main.querySelectorAll("#d-groups .sl-prow, #d-others li")) el.hidden = !!s && !el.dataset.name.includes(s);
       for (const g of main.querySelectorAll(".d-repo")) { const rows = [...g.querySelectorAll(".sl-prow")]; g.hidden = !!s && !g.dataset.name.includes(s) && !rows.some((x) => !x.hidden); if (!g.hidden && g.dataset.name.includes(s)) rows.forEach((x) => { x.hidden = false; }); }
+      for (const g of main.querySelectorAll("#d-others .d-acct")) { const lis = [...g.querySelectorAll("li")]; if (s && g.dataset.name.includes(s)) lis.forEach((li) => { li.hidden = false; }); g.hidden = !!s && !lis.some((li) => !li.hidden); }
       const others = $("d-others"); if (others) others.hidden = !!s && ![...others.querySelectorAll("li")].some((li) => !li.hidden);
       const none = !!s && ![...main.querySelectorAll("#d-groups .d-repo, #d-others")].some((x) => !x.hidden);
       const box = $("d-noresults"); if (!box) return;
