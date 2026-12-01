@@ -16,11 +16,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { addVertical } from "./formats.mjs";
+import { copySample } from "./sample.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "scrubline-smoke-"));
 const repo = path.join(tmp, "film");
-fs.cpSync(path.join(here, "..", "examples", "northstar-launch"), path.join(repo, "video"), { recursive: true });
+copySample(path.join(repo, "video"), { recursive: true });
 addVertical(path.join(repo, "video"));                                   // a second format, to check the format switch
 fs.mkdirSync(path.join(repo, "app"), { recursive: true });                 // the rest of the repo: not Scrubline's business
 fs.writeFileSync(path.join(repo, "app", "server.js"), "// the product's code\n"); fs.writeFileSync(path.join(repo, ".env"), "API_KEY=not-for-scrubline\n");

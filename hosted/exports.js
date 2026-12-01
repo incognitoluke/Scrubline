@@ -100,15 +100,11 @@
      * repository and no Actions permission is needed. One prompt per agent, for the format picked in the panel.
      */
     const chat = (sha) => (fmt) => {
-      const b = ctx.branch(), p = ctx.project();
-      const open = `open ${OWNER}/${NAME}${p ? ` (the project in ${p}/)` : ""}${/^scrubline\/./.test(b) ? ` on the review round ${b}` : ""}`;
-      const what = fmt === "all" ? "every format (format: all)" : `the ${fmt} format`;
-      const ask = `Use Scrubline to export this video to an MP4: ${open}, then run scrubline_export for commit ${sha} in ${what}. Don’t change anything in the repository.`;
+      const b = ctx.branch(), p = ctx.project() || ".";
+      const cmd = `/scrubline:export ${OWNER}/${NAME}@${sha.slice(0, 7)} ${p} ${fmt || "landscape"}${/^scrubline\/./.test(b) ? " " + b : ""}`;
       return [
-        { id: "claude", label: "Claude Code", text: `${ask} When it’s done, send me the MP4 file here in the chat.`,
-          how: "In Claude Code (on the web, the desktop app or the terminal), with the Scrubline plugin. To add it:", setup: "/plugin marketplace add incognitoluke/Scrubline\n/plugin install scrubline@scrubline" },
-        { id: "codex", label: "Codex", text: `${ask} Save the MP4 outside the repository and tell me where it is.`,
-          how: "In Codex, with the Scrubline plugin. To add it, run this, then install Scrubline from the Plugins Directory:", setup: "codex plugin marketplace add incognitoluke/Scrubline" },
+        { id: "claude", label: "Claude Code", text: cmd, how: "Needs the Scrubline plugin in Claude Code. To add it:", setup: "/plugin marketplace add incognitoluke/Scrubline\n/plugin install scrubline@scrubline" },
+        { id: "codex", label: "Codex", text: cmd, how: "Needs the Scrubline plugin in Codex. Run this, then install Scrubline from the Plugins Directory:", setup: "codex plugin marketplace add incognitoluke/Scrubline" },
       ];
     };
     const setupHTML = (yaml) => `<p class="xp-dim">It adds one file to <code>${esc(G.defaultBranch)}</code>, <code>${esc(WF_PATH)}</code>: a workflow that runs only when someone presses Export here, on this repository’s own GitHub Actions minutes, and writes only the MP4 (to a pre-release on a <code>${esc(TAG)}…</code> tag).</p>

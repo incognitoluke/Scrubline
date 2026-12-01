@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { createStudio } from "../src/studio.mjs";
 import { addVertical } from "./formats.mjs";
+import { copySample } from "./sample.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(here, "..");
 function loadPlaywright() {
@@ -22,7 +23,7 @@ function loadPlaywright() {
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "scrubline-canvas-"));
 const proj = path.join(tmp, "project");
-fs.cpSync(path.join(ROOT, "examples", "northstar-launch"), proj, { recursive: true, filter: (p) => !/[/\\](dist|renders|node_modules)([/\\]|$)/.test(p) });
+copySample(proj, { recursive: true, filter: (p) => !/[/\\](dist|renders|node_modules)([/\\]|$)/.test(p) });
 // test-only changes to the copy: the outro gets an exit (its words fade out over its last 0.4 s), and "Introducing" a font-size tween
 const patch = (rel, from, to) => { const f = path.join(proj, rel), t = fs.readFileSync(f, "utf8"); assert.ok(t.includes(from), rel + " changed shape"); fs.writeFileSync(f, t.replace(from, to)); };
 patch("compositions/03-outro.html", `window.__timelines = window.__timelines || {};`, `tl.to(["#outro-word", "#outro-url"], { opacity: 0, duration: 0.4, ease: "none" }, 2.6);

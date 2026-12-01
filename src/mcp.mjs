@@ -456,7 +456,7 @@ server.tool("scrubline_export", {
     "Runs `npx hyperframes lint` first and returns readable errors. Exports are cached by commit + format + settings, so a second export of the same version is instant. " +
     "Offer it when a round is approved (or the user asks for the video). Default: the session branch's last commit, the first format; format \"all\" exports every format. Uncommitted changes aren't in an export: checkpoint first. " +
     "In local mode the result has a download link that opens on this computer. In github mode the file is in this session: hand it to the user in the chat (send or attach the file if your client can; otherwise say where it is). " +
-    "The hosted studio's Export panel gives people a prompt for exactly this (open the repo and round, then scrubline_export for a commit and format), so nothing has to be added to their repository; its other route renders on their GitHub Actions.",
+"The hosted studio's Export panel gives people a command for exactly this (/scrubline:export <owner/repo>@<commit> <project> <format> [round]: open the repo and round, then scrubline_export for that commit and format), so nothing has to be added to their repository; its other route renders on their GitHub Actions.",
   properties: { format: { type: "string", description: "Format id from scrubline_project (e.g. landscape, vertical), or \"all\"" },
     sha: { type: "string", description: "Commit to export (default: the session branch's last commit)" },
     round: { type: "string", description: "Round or version name for the file name (default: the branch's)" } },
@@ -464,7 +464,11 @@ server.tool("scrubline_export", {
   const s = need();
   // a commit from the hosted studio's prompt may be on another branch than this clone has: fetch just that commit
   if (sha && /^[0-9a-f]{7,40}$/.test(sha) && s.repo && !(await G.git(s.repo, ["rev-parse", "--verify", "--quiet", sha + "^{commit}"], { allowFail: true })))
-    for (const f of [["--filter=blob:none"], []]) { await G.git(s.repo, ["fetch", "-q", ...f, "origin", sha], { allowFail: true }); if (await G.git(s.repo, ["rev-parse", "--verify", "--quiet", sha + "^{commit}"], { allowFail: true })) break; }
+    // a full sha is fetched by itself; a short one (as /scrubline:export passes it) only resolves once the branches are here
+    for (const args of sha.length === 40 ? [["--filter=blob:none", "origin", sha], ["origin", sha]] : [["--filter=blob:none", "origin", "+refs/heads/*:refs/remotes/origin/*"], ["origin", "+refs/heads/*:refs/remotes/origin/*"]]) {
+      await G.git(s.repo, ["fetch", "-q", ...args], { allowFail: true });
+      if (await G.git(s.repo, ["rev-parse", "--verify", "--quiet", sha + "^{commit}"], { allowFail: true })) break;
+    }
   const st = await call("exports");
   const started = await call("exports", { method: "POST", body: JSON.stringify({ format: format || null, sha: sha || null, round: round || null, by: "claude" }) });
   const ex = s.studio ? await s.studio.exports() : null;

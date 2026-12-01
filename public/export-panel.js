@@ -69,10 +69,10 @@
       const setup = S.setup && S.setup.needed;
       const prompts = S.chat && typeof S.chat.prompts === "function" ? S.chat.prompts(fmt || (f0 && f0.id) || "") : [];
       const cur = prompts.find((x) => x.id === agent) || prompts[0];
-      const chatBody = cur ? `<p class="xp-dim">Paste this into a chat with Claude Code or Codex. It renders the same file there and hands you the MP4. Nothing is added to the repository, and it doesn’t use GitHub Actions.</p>
+      const chatBody = cur ? `<p class="xp-dim">Paste this into Claude Code or Codex: it renders this version there and hands you the MP4. Nothing is added to the repository.</p>
           <div class="xp-tabs" role="tablist" aria-label="Agent">${prompts.map((x) => `<button class="xp-tab" type="button" role="tab" data-agent="${esc(x.id)}" aria-selected="${x === cur}">${esc(x.label)}</button>`).join("")}</div>
-          <textarea class="xp-prompt" id="xp-prompt" readonly rows="7" aria-label="Prompt for ${esc(cur.label)}">${esc(cur.text)}</textarea>
-          <div class="xp-row"><button class="xp-btn xp-primary" type="button" data-copy-prompt>Copy prompt</button><span class="xp-dim" id="xp-copied" role="status"></span></div>
+          <textarea class="xp-prompt" id="xp-prompt" readonly rows="2" aria-label="Prompt for ${esc(cur.label)}">${esc(cur.text)}</textarea>
+          <div class="xp-row"><button class="xp-btn xp-primary" type="button" data-copy-prompt>Copy</button><span class="xp-dim" id="xp-copied" role="status"></span></div>
           <details class="xp-log"><summary>${esc(cur.how)}</summary><pre>${esc(cur.setup)}</pre></details>` : "";
       const chatFirst = cur && S.chat.first;
       const chatHTML = !cur ? "" : chatFirst ? `<div class="xp-card xp-chat" id="xp-chat"><b>Render it in a chat</b>${chatBody}</div>`

@@ -58,6 +58,7 @@ import { fileURLToPath } from "node:url";
 import { fakeGitHub, CLIENT } from "./fake-github.mjs";
 import { hostedServer } from "./hosted-server.mjs";
 import { addVertical } from "./formats.mjs";
+import { copySample } from "./sample.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(here, "..");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "scrubline-gh-"));
@@ -67,7 +68,7 @@ const MP3 = "video/assets/audio/northstar-beat.mp3";
 
 // "GitHub": a bare repo with the film on main
 const seed = path.join(tmp, "seed"), bare = path.join(tmp, "origin.git");
-fs.cpSync(path.join(ROOT, "examples", "northstar-launch"), path.join(seed, "video"), { recursive: true });
+copySample(path.join(seed, "video"), { recursive: true });
 addVertical(path.join(seed, "video"));                                   // a second format (9:16), as in the README's "More formats"
 run(tmp, "init", "-q", "-b", "main", seed);
 for (const [k, v] of [["user.email", "dev@example.com"], ["user.name", "Dev"]]) run(seed, "config", k, v);
@@ -91,12 +92,12 @@ const labSeed = path.join(tmp, "lab-seed"), labBare = path.join(tmp, "lab.git");
   const commit = (msg, day, ...extra) => execFileSync("git", ["-c", "user.email=d@x", "-c", "user.name=D", "commit", "-q", ...extra, "-m", msg], { cwd: labSeed, env: at(day) });
   run(labSeed, "add", "-A"); commit("Lab", 1);
   run(labSeed, "switch", "-q", "-c", "zz/late");
-  fs.cpSync(path.join(ROOT, "examples", "northstar-launch"), path.join(labSeed, "late-video"), { recursive: true });
+  copySample(path.join(labSeed, "late-video"), { recursive: true });
   run(labSeed, "add", "-A"); commit("An old experiment", 2);
   run(labSeed, "switch", "-q", "main");
   for (let i = 1; i <= 12; i++) { run(labSeed, "switch", "-q", "-c", `topic/t${String(i).padStart(2, "0")}`, "main"); commit(`topic ${i}`, 3 + i, "--allow-empty"); }
   run(labSeed, "switch", "-q", "-c", "claude/video-abc", "main");
-  fs.cpSync(path.join(ROOT, "examples", "northstar-launch"), path.join(labSeed, "video"), { recursive: true });
+  copySample(path.join(labSeed, "video"), { recursive: true });
   run(labSeed, "add", "-A"); commit("A video for the lab", 28);
   for (const b of ["claude/dup1", "claude/dup2", "feature/same"]) run(labSeed, "branch", b, "main");
   run(labSeed, "branch", "claude/<i>y</i>", "claude/video-abc");
@@ -1079,7 +1080,7 @@ try {
     const at = (iso) => ({ ...process.env, GIT_AUTHOR_DATE: iso, GIT_COMMITTER_DATE: iso });
     const commitR = (msg, iso) => execFileSync("git", ["-c", "user.email=d@x", "-c", "user.name=D", "commit", "-q", "-m", msg], { cwd: seedR, env: at(iso) });
     const write = (f, v) => { fs.mkdirSync(path.dirname(path.join(seedR, f)), { recursive: true }); fs.writeFileSync(path.join(seedR, f), v); run(seedR, "add", "-A"); };
-    fs.cpSync(path.join(ROOT, "examples", "northstar-launch"), path.join(seedR, "video"), { recursive: true });
+    copySample(path.join(seedR, "video"), { recursive: true });
     run(tmp, "init", "-q", "-b", "main", seedR); run(seedR, "add", "-A"); commitR("The film", ago(12));
     for (const b of ["scrubline/video-2", "scrubline/video-3", "scrubline/elsewhere-merged", "claude/merged"]) run(seedR, "branch", b);
     const note = (id, n, author, status, text) => ({ id, n, t: 2 + n, format: "landscape", scene: null, x: 400 + 50 * n, y: 300, target: null, text, author, status, created: ago(0.2), replies: [] });
@@ -1287,10 +1288,9 @@ try {
     // ... and before it, the way that adds nothing to the repository: a prompt for Claude Code or Codex, with a copy button
     assert.ok(await pg.evaluate(() => { const c = document.getElementById("xp-chat"), s = document.querySelector(".xp [data-setup]"); return !!c && !!(c.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING); }), "the chat prompt comes first");
     const prompt = () => pg.inputValue("#xp-prompt");
-    assert.match(await prompt(), new RegExp(`^Use Scrubline to export this video to an MP4: open example/film \\(the project in video/\\) on the review round ${BRANCH.replace("/", "\\/")}, then run scrubline_export for commit ${head18} in the landscape format\\.`));
-    assert.match(await prompt(), /send me the MP4 file here in the chat\.$/);
+    assert.equal(await prompt(), `/scrubline:export example/film@${head18.slice(0, 7)} video landscape ${BRANCH}`, "one short command: repo@version, project, format, round");
     assert.match(await pg.textContent("#xp-chat pre"), /\/plugin marketplace add incognitoluke\/Scrubline/);
-    await pg.click('[data-agent="codex"]'); assert.match(await prompt(), /Save the MP4 outside the repository and tell me where it is\.$/);
+    await pg.click('[data-agent="codex"]'); assert.match(await prompt(), /^\/scrubline:export example\/film@/);
     assert.match(await pg.textContent("#xp-chat pre"), /codex plugin marketplace add incognitoluke\/Scrubline/);
     await c18.grantPermissions(["clipboard-read", "clipboard-write"], { origin: srv.broker });
     await pg.click("[data-copy-prompt]"); await until("copied", async () => /Copied/.test(await pg.textContent("#xp-copied")));
@@ -1315,8 +1315,8 @@ try {
     assert.match(await panel(), /on GitHub Actions/, "an estimate");
     // with Export ready, the chat prompt is still there, under the Export button, and follows the format picked
     assert.match(await pg.textContent("#xp-chat > b"), /Or render it in a chat with Claude Code or Codex/);
-    await pg.click('.xp input[name="xp-fmt"][value="vertical"]'); assert.match(await prompt(), /in the vertical format\./);
-    await pg.click('.xp input[name="xp-fmt"][value="landscape"]'); assert.match(await prompt(), /in the landscape format\./);
+    await pg.click('.xp input[name="xp-fmt"][value="vertical"]'); assert.match(await prompt(), / video vertical scrubline\//);
+    await pg.click('.xp input[name="xp-fmt"][value="landscape"]'); assert.match(await prompt(), / video landscape scrubline\//);
     await shot("0-chat-under-export");
     // and the quick draft in this browser, said plainly to be lower quality than an export
     assert.match(await pg.textContent("#xp-draft"), /Or record a quick draft in this browser[\s\S]*It’s lower quality than an export with Claude, Codex or GitHub Actions/);
@@ -1407,7 +1407,7 @@ try {
       }
     }
     // what the chat prompt asks for, on the agent's side: in this cloud session, scrubline_export renders a commit from a
-    // branch its clone has never fetched (fetched by sha), and says to hand the MP4 over in the chat
+    // branch its clone has never fetched, by its short sha as /scrubline:export passes it, and says to hand the MP4 over in the chat
     const other = path.join(tmp, "other18"); run(tmp, "clone", "-q", bare, other);
     for (const [k, v] of [["user.email", "dev@example.com"], ["user.name", "Dev"]]) run(other, "config", k, v);
     run(other, "switch", "-q", "-c", "claude/elsewhere", `origin/${BRANCH}`); fs.writeFileSync(path.join(other, "elsewhere.txt"), "a commit on another branch\n");
@@ -1415,7 +1415,7 @@ try {
     const far = run(other, "rev-parse", "HEAD");
     assert.throws(() => run(film, "cat-file", "-e", far + "^{commit}"), "the session's clone doesn't have it yet");
     const t18 = Date.now();
-    const xr = json(await client.callTool({ name: "scrubline_export", arguments: { sha: far, format: "landscape" } }, undefined, { timeout: 15 * 60000 }));
+    const xr = json(await client.callTool({ name: "scrubline_export", arguments: { sha: far.slice(0, 7), format: "landscape" } }, undefined, { timeout: 15 * 60000 }));
     assert.equal(xr.exports[0].sha, far); assert.ok(xr.exports[0].file && fs.statSync(xr.exports[0].file).size > 10000, "an MP4 in the session");
     assert.match(xr.hosted, /give it to them in the chat/);
     console.log(`18 export: missing Actions / Workflows permissions named ✓ · protected main → pull request ✓ · set up: the workflow committed to main ✓ · dispatch (sha, project, format, id) ✓ · progress ${[...stages].join(" → ")} ✓ · download: Blob (CORS) ✓, GitHub link (no CORS) ✓ · reuse ✓ · cancel ✓ · failure with the log ✓ · reader downloads, can't start ✓ · chat prompt (Claude Code, Codex, copy, follows the format) ✓ · draft in this browser: ${draftNote} ✓ · scrubline_export of a commit on an unfetched branch: ${xr.exports[0].name} in ${Math.round((Date.now() - t18) / 1000)} s ✓`);
@@ -1560,7 +1560,7 @@ try {
     } finally { gh.setInstallations(null); gh.setAppPermissions(gh.APP_SET); gh.setNoInstallations(false); }
   }
   assert.deepEqual(errors, [], "no page errors");
-  const bad = await client.callTool({ name: "scrubline_open", arguments: { repo: (() => { const d = path.join(tmp, "lonely"); fs.cpSync(path.join(ROOT, "examples", "northstar-launch"), d, { recursive: true }); run(d, "init", "-q"); return d; })(), mode: "github" } });
+  const bad = await client.callTool({ name: "scrubline_open", arguments: { repo: (() => { const d = path.join(tmp, "lonely"); copySample(d, { recursive: true }); run(d, "init", "-q"); return d; })(), mode: "github" } });
   assert.ok(bad.isError && /GitHub/.test(bad.content[0].text));
   console.log("OK");
 } finally {
