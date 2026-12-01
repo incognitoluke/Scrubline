@@ -2,6 +2,173 @@
 // timeline from each scene's own GSAP timeline (so layers always match what renders).
 // The markup and classes follow the design system (sl-*): the bar, assets / versions, the stage with pins and the
 // comment popover, transport + timeline with audio lanes, comments / edit, the details drawer and the full-screen preview.
+/* <scrubline-runtime>
+ * Hand edits from the studio, applied to a scene's elements by wrapping them, never by rewriting them. Shared by the
+ * studio (live) and tools/overrides.py, which inlines this block into baked scenes so renders match the studio.
+ * GSAP writes the CSS translate/rotate/scale properties of the elements it animates (it folds them into its own transform
+ * the first time it reads one), so a move, resize or rotation goes on a <div data-scrubline-wrap> around the element,
+ * which no animation touches: the element's own animation plays inside it, from the new place. Hidden items are a
+ * stylesheet rule (!important beats the inline styles animations write). Deterministic: no clock, no randomness.
+ */
+window.ScrublineRuntime = window.ScrublineRuntime || (function () {
+  var WRAP = "data-scrubline-wrap";
+  var num = function (v, d) { v = parseFloat(v); return isFinite(v) ? v : d; };
+  function wrapOf(el) { var p = el && el.parentElement; return p && p.hasAttribute(WRAP) ? p : null; }
+  /** Put the element in a wrapper that takes its place in the layout: the whole containing block for a positioned element, its own box otherwise. */
+  function wrap(el) {
+    var w = wrapOf(el); if (w) return w;
+    var cs = getComputedStyle(el), p = el.parentElement, pcs = getComputedStyle(p), s;
+    w = el.ownerDocument.createElement("div"); w.setAttribute(WRAP, el.id || "");
+    if (cs.position === "absolute" || cs.position === "fixed") s = "position:absolute;left:0;top:0;right:0;bottom:0;margin:0;padding:0;border:0;" + (cs.zIndex !== "auto" ? "z-index:" + cs.zIndex + ";" : "");
+    else {
+      var inl = /^inline/.test(cs.display);
+      s = "display:" + (inl ? "inline-block" : "block") + ";margin:0;padding:0;border:0;flex:" + cs.flexGrow + " " + cs.flexShrink + " " + cs.flexBasis + ";align-self:" + cs.alignSelf + ";order:" + cs.order + ";"
+        + (inl ? "vertical-align:" + cs.verticalAlign + ";" : "");
+    }
+    if (pcs.perspective !== "none" || pcs.transformStyle === "preserve-3d") s += "transform-style:preserve-3d;";
+    w.style.cssText = s;
+    p.insertBefore(w, el); w.appendChild(el);
+    return w;
+  }
+  /** The element's resting box in its wrapper's coordinates (video pixels): without its animation and without our edit. */
+  function rest(el, w) {
+    var it = el.style.getPropertyValue("transform"), ip = el.style.getPropertyPriority("transform"), wt = w.style.transform, shown = showHidden(el);   // a scene not on screen yet: measure it as laid out
+    el.style.removeProperty("transform"); w.style.transform = "none";
+    var er = el.getBoundingClientRect(), wr = w.getBoundingClientRect(), k = w.offsetWidth && wr.width ? w.offsetWidth / wr.width : 1;
+    var out = { cx: (er.left + er.width / 2 - wr.left) * k, cy: (er.top + er.height / 2 - wr.top) * k, w: er.width * k, h: er.height * k };
+    if (it) el.style.setProperty("transform", it, ip);
+    w.style.transform = wt;
+    unshow(shown);
+    return out;
+  }
+  var ident = function (t) { return !t || (!num(t.x, 0) && !num(t.y, 0) && !num(t.rotate, 0) && num(t.scaleX, num(t.scale, 1)) === 1 && num(t.scaleY, num(t.scale, 1)) === 1); };
+  /** Move, scale and rotate an element about its centre ({ x, y, scale | scaleX, scaleY, rotate }, video pixels and degrees); null clears it. */
+  function transform(el, t) {
+    var w = wrapOf(el);
+    if (ident(t)) { if (w) { w.style.transform = ""; w.style.transformOrigin = ""; } return; }
+    w = w || wrap(el);
+    var r = rest(el, w), sx = num(t.scaleX, num(t.scale, 1)), sy = num(t.scaleY, num(t.scale, 1));
+    w.style.transformOrigin = r.cx + "px " + r.cy + "px";
+    w.style.transform = "translate(" + num(t.x, 0) + "px, " + num(t.y, 0) + "px) rotate(" + num(t.rotate, 0) + "deg) scale(" + sx + ", " + sy + ")";
+  }
+  /** Hide elements by id for the whole scene (their layout stays, so neighbours don't move); their sound is muted. */
+  function hide(doc, ids, tag) {
+    var st = doc.querySelector('style[data-scrubline-hidden="' + tag + '"]');
+    if (!st) { st = doc.createElement("style"); st.setAttribute("data-scrubline-hidden", tag); (doc.head || doc.documentElement).appendChild(st); }
+    st.textContent = ids.length ? ids.map(function (id) { return "#" + CSS.escape(id); }).join(",") + "{visibility:hidden!important}" : "";
+    ids.forEach(function (id) { var el = doc.getElementById(id); if (!el) return;
+      [el].concat([].slice.call(el.querySelectorAll("video,audio"))).forEach(function (m) { if (m.tagName === "VIDEO" || m.tagName === "AUDIO") { m.muted = true; if (!m.paused) m.pause(); } }); });
+  }
+  /** A text box: { width } (video px; the text rewraps) and { fontScale } (times the font size it has without this edit); null clears it.
+   *  Inline !important, over the scene's styles and the studio's own style edits. */
+  var boxOrig = typeof WeakMap === "function" ? new WeakMap() : null;
+  function box(el, b) {
+    var o = boxOrig.get(el);
+    if (o) { Object.keys(o).forEach(function (p) { if (o[p][0]) el.style.setProperty(p, o[p][0], o[p][1]); else el.style.removeProperty(p); }); boxOrig.delete(el); }
+    if (!b || (!num(b.width, 0) && num(b.fontScale, 1) === 1)) return;
+    o = {}; boxOrig.set(el, o);
+    var set = function (p, v) { o[p] = [el.style.getPropertyValue(p), el.style.getPropertyPriority(p)]; el.style.setProperty(p, v, "important"); };
+    if (num(b.fontScale, 1) !== 1) { var shown = showHidden(el), fs = parseFloat(getComputedStyle(el).fontSize) || 16; unshow(shown); set("font-size", +(fs * num(b.fontScale, 1)).toFixed(3) + "px"); }
+    if (num(b.width, 0) > 0) { set("width", num(b.width, 0) + "px"); set("max-width", num(b.width, 0) + "px"); set("box-sizing", "border-box"); }
+  }
+  function showHidden(el) {
+    var shown = [];
+    for (var n = el; n && n.nodeType === 1; n = n.parentElement) if (getComputedStyle(n).display === "none") {
+      shown.push([n, n.style.getPropertyValue("display"), n.style.getPropertyPriority("display")]); n.style.setProperty("display", "block", "important"); }
+    return shown;
+  }
+  function unshow(shown) { shown.forEach(function (x) { if (x[1]) x[0].style.setProperty("display", x[1], x[2]); else x[0].style.removeProperty("display"); }); }
+  // ---- tween clusters: a gap of at least GAP seconds between tweens starts a new cluster. An item's (or a scene's)
+  // entrance is its first cluster; its exit is its last, when that ends at the item's end and takes it away.
+  var GAP = 0.05;
+  function clusters(items) {           // items: [{ s, e, … }] → [[…], …], in time order
+    var l = items.slice().sort(function (a, b) { return a.s - b.s || a.e - b.e; }), out = [], cur = null, end = -1e9;
+    l.forEach(function (it) { if (!cur || it.s - end >= GAP) { cur = []; out.push(cur); end = -1e9; } cur.push(it); end = Math.max(end, it.e); });
+    return out;
+  }
+  /** Does this tween take its target(s) away: opacity or autoAlpha to 0, scale to 0, or moving off-frame (W × H)? */
+  function away(tw, W, H) {
+    if (tw.getChildren) { var k = tw.getChildren(false, true, true); return k.length > 0 && k.every(function (c) { return away(c, W, H); }); }
+    var v = tw.vars || {}, n = function (x) { return typeof x === "number" ? x : parseFloat(x); };
+    if (n(v.opacity) === 0 || n(v.autoAlpha) === 0 || n(v.scale) === 0 || (n(v.scaleX) === 0 && n(v.scaleY) === 0)) return true;
+    return Math.abs(n(v.x)) >= W || Math.abs(n(v.y)) >= H || Math.abs(n(v.xPercent)) >= 100 || Math.abs(n(v.yPercent)) >= 100;
+  }
+  var span = function (c) { var s = c.startTime(), ts = c.timeScale ? c.timeScale() || 1 : 1; return { s: s, e: s + c.duration() / ts, c: c }; };
+  /** A scene's exit: the last cluster of the tweens (direct children) that take something away, when it isn't the
+   *  scene's start. Ambient tweens that run the whole scene (a glow) don't hide it. */
+  function exitOf(tl, W, H) {
+    var all = tl.getChildren(false, true, true).filter(function (c) { return !ours(c); }).map(span), first = Math.min.apply(null, all.map(function (i) { return i.s; }).concat([1e9]));
+    var cl = clusters(all.filter(function (it) { return away(it.c, W, H); })), last = cl[cl.length - 1];
+    if (!last || Math.min.apply(null, last.map(function (i) { return i.s; })) <= first + GAP) return null;
+    return { items: last, s: Math.min.apply(null, last.map(function (i) { return i.s; })), e: Math.max.apply(null, last.map(function (i) { return i.e; })) };
+  }
+  // ---- an item's on-screen time (trim): its entrance starts at `in`, its exit ends at `out` (scene seconds); with no exit,
+  // it's hidden from `out` on (a `fade` in seconds, optional). Tweens Scrubline adds itself carry data "scrubline".
+  var ours = function (c) { return c && c.data === "scrubline"; };
+  function hostOf(x) { return x instanceof Element ? (x.id ? x : x.closest("[id]")) : null; }
+  function tweensOf(tl, el) {
+    return tl.getChildren(true, true, false).filter(function (tw) {
+      if (ours(tw)) return false; var t = []; try { t = tw.targets(); } catch (e) {}
+      return t.some(function (x) { return hostOf(x) === el; });
+    });
+  }
+  function absSpan(c, tl) {                     // a tween's span in the scene's own time, through nested timelines
+    var s = c.startTime(), e = s + c.duration() / (c.timeScale() || 1), p = c.parent;
+    while (p && p !== tl && p.parent) { var k = p.timeScale() || 1; s = p.startTime() + s / k; e = p.startTime() + e / k; p = p.parent; }
+    return { s: s, e: e, c: c };
+  }
+  /** An item's entrance (first cluster), exit (last cluster, when it takes the item away), and every tween's span. */
+  function phases(tl, el, W, H) {
+    var items = tweensOf(tl, el).map(function (c) { return absSpan(c, tl); }); if (!items.length) return null;
+    var cl = clusters(items), sp = function (l) { return l && { s: Math.min.apply(null, l.map(function (i) { return i.s; })), e: Math.max.apply(null, l.map(function (i) { return i.e; })), items: l }; };
+    var last = cl[cl.length - 1], exit = cl.length > 1 && last.every(function (i) { return away(i.c, W, H); }) ? sp(last) : null;
+    return { entrance: sp(cl[0]), exit: exit, all: sp(items) };
+  }
+  var hideTw = typeof WeakMap === "function" ? new WeakMap() : null;
+  /** Apply a trim: move the entrance and the exit, or hide the item from `out` (on a wrapper, so its own opacity stays its own). */
+  function trim(tl, el, t, W, H, gs) {
+    var old = hideTw.get(el); if (old) { old.kill(); hideTw.delete(el); var w0 = wrapOf(el); if (w0) w0.style.opacity = ""; }
+    var ph = phases(tl, el, W, H); if (!ph || !t) return ph;
+    var shift = function (x, d) { if (!x || !isFinite(d) || Math.abs(d) < 1e-6) return; x.items.forEach(function (i) { i.c.startTime(i.c.startTime() + d); }); };
+    if (t["in"] != null) shift(ph.entrance, num(t["in"], 0) - ph.entrance.s);
+    if (t.out != null) {
+      if (ph.exit && ph.exit !== ph.entrance) shift(ph.exit, num(t.out, 0) - ph.exit.e);
+      else {
+        var w = wrap(el), f = Math.max(0.001, num(t.fade, 0)), at = Math.max(0, num(t.out, 0) - f);
+        var tw = (gs || window.gsap).fromTo(w, { opacity: 1 }, { opacity: 0, duration: f, ease: "none", immediateRender: false }); tw.data = "scrubline";
+        tl.add(tw, at); hideTw.set(el, tw);
+      }
+    }
+    return ph;
+  }
+  /** For a baked scene: apply this format's edits to scene `cid` now, when its timeline registers, and once fonts are in.
+   *  doc and win are the scene script's own: Hyperframes runs each scene's scripts with a document and window scoped to it. */
+  function install(cid, E, doc, win) {
+    doc = doc || document; win = win || window;
+    if (win.__scrublineLive) return;
+    var T = win.__timelines = win.__timelines || {}, v, d = Object.getOwnPropertyDescriptor(T, cid);
+    var scope = function () { return doc.querySelector('[data-composition-id="' + cid + '"]') || doc; };
+    var el = function (id) { var r = scope(); return (r.querySelector && r.querySelector("#" + CSS.escape(id))) || doc.getElementById(id); };
+    var run = function () {
+      hide(doc, E.hidden || [], cid);
+      Object.keys(E.box || {}).forEach(function (id) { var e = el(id); if (e) box(e, E.box[id]); });
+      Object.keys(E.transform || {}).forEach(function (id) { var e = el(id); if (e) transform(e, E.transform[id]); });
+    };
+    var timed = function (tl) {           // a scene that's longer or shorter now, keeping its exit at the end ("Hold before the exit" / "Keep the exit")
+      if (!tl || !tl.getChildren || (E.exitTo == null && !E.trim)) return;
+      var r = scope(), root = r.getAttribute ? r : r.querySelector("[data-composition-id]") || {}, W = +(root.getAttribute && root.getAttribute("data-width")) || 1920, H = +(root.getAttribute && root.getAttribute("data-height")) || 1080;
+      var x = E.exitTo != null && exitOf(tl, W, H); if (x) x.items.forEach(function (it) { it.c.startTime(it.s + (E.exitTo - x.e)); });
+      Object.keys(E.trim || {}).forEach(function (id) { var e = el(id); if (e) trim(tl, e, E.trim[id], W, H, win.gsap || window.gsap); });
+    };
+    Object.defineProperty(T, cid, { configurable: true, enumerable: true, get: function () { return d && d.get ? d.get() : v; },
+      set: function (tl) { if (d && d.set) d.set(tl); else v = tl; timed(tl); run(); } });
+    run();
+    if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(run);
+  }
+  return { WRAP: WRAP, GAP: GAP, phases: phases, trim: trim, ours: ours, wrap: wrap, wrapOf: wrapOf, rest: rest, transform: transform, box: box, hide: hide, clusters: clusters, away: away, exitOf: exitOf, install: install, ident: ident };
+})();
+/* </scrubline-runtime> */
+
 (() => {
   const FPS = 30;
   window.__scrublineLive = true;   // scene files carry baked retiming for renders; the studio applies it live instead
@@ -199,6 +366,7 @@
     $("scrubline-formats").addEventListener("click", (e) => { const a = e.target.closest("a[data-format]"); if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return; ss.set("scrubline.t", S.cur.toFixed(3)); ss.set("scrubline.format", a.dataset.format); });
     S.v1 = S.fmt.duration;
     S.overrides = normOv(AT ? await fetch("overrides.json").then((r) => (r.ok ? r.json() : {})).catch(() => ({})) : await api("overrides"));
+    hist.top = JSON.stringify(S.overrides);
     S.comments = AT ? [] : await api("comments");
     // size the picture now, before the film's own scripts and styles load (they can take seconds): it never spills out meanwhile
     stage.style.width = S.fmt.width + "px"; stage.style.height = S.fmt.height + "px";
@@ -246,6 +414,8 @@
       await new Promise((r) => setTimeout(r, 120));
     }
     $("scrubline-loading").hidden = true;
+    S.allMounts = S.mounts.slice();
+    applyScenes();                                                           // scene edits first: the clock, the layers and the timeline follow
     applyOverrides();
     S.layers = S.mounts.map(buildLayers);
     applyTiming();
@@ -405,6 +575,7 @@
     window.scrubline && (window.scrubline.sceneReloads = S.sceneReloads);
     return true;
   }
+  try { S.grp = JSON.parse(sessionStorage.getItem("scrubline.grp") || "null") || {}; } catch { S.grp = {}; }
   const stable = (v) => JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
   const normOv = (o) => ({ text: {}, styles: {}, tokens: {}, timing: {}, duration: {}, audio: {}, ...(o && typeof o === "object" ? o : {}) });
 
@@ -457,6 +628,7 @@
     };
     if (!tl) return { m, layers: [] };
     for (const tw of tl.getChildren(true, true, false)) {
+      if (window.ScrublineRuntime.ours(tw)) continue;                       // a trim's own fade-out, not the scene's
       const a = tw.startTime(), d = tw.duration() / (tw.timeScale() || 1); let targets = [];
       try { targets = tw.targets(); } catch {}
       for (const t of targets) {
@@ -481,19 +653,64 @@
   const nameOf = (id) => { const l = layerById(id); if (l) return l.name; const el = id && stage.querySelector("#" + CSS.escape(id)); return el ? humanName(el) : id; };
 
   // ------------------------------------------------------------ overrides (text / per-element colour / brand tokens / timing / length / audio)
+  // Studio styles: element id -> { color, fontFamily, fontSize, fontWeight, fontStyle, letterSpacing, lineHeight, textAlign, textTransform }
+  // (all strings, CSS values), inline and !important. Layout edits (move, resize, rotate, hide) are per format: see the canvas section.
+  const STYLE_CSS = { color: "color", fontFamily: "font-family", fontSize: "font-size", fontWeight: "font-weight", fontStyle: "font-style", letterSpacing: "letter-spacing", lineHeight: "line-height", textAlign: "text-align", textTransform: "text-transform" };
+  const styleOrig = new WeakMap(), textCur = new WeakMap(), textOrig = new WeakMap();
+  function unstyle(el) {
+    const o = styleOrig.get(el); if (!o) return;
+    for (const [p, [v, pr]] of Object.entries(o)) if (v) el.style.setProperty(p, v, pr); else el.style.removeProperty(p);
+    styleOrig.delete(el); delete el.dataset.scrublineStyled;
+  }
+  function styleEl(el, st) {
+    let o = styleOrig.get(el); if (!o) styleOrig.set(el, (o = {}));
+    const set = (p, v) => { if (!(p in o)) o[p] = [el.style.getPropertyValue(p), el.style.getPropertyPriority(p)]; el.style.setProperty(p, v, "important"); };
+    for (const [k, p] of Object.entries(STYLE_CSS)) if (typeof st[k] === "string" && st[k]) set(p, st[k]);
+    el.dataset.scrublineStyled = "1";
+  }
+  /** An element's own text: its leading text and <br>s (a line break is a <br>), or else its first run of text. */
+  function textRun(el) {
+    const run = [];
+    for (const n of el.childNodes) { if (n.nodeType === 3 || n.nodeName === "BR") run.push(n); else if (n.nodeType !== 8) break; }
+    if (run.some((n) => n.nodeType === 3 && n.data.trim())) return run;
+    const t = firstText(el); return t ? [t] : [];
+  }
+  const runText = (nodes) => nodes.map((n) => (n.nodeName === "BR" ? "\n" : n.data.replace(/\s+/g, " "))).join("").split("\n").map((l) => l.trim()).join("\n");
+  const ownText = (el) => { const r = textCur.get(el) || textRun(el); return r.length ? runText(r) : null; };
+  function swapRun(el, nodes) {
+    const cur = textCur.get(el) || textRun(el), at = cur[0] || el.firstChild;
+    for (const n of nodes) el.insertBefore(n, at || null);
+    for (const n of cur) n.remove();
+  }
+  function setText(el, txt) {
+    if (!textCur.has(el)) { const r = textRun(el); textOrig.set(el, r.map((n) => n.cloneNode())); el.dataset.scrublineOrig = runText(r); }
+    const nodes = []; String(txt).split("\n").forEach((line, i) => { if (i) nodes.push(document.createElement("br")); nodes.push(document.createTextNode(line)); });
+    swapRun(el, nodes); textCur.set(el, nodes);
+  }
+  function unsetText(el) {
+    if (textCur.has(el)) { swapRun(el, textOrig.get(el) || []); textCur.delete(el); textOrig.delete(el); }
+    delete el.dataset.scrublineOrig;
+  }
   function applyOverrides() {
     const o = S.overrides;
+    stage.querySelectorAll("[data-scrubline-orig]").forEach((el) => { if (!(el.id in (o.text || {}))) unsetText(el); });
     for (const [id, txt] of Object.entries(o.text || {})) {
       const el = stage.querySelector("#" + CSS.escape(id)); if (!el) continue;
-      if (el.dataset.scrublineOrig == null) el.dataset.scrublineOrig = firstText(el)?.data ?? "";
-      const tn = firstText(el); if (tn) tn.data = txt; else el.prepend(document.createTextNode(txt));
+      if (ownText(el) !== txt) setText(el, txt);
     }
-    stage.querySelectorAll("[data-scrubline-orig]").forEach((el) => { if (!(el.id in (o.text || {}))) { const tn = firstText(el); if (tn) tn.data = el.dataset.scrublineOrig; delete el.dataset.scrublineOrig; } });
-    stage.querySelectorAll("[data-scrubline-styled]").forEach((el) => { el.style.removeProperty("color"); delete el.dataset.scrublineStyled; });
+    for (const el of S.boxed || []) window.ScrublineRuntime.box(el, null);   // text boxes sit on top of style edits: off first, back on after
+    stage.querySelectorAll("[data-scrubline-styled]").forEach(unstyle);
     for (const [id, st] of Object.entries(o.styles || {})) {
-      const el = stage.querySelector("#" + CSS.escape(id)); if (!el || !st.color) continue;
-      el.style.setProperty("color", st.color, "important"); el.dataset.scrublineStyled = "1";
+      const el = stage.querySelector("#" + CSS.escape(id)); if (!el || !st || typeof st !== "object") continue;
+      styleEl(el, st);
     }
+    const RT = window.ScrublineRuntime, T = fov("transform"), B = fov("box");
+    S.boxed = [];
+    for (const [k, b] of Object.entries(B)) { const el = elOfKey(k); if (el) { RT.box(el, b); S.boxed.push(el); } }
+    stage.querySelectorAll("[data-scrubline-wrap]").forEach((w) => { const el = w.firstElementChild; if (el && !(kOf(el) in T)) RT.transform(el, null); });
+    for (const [k, t] of Object.entries(T)) { const el = elOfKey(k); if (el) RT.transform(el, t); }
+    const H = fov("hidden").map(elOfKey).filter(Boolean);
+    RT.hide(document, H.map((el) => el.id), "studio"); S.hiddenEls = H;
     for (const p of [...stage.style]) if (p.startsWith("--")) stage.style.removeProperty(p);
     for (const [k, v] of Object.entries(o.tokens || {})) stage.style.setProperty(k, v);
     applyBeats(); applyGain();
@@ -513,6 +730,18 @@
       const { a0, b0 } = span0(ly), len0 = b0 - a0, want = +du[ly.key] || 0, k = want > 0 && len0 > 0 ? want / len0 : 1, sh = +tm[ly.key] || 0;
       for (const tw of ly.tws) { tw.timeScale((S.origDur.get(tw) || 1) / k); tw.startTime(a0 + sh + (S.orig.get(tw) - a0) * k); }
     }
+    for (const m of S.allMounts || S.mounts) {                       // a scene's exit, kept at its new end (holdExit)
+      const ex = sceneExit(m); if (!ex) continue;
+      const e = fov("scenes")[m.cid] || {}, shift = e.holdExit && e.duration != null && !m.removed ? m.dur - ex.e : 0;
+      for (const it of ex.items) it.c.startTime((S.orig.has(it.c) ? it.c.startTime() : it.s) + shift);
+    }
+    const TR = fov("trim"), RT = window.ScrublineRuntime, now = new Set();       // on-screen time: entrance to `in`, exit to `out`
+    for (const [k, t] of Object.entries(TR)) {
+      const m = S.mounts.find((x) => x.cid === sceneOfKey(k)), el = elOfKey(k), tl = m && window.__timelines[m.cid];
+      if (el && tl) { RT.trim(tl, el, t, S.fmt.width, S.fmt.height, window.gsap); now.add(el); }
+    }
+    for (const el of S.trimmed || []) if (!now.has(el)) { const m = S.mounts.find((x) => x.el.contains(el)), tl = m && window.__timelines[m.cid]; if (tl) RT.trim(tl, el, null, S.fmt.width, S.fmt.height); }
+    S.trimmed = [...now];
     S.layers = S.mounts.map(buildLayers);
   }
   function origSpan(ly) {     // the layer's span in the film before any studio retiming
@@ -521,7 +750,8 @@
   }
   function firstText(el) { for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) return n; return null; }
   let saveT = null;
-  function saveOverrides() {
+  function saveOverrides({ record: rec = true } = {}) {
+    if (rec) record(); else hist.top = JSON.stringify(S.overrides);
     clearTimeout(saveT); S.saveState = "saving"; renderSave();
     saveT = setTimeout(async () => {
       try { await api("overrides", { method: "PUT", body: JSON.stringify(S.overrides) }); S.saveState = "saved"; S.saveErr = null; }
@@ -581,13 +811,14 @@
   function seek(t) {
     S.cur = clamp(t, 0, S.fmt.duration);
     const now = sceneAt(S.cur);
+    for (const m of S.allMounts || S.mounts) if (m.removed) m.el.hidden = true;
     for (const m of S.mounts) {
       const on = m === now || !!m.root; m.el.hidden = !on;
       if (on) { const tl = window.__timelines[m.cid]; if (tl) tl.seek(Math.min(S.cur - m.start, m.dur - 1e-3), false); }
     }
     for (const xm of S.videos.concat(S.media)) {
       const local = S.cur - xm.m.start - xm.at;
-      if (local < 0 || local > xm.dur || xm.m.el.hidden) { if (!xm.v.paused) xm.v.pause(); continue; }
+      if (local < 0 || local > xm.dur || xm.m.el.hidden || (S.hiddenEls || []).some((h) => h.contains(xm.v))) { if (!xm.v.paused) xm.v.pause(); continue; }
       const want = xm.from + local;
       if (S.playing) { if (xm.v.paused) xm.v.play().catch(() => {}); if (Math.abs(xm.v.currentTime - want) > 0.25) xm.v.currentTime = want; }
       else { if (!xm.v.paused) xm.v.pause(); if (Math.abs(xm.v.currentTime - want) > 0.02) xm.v.currentTime = want; }
@@ -669,7 +900,16 @@
       rh += `<button type="button" class="sl-tlmark${c.status === "resolved" ? " sl-tlmark--resolved" : ""}${S.selComment === c.id ? " is-sel" : ""}" data-cid="${esc(c.id)}" style="left:${x(c.t)}px" title="#${nOf(c)} · ${esc(c.text)}" aria-label="Comment ${nOf(c)} at ${fmtT(c.t)}">${nOf(c)}</button>`;
     ruler.innerHTML = rh;
     let lh = `<div class="sl-tl__lbl is-head">Scenes and layers</div><div class="sl-tl__lbl is-scene">${icon("i-layers")}Scenes</div>`, th = `<div class="sl-tlrow is-scene">`;
-    for (const m of S.mounts.filter((m) => !m.root || S.mounts.length === 1)) th += `<span class="sl-scene${m === sceneAt(S.cur) ? " is-current" : ""}" data-cid="${esc(m.cid)}" style="${pos(m.start, m.start + m.dur)}" title="Double-click to zoom to ${esc(sceneName(m.cid))}">${esc(sceneName(m.cid))}</span>`;
+    const SE = fov("scenes");
+    for (const m of S.mounts.filter((m) => !m.root || S.mounts.length === 1)) {   // the root's own layers have no scene bar
+      const e = SE[m.cid] || {}, d = e.duration != null ? m.dur - m.dur0 : 0;
+      th += `<span class="sl-scene${m === sceneAt(S.cur) ? " is-current" : ""}${S.selScene === m.cid ? " is-sel" : ""}${d ? " is-edited" : ""}" data-cid="${esc(m.cid)}" style="${pos(m.start, m.start + m.dur)}" title="Double-click to zoom to ${esc(sceneName(m.cid))}">${esc(sceneName(m.cid))}${d ? `<i class="scrubline-sdelta">${d > 0 ? "+" : "−"}${Math.abs(d).toFixed(1)} s</i>` : ""}`
+        + (S.canEdit ? `${S.mounts.filter((x) => !x.root).length > 1 ? `<button type="button" class="scrubline-sdel" data-sdel="${esc(m.cid)}" title="Delete ${esc(sceneName(m.cid))}" aria-label="Delete ${esc(sceneName(m.cid))}">×</button>` : ""}<span class="scrubline-sh" data-sh="${esc(m.cid)}" title="Drag to lengthen or shorten (snaps to ¼ beat; Alt: free)"></span>` : "") + `</span>`;
+    }
+    for (const m of S.allMounts || []) if (m.removed) {                     // a deleted scene leaves a chip where it was, with Restore
+      const next = S.allMounts.slice(S.allMounts.indexOf(m) + 1).find((x) => !x.removed), at = next ? next.start : S.fmt.duration;
+      th += `<span class="scrubline-ghostscene" style="left:${clamp(x(at), 0, trackW() - 10)}px" title="${esc(sceneName(m.cid))} was here (${m.dur0.toFixed(1)} s)">${esc(sceneName(m.cid))} · deleted${S.canEdit ? ` <button type="button" data-srestore="${esc(m.cid)}">Restore</button>` : ""}</span>`;
+    }
     th += "</div>";
     // audio lanes, under the scenes so they stay in view
     for (const l of S.lanes) {
@@ -694,13 +934,22 @@
       lh += `<div class="sl-tl__lbl is-scene is-scenel">${icon("i-layers")}${esc(sceneName(L.m.cid))} · ${plural(L.layers.length, "layer")}${S.pinnedFocus ? " · zoomed" : ""}</div>`; th += `<div class="sl-tlrow scrubline-sp"></div>`;
       for (const ly of L.layers) {
         const T = S.overrides.text || {};
-        const edited = !!ly.el && (ly.el.id in T || ly.el.id in (S.overrides.styles || {}) || ly.key in (S.overrides.timing || {}) || ly.key in (S.overrides.duration || {}) || [...ly.el.querySelectorAll("[id]")].some((c) => c.id in T));
+        const hid = isHidden(ly.key);
+        const edited = !!ly.el && (ly.el.id in T || ly.el.id in (S.overrides.styles || {}) || ly.key in (S.overrides.timing || {}) || ly.key in (S.overrides.duration || {}) || ly.key in fov("transform") || ly.key in fov("box") || ly.key in fov("trim") || hid || [...ly.el.querySelectorAll("[id]")].some((c) => c.id in T));
         const sel = S.sel === ly.key, k = KIND[ly.kind] || KIND.shape;
         lh += `<button type="button" data-key="${esc(ly.key)}" class="sl-tl__lbl is-sub${sel ? " is-sel" : ""}" title="${esc(ly.name)} · ${esc(ly.id)}"><span class="sl-i sm ${k[0]}" aria-hidden="true" style="color:${k[1]}"></span><span class="scrubline-lname">${esc(ly.name)}</span>${edited ? `<span class="sl-dot sl-dot--hollow" style="color:var(--sl-status-unsaved)" title="Edited"></span>` : ""}<code>${esc(ly.id)}</code></button>`;
         const grab = isRetimable(ly) && S.canEdit, moved = isRetimable(ly) && S.touched.has(ly.key) && (ly.key in (S.overrides.timing || {}) || ly.key in (S.overrides.duration || {}));
-        let bar = `<span class="sl-tbar sl-tbar--${ly.kind}${sel ? " is-sel" : ""}${moved ? " is-moved" : ""}${grab ? " is-grab" : ""}" data-key="${esc(ly.key)}" style="${pos(ly.a, ly.b)}"${grab ? ` tabindex="0" role="slider" aria-label="${esc(ly.name)}, ${esc(ly.id)}" aria-valuemin="0" aria-valuemax="${S.fmt.duration}" aria-valuenow="${ly.a.toFixed(2)}" aria-valuetext="starts ${ly.a.toFixed(2)} seconds, length ${(ly.b - ly.a).toFixed(2)} seconds"` : isRetimable(ly) ? "" : ` title="Driven by script: ask Claude to change it"`}>`
+        const onEnd = grab ? onScreenEnd(ly) : ly.b;                           // an item with no exit stays on screen after its animation: the bar runs on, lighter
+        let bar = `<span class="sl-tbar sl-tbar--${ly.kind}${sel ? " is-sel" : ""}${moved ? " is-moved" : ""}${grab ? " is-grab" : ""}${hid ? " is-hidden" : ""}${(S.multi || []).includes(ly.key) ? " is-multi" : ""}" data-key="${esc(ly.key)}" style="${pos(ly.a, onEnd)}"${grab ? ` tabindex="0" role="slider" aria-label="${esc(ly.name)}, ${esc(ly.id)}" aria-valuemin="0" aria-valuemax="${S.fmt.duration}" aria-valuenow="${ly.a.toFixed(2)}" aria-valuetext="starts ${ly.a.toFixed(2)} seconds, length ${(ly.b - ly.a).toFixed(2)} seconds"` : isRetimable(ly) ? "" : ` title="Driven by script: ask Claude to change it"`}>`
           + (grab ? `<span class="sl-rbar__h sl-rbar__h--l" data-h="l" aria-hidden="true"></span><span class="sl-rbar__h sl-rbar__h--r" data-h="r" aria-hidden="true"></span>` : "") + `</span>`;
         if (moved) { const o = origSpan(ly); bar = `<span class="sl-tbar is-ghost" style="${pos(o.a, o.b)}"></span>` + bar; }
+        if (grab && !hid) {                                                    // the entrance and the exit a trim moves, shaded on the bar
+          const ph = phasesOf(ly), w = Math.max(1e-6, onEnd - ly.a), at = (t) => clamp((L.m.start + t - ly.a) / w * 100, 0, 100);
+          const shade = (p, cls) => p ? `<i class="scrubline-ph ${cls}" style="left:${at(p.s)}%;width:${Math.max(0.5, at(p.e) - at(p.s))}%"></i>` : "";
+          const hold = onEnd > ly.b + 1e-3 ? `<i class="scrubline-hold" style="left:${at(ly.b - L.m.start)}%;right:0"></i>` : "";
+          if (ph && ph.entrance) bar = bar.replace(/<\/span>$/, shade(ph.entrance, "is-in") + (ph.exit && ph.exit !== ph.entrance ? shade(ph.exit, "is-out") : "") + hold + "</span>");
+        }
+        if (hid) bar += `<span class="scrubline-hchip" style="left:${Math.max(0, x(ly.a)) + 4}px">Hidden${S.canEdit ? ` <button type="button" data-restore-bar="${esc(ly.key)}">Restore</button>` : ""}</span>`;
         th += `<div class="sl-tlrow${sel ? " is-sel" : ""}" data-key="${esc(ly.key)}">${bar}</div>`;
       }
     }
@@ -721,18 +970,391 @@
   // tweens only render when the playhead crosses them; after retiming, rewind the scene and play forward to now
   function repaint(cid) { const tl = window.__timelines[cid]; if (tl) tl.seek(0, true); const t = S.cur; S.cur = -1; seek(t); }
   function selectLayer(key, { noSeek } = {}) {
-    S.sel = key; S.selLane = null; const ly = allLayers().find((l) => l.key === key);
+    S.sel = key; S.selLane = null; S.selScene = null; const ly = allLayers().find((l) => l.key === key);
     if (ly && !noSeek) { if (S.cur < ly.a || S.cur > ly.b) seek(ly.a + Math.min(0.4, (ly.b - ly.a) / 2)); }
     renderTimeline(); renderInspector(); if (S.canEdit) showTab("insp"); drawSel(); renderLeft();
   }
-  function selectLane(key) { S.selLane = key; S.sel = null; renderTimeline(); renderInspector(); if (S.canEdit) showTab("insp"); drawSel(); }
+  function selectLane(key) { S.selLane = key; S.sel = null; S.selScene = null; renderTimeline(); renderInspector(); if (S.canEdit) showTab("insp"); drawSel(); }
+  // ------------------------------------------------------------ canvas: move, resize and rotate on the frame
+  // Layout edits are kept per format (overrides.transform / .hidden[<format id>]["scene:id"]): a move in 16:9 never
+  // moves anything in 9:16. They're fixed offsets for the element's whole life in the scene, applied by the shared
+  // runtime (window.ScrublineRuntime) on a wrapper, so the element's own animation still plays inside them.
+  const fov = (b) => { const v = (S.overrides[b] || {})[S.fmt.id]; return b === "hidden" ? (Array.isArray(v) ? v : []) : v && typeof v === "object" && !Array.isArray(v) ? v : {}; };
+  function setFov(b, v) {
+    const all = (S.overrides[b] && typeof S.overrides[b] === "object" ? S.overrides[b] : (S.overrides[b] = {}));
+    if (b === "hidden" ? !v.length : !Object.keys(v).length) delete all[S.fmt.id]; else all[S.fmt.id] = v;
+    if (!Object.keys(all).length) delete S.overrides[b];
+  }
+  const kOf = (el) => { const m = el && el.closest && el.closest(".scrubline-mount"); return m && el.id ? m.id.slice(2) + ":" + el.id : null; };
+  const sceneOfKey = (k) => k.slice(0, k.indexOf(":")), idOfKey = (k) => k.slice(k.indexOf(":") + 1);
+  const elOfKey = (k) => { const m = S.mounts.find((x) => x.cid === sceneOfKey(k)); return m && m.el ? m.el.querySelector("#" + CSS.escape(idOfKey(k))) : null; };
+  const isHidden = (k) => fov("hidden").includes(k);
+  const SAFE = { action: 0.05, title: 0.1 };                 // action-safe and title-safe margins, as a share of the frame
+  const SNAP_PX = 6;                                         // snapping distance, in screen pixels
+  /** The selection: a timeline layer, or any element with an id in a scene (a still image has no animation, so no layer). */
+  function selItem(key = S.sel) {
+    if (!key) return null;
+    const ly = allLayers().find((l) => l.key === key); if (ly) return ly;
+    const el = elOfKey(key); if (!el) return null;
+    return { key, id: el.id, el, scene: sceneOfKey(key), kind: kindOf(el), name: humanName(el), tws: [], segs: [], still: true };
+  }
+  /** What a canvas edit can do to an element: "media" (images, video, SVG, shapes), "text", "group", or null with why not. */
+  function editKind(el) {
+    if (!el || !el.id || !(el instanceof HTMLElement || el instanceof SVGSVGElement)) return null;
+    if (el.tagName === "CANVAS" || el.querySelector("canvas") || el.hasAttribute("data-composition-id") || el.classList.contains("scrubline-mount") || el.closest("svg") !== el && el instanceof SVGElement) return null;
+    if (/^(IMG|VIDEO|PICTURE)$/.test(el.tagName) || el instanceof SVGSVGElement) return "media";
+    if ([...el.children].some((c) => !/^(BR|SPAN|B|I|EM|STRONG|SUP|SUB|A|SMALL|MARK)$/.test(c.tagName))) return "group";
+    return textOf(el) ? "text" : "media";
+  }
+  const CANT = "Can't edit this directly. Leave a comment for Claude.";
+  /** The element's resting box (no animation, no edit) in video pixels, and the edit on top: centre, size, offset, scale, rotation. */
+  function geom(el) {
+    const w = window.ScrublineRuntime.wrapOf(el), it = el.style.getPropertyValue("transform"), ip = el.style.getPropertyPriority("transform"), wt = w ? w.style.transform : null;
+    el.style.removeProperty("transform"); if (w) w.style.transform = "none";
+    const r = el.getBoundingClientRect(), f = frame.getBoundingClientRect();
+    if (it) el.style.setProperty("transform", it, ip); if (w) w.style.transform = wt;
+    const t = fov("transform")[kOf(el)] || {};
+    return { cx: (r.left + r.width / 2 - f.left) / S.k, cy: (r.top + r.height / 2 - f.top) / S.k, w: r.width / S.k, h: r.height / S.k,
+      x: num(t.x), y: num(t.y), sx: num(t.scaleX ?? t.scale, 1), sy: num(t.scaleY ?? t.scale, 1), rot: num(t.rotate) };
+  }
+  const locked = (key) => { const t = fov("transform")[key] || {}; return (S.lock || {})[key] ?? !(t.scaleX != null && t.scaleX !== t.scaleY); };
+  /** Set part of an element's layout edit ({ x, y, scaleX, scaleY, rotate }); identity values are dropped. */
+  function setTransform(key, patch, { save = true } = {}) {
+    const T = { ...fov("transform") }, t = { ...(T[key] || {}), ...patch };
+    let sx = num(t.scaleX ?? t.scale, 1), sy = num(t.scaleY ?? t.scale, 1); delete t.scale; delete t.scaleX; delete t.scaleY;
+    sx = +sx.toFixed(4); sy = +sy.toFixed(4);
+    if (sx === sy) { if (sx !== 1) t.scale = sx; } else { t.scaleX = sx; t.scaleY = sy; }
+    for (const k of ["x", "y", "rotate"]) { if (t[k] == null || !+(+t[k]).toFixed(2)) delete t[k]; else t[k] = +(+t[k]).toFixed(k === "rotate" ? 2 : 1); }
+    if (Object.keys(t).length) T[key] = t; else delete T[key];
+    setFov("transform", T);
+    if (save) saveOverrides(); else applyOverrides();
+    drawSel(); inspectorSoon();
+  }
+  /** Set part of a text box ({ width, fontScale }); identity values are dropped. */
+  function setBox(key, patch, { save = true } = {}) {
+    const Bx = { ...fov("box") }, b = { ...(Bx[key] || {}), ...patch };
+    if (b.width == null || !(+b.width > 0)) delete b.width; else b.width = +(+b.width).toFixed(1);
+    if (b.fontScale == null || Math.abs(+b.fontScale - 1) < 1e-4) delete b.fontScale; else b.fontScale = +(+b.fontScale).toFixed(4);
+    if (Object.keys(b).length) Bx[key] = b; else delete Bx[key];
+    setFov("box", Bx);
+    if (save) saveOverrides(); else applyOverrides();
+    drawSel(); inspectorSoon();
+  }
+  /** Set part of an item's on-screen time ({ in, out, fade }, scene seconds); null clears a part. */
+  function setTrim(key, patch, { save = true } = {}) {
+    const TR = { ...fov("trim") }, t = { ...(TR[key] || {}), ...patch };
+    for (const k of ["in", "out", "fade"]) { if (t[k] == null || !Number.isFinite(+t[k])) delete t[k]; else t[k] = +Math.max(0, +t[k]).toFixed(3); }
+    if (!t.fade) delete t.fade;
+    if (t.in == null && t.out == null) delete TR[key]; else TR[key] = t;
+    setFov("trim", TR); applyTiming(); repaint(sceneOfKey(key));
+    if (save) saveOverrides(); else applyOverrides();
+    renderTimeline(); inspectorSoon(); drawSel();
+  }
+  /** An item's entrance and exit, in scene time, as they are now (after its edits). */
+  function phasesOf(ly) {
+    const m = S.mounts.find((x) => x.cid === ly.scene), tl = m && window.__timelines[m.cid];
+    return ly.el && tl ? window.ScrublineRuntime.phases(tl, ly.el, S.fmt.width, S.fmt.height) : null;
+  }
+  /** When an item leaves the screen (film time): the end of its exit, else its trim's Out, else its scene's end. */
+  function onScreenEnd(ly) {
+    const m = S.mounts.find((x) => x.cid === ly.scene); if (!m || !ly.el) return ly.b;
+    const ph = phasesOf(ly), tr = fov("trim")[ly.key] || {};
+    if (ph && ph.exit && ph.exit !== ph.entrance) return ly.b;
+    return Math.max(ly.a + 0.05, m.start + (tr.out != null ? Math.min(+tr.out, m.dur) : m.dur));
+  }
+  /** The other items a tween in this item's entrance or exit also animates (moving one moves them too). */
+  function alsoMoves(ly) {
+    const ph = phasesOf(ly); if (!ph) return [];
+    const tws = new Set([...(ph.entrance ? ph.entrance.items : []), ...(ph.exit ? ph.exit.items : [])].map((i) => i.c));
+    return allLayers().filter((o) => o.key !== ly.key && o.scene === ly.scene && o.tws.some((tw) => tws.has(tw)));
+  }
+  /** Which CSS properties the scene's own animation tweens on an item (its tweens' to- and from-values). */
+  function tweenedProps(it) {
+    const out = new Set();
+    for (const tw of (it && it.tws) || []) for (const v of [tw.vars || {}, (tw.vars || {}).startAt || {}]) for (const k of Object.keys(v)) out.add(k);
+    return out;
+  }
+  const boxTweened = (it) => { const p = tweenedProps(it); return ["width", "maxWidth", "fontSize", "font-size", "max-width"].some((k) => p.has(k)); };
+  /** The type size an element has without its text-box edit. */
+  const baseFontSize = (el, key) => (parseFloat(getComputedStyle(el).fontSize) || 16) / num((fov("box")[key] || {}).fontScale, 1);
+  function setHidden(keys, on) {
+    const H = new Set(fov("hidden")); for (const k of keys) on ? H.add(k) : H.delete(k);
+    setFov("hidden", [...H].sort()); saveOverrides(); renderTimeline(); drawSel(); renderInspector();
+  }
+  function hideSelection() {
+    const many = multi().filter((k) => !isHidden(k) && editKind(elOfKey(k)));
+    if (many.length > 1 && S.canEdit) { setHidden(many, true); return toast({ icon: "i-eye", title: `Hid ${many.length} items`, text: "Hidden for the whole scene, in this format.", action: "Undo", onAction: () => setHidden(many, false) }); }
+    const it = selItem(); if (!it || !S.canEdit || !editKind(it.el) || isHidden(it.key)) return;
+    const key = it.key; setHidden([key], true);
+    toast({ icon: "i-eye", title: `Hid ${it.name}`, text: "Hidden for the whole scene, in this format.", action: "Undo", onAction: () => setHidden([key], false) });
+  }
+  // ------------------------------------------------------------ scenes: delete, lengthen, shorten (overrides.scenes[<format>][<scene id>])
+  // Scenes sit back to back; a change ripples: later scenes move up or down, and the film's length follows. A longer
+  // scene holds its last frame; with holdExit its exit (the last cluster of its timeline, when it takes things away)
+  // moves to the new end. The music keeps its own timing and is cut, with its fade-out, at the film's new end.
+  const MIN_SCENE = 0.5;
+  /** A scene's exit at its original times, or null (cached per timeline). */
+  function sceneExit(m) {
+    const tl = window.__timelines[m.cid]; if (!tl || !tl.getChildren) return null;
+    if (m.exitFor !== tl) {
+      m.exitFor = tl;
+      const x = window.ScrublineRuntime.exitOf(tl, S.fmt.width, S.fmt.height);
+      m.exit = x && x.e >= (m.dur0 ?? m.dur) - 0.25 ? { s: x.s, e: x.e, items: x.items.map((it) => ({ c: it.c, s: it.s })) } : null;
+    }
+    return m.exit;
+  }
+  function applyScenes() {
+    if (!S.allMounts) return;
+    if (S.fmt.duration0 == null) S.fmt.duration0 = S.fmt.duration;
+    const E = fov("scenes"), keep = [];
+    let t = 0, prevEnd0 = 0;
+    const alive = S.allMounts.filter((m) => !m.root && !(E[m.cid] || {}).removed);
+    const root = S.allMounts.find((m) => m.root);                            // layers authored in the root page: they span the whole film
+    for (const m of S.allMounts) {
+      if (m.root) continue;
+      m.dur0 ??= m.dur; m.start0 ??= m.start;
+      const e = E[m.cid] || {}, gap = Math.max(0, m.start0 - prevEnd0); prevEnd0 = m.start0 + m.dur0;
+      if (e.removed && alive.length) { m.removed = true; m.el.hidden = true; continue; }
+      m.removed = false; m.start = +(t + gap).toFixed(6); m.dur = Math.max(MIN_SCENE, num(e.duration, m.dur0)); t = +(m.start + m.dur).toFixed(6); keep.push(m);
+    }
+    if (root) { root.start = 0; root.dur = t; keep.unshift(root); }
+    if (!keep.some((m) => !m.root)) t = S.fmt.duration0;
+    S.mounts = keep; S.fmt.duration = t;
+    const l0 = S.lanes.find((l) => l.root); if (l0) l0.dur = t;
+    if (!FRAME_MODE) { $("scrubline-dur").textContent = "/ " + fmtTC(t); if (!S.srz && (S.v1 > t || S.v1 === S.fmt.lastDur)) S.v1 = t; S.v0 = Math.min(S.v0, Math.max(0, S.v1 - 0.4)); }
+    S.fmt.lastDur = t;
+    for (const xm of S.videos.concat(S.media)) if (xm.m.removed && !xm.v.paused) xm.v.pause();
+  }
+  /** Change scenes (a patch per scene id; null clears that scene's edit), then rebuild the clock, the layers and the timeline. */
+  function setScenes(patch, { save = true } = {}) {
+    const E = { ...fov("scenes") };
+    for (const [cid, p] of Object.entries(patch)) {
+      const m = S.allMounts.find((x) => x.cid === cid), was = E[cid] || {}, e = p === null ? {} : { ...was, ...p };
+      // "Hold before the exit" (longer) and "Keep the exit" (shorter) are separate choices: crossing the original length asks again
+      if (m && p && p.duration != null && p.holdExit == null && e.holdExit != null && (+p.duration < m.dur0) !== (+(was.duration ?? m.dur0) < m.dur0)) delete e.holdExit;
+      if (e.duration != null && m && Math.abs(+e.duration - m.dur0) < 1e-3) delete e.duration;
+      if (e.duration != null) e.duration = +(+e.duration).toFixed(3);
+      if (!e.removed) delete e.removed;
+      if (e.holdExit == null || e.duration == null) delete e.holdExit;
+      if (Object.keys(e).length) E[cid] = e; else delete E[cid];
+    }
+    setFov("scenes", E);
+    applyScenes(); applyTiming(); S.cur = Math.min(S.cur, S.fmt.duration); repaintAll();
+    if (save) saveOverrides(); else applyOverrides();
+    renderTimeline(); renderInspector(); drawSel();
+  }
+  function repaintAll() { for (const m of S.mounts) { const tl = window.__timelines[m.cid]; if (tl) tl.seek(0, true); } const t = S.cur; S.cur = -1; seek(t); }
+  const musicSecs = () => { const l0 = S.lanes.find((l) => l.root); return l0 && l0.seconds ? l0.seconds - (+musicOv().offset || 0) : null; };
+  function musicNote() {
+    const ms = musicSecs(); if (ms == null || S.fmt.duration <= ms + 0.05) return;
+    toast({ icon: "i-alert", title: `The film is now longer than the music`, text: `The music ends at ${fmtT(ms)}; the film runs to ${fmtT(S.fmt.duration)}.` });
+  }
+  function deleteScene(cid) {
+    const m = S.allMounts.find((x) => x.cid === cid); if (!m || !S.canEdit) return;
+    if (S.mounts.filter((x) => !x.root).length <= 1) return toast({ icon: "i-alert", title: "The last scene can't be deleted" });
+    const after = S.fmt.duration - m.dur;
+    confirmBox(`Delete ${sceneName(cid)} (${m.dur.toFixed(1)} s)?`, `The film becomes ${after.toFixed(1)} s. Later scenes move up; you can restore it from the timeline.`, "Delete scene", () => {
+      setScenes({ [cid]: { removed: true } });
+      toast({ icon: "i-check", title: `Deleted ${sceneName(cid)}`, text: `The film is ${S.fmt.duration.toFixed(1)} s.`, action: "Restore", onAction: () => setScenes({ [cid]: { removed: false } }) });
+    });
+  }
+  function confirmBox(head, text, ok, onOk) {
+    const sc = document.createElement("div"); sc.className = "sl-scrim"; sc.id = "scrubline-confirm";
+    sc.innerHTML = `<div class="sl-dialog" role="alertdialog" aria-modal="true" aria-labelledby="scrubline-confirm-h"><div class="sl-dialog__head"><h2 id="scrubline-confirm-h" class="t-title-l">${esc(head)}</h2></div>
+      <div class="sl-dialog__body"><p class="t-body-s c-2">${esc(text)}</p></div><div class="sl-dialog__foot"><button class="sl-btn" type="button" data-no>Cancel</button><button class="sl-btn sl-btn--primary" type="button" data-ok>${esc(ok)}</button></div></div>`;
+    document.body.appendChild(sc);
+    const close = () => sc.remove();
+    sc.querySelector("[data-no]").addEventListener("click", close);
+    sc.querySelector("[data-ok]").addEventListener("click", () => { close(); onOk(); });
+    sc.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } });
+    sc.querySelector("[data-ok]").focus();
+  }
+  /** After a scene's length changes: a longer scene with an exit keeps it at the end by default; a shorter one that cuts into it asks. */
+  function afterSceneResize(cid) {
+    const m = S.allMounts.find((x) => x.cid === cid), ex = m && sceneExit(m), e = fov("scenes")[cid] || {};
+    if (!m || !ex || e.duration == null) return musicNote();
+    if (m.dur > m.dur0 && e.holdExit == null) setScenes({ [cid]: { holdExit: true } });
+    else if (m.dur < ex.e - 0.01 && !e.holdExit) toast({ icon: "i-alert", title: `This cuts into ${sceneName(cid)}'s exit`, text: `Its exit ran to ${ex.e.toFixed(2)} s; the scene now ends at ${m.dur.toFixed(2)} s.`, action: "Keep the exit", onAction: () => setScenes({ [cid]: { holdExit: true } }), ms: 9000 });
+    musicNote();
+  }
+  // ---- several items at once: Shift-click bars (or items on the frame) adds them; Delete hides them all, a drag moves them all
+  const multi = () => { const l = (S.multi || []).filter((k) => allLayers().some((y) => y.key === k) || elOfKey(k)); return l.length > 1 ? l : []; };
+  function toggleMulti(key) {
+    const l = new Set(S.multi && S.multi.length ? S.multi : S.sel ? [S.sel] : []);
+    if (l.has(key)) l.delete(key); else l.add(key);
+    S.multi = [...l]; S.sel = S.multi[S.multi.length - 1] || null; S.selLane = null; S.selScene = null;
+    renderTimeline(); renderInspector(); drawSel(); if (S.canEdit) showTab("insp");
+  }
+  const clearMulti = () => { if (S.multi && S.multi.length) { S.multi = []; return true; } return false; };
+  /** Copy this format's timeline edits (on-screen time, scene lengths and deletions, hidden items) to every other format. */
+  function applyToAllFormats() {
+    const ids = S.project.formats.map((f) => f.id).filter((id) => id !== S.fmt.id); if (!ids.length) return;
+    let n = 0;
+    for (const b of ["trim", "scenes", "hidden"]) {
+      const mine = fov(b); if (b === "hidden" ? !mine.length : !Object.keys(mine).length) continue;
+      const all = (S.overrides[b] ||= {});
+      for (const id of ids) {
+        if (b === "hidden") { all[id] = [...new Set([...(Array.isArray(all[id]) ? all[id] : []), ...mine])].sort(); }
+        else all[id] = { ...(all[id] && typeof all[id] === "object" ? all[id] : {}), ...JSON.parse(JSON.stringify(mine)) };
+      }
+      n += b === "hidden" ? mine.length : Object.keys(mine).length;
+    }
+    saveOverrides(); renderInspector();
+    toast({ icon: "i-check", title: n ? `Copied ${plural(n, "timeline edit")} to ${ids.length === 1 ? ids[0] : ids.length + " formats"}` : "No timeline edits to copy",
+      text: n ? "Scene lengths, on-screen times and hidden items. Moves and sizes stay per format." : "" });
+  }
+  let inspT = null; const inspectorSoon = () => { clearTimeout(inspT); inspT = setTimeout(() => { if (!document.activeElement || !$("scrubline-insp").contains(document.activeElement)) renderInspector(); }, 80); };
+  const rad = (d) => d * Math.PI / 180;
+  /** The selection box, its handles and the readout, drawn in the studio's overlay above the film (never inside the scene). */
   function drawSel() {
-    frame.querySelectorAll(".scrubline-selbox").forEach((e) => e.remove());
-    const ly = allLayers().find((l) => l.key === S.sel); if (!ly || !ly.el || ly.el.closest(".scrubline-mount").hidden || S.full) return;
-    const r = ly.el.getBoundingClientRect(), f = frame.getBoundingClientRect(); if (!r.width) return;
-    const b = document.createElement("div"); b.className = "sl-target scrubline-selbox";
-    Object.assign(b.style, { left: r.left - f.left - 3 + "px", top: r.top - f.top - 3 + "px", width: r.width + 6 + "px", height: r.height + 6 + "px" });
-    b.innerHTML = `<span class="sl-target__label">${esc(ly.name)}</span>`; frame.appendChild(b);
+    const cv = $("scrubline-canvas"); if (!cv) return;
+    // the overlay sits over the frame, outside it (the frame clips the film; handles on its edge must stay reachable)
+    Object.assign(cv.style, { left: frame.offsetLeft + "px", top: frame.offsetTop + "px", width: frame.offsetWidth + "px", height: frame.offsetHeight + "px" });
+    const it = !S.full && !FRAME_MODE && !S.cmp ? selItem() : null;
+    if (!it || !it.el || !it.el.isConnected || it.el.closest(".scrubline-mount").hidden) { cv.innerHTML = ""; return; }
+    const g = geom(it.el), kind = editKind(it.el), hid = isHidden(it.key), can = S.canEdit && !!kind && !hid && !S.commenting;
+    if (!g.w && !g.h) { cv.innerHTML = ""; return; }
+    const W = g.w * g.sx * S.k, H = g.h * g.sy * S.k, cx = (g.cx + g.x) * S.k, cy = (g.cy + g.y) * S.k;
+    const box = (cls, w, h, x, y, r, inner = "") => `<div class="${cls}" style="left:${x - w / 2}px;top:${y - h / 2}px;width:${w}px;height:${h}px;transform:rotate(${r}deg)">${inner}</div>`;
+    let hs = "";
+    if (can) {
+      const tb = kind === "text" && !boxTweened(it), corners = true, edges = kind === "media" ? !locked(it.key) : false;
+      if (tb) for (const h of ["e", "w"]) hs += `<span class="cv-h cv-h--edge cv-h--${h}" data-h="${h}" title="Box width: the text rewraps"></span>`;
+      for (const h of ["nw", "ne", "se", "sw"]) if (corners) hs += `<span class="cv-h cv-h--${h}" data-h="${h}"></span>`;
+      for (const h of ["n", "e", "s", "w"]) if (edges) hs += `<span class="cv-h cv-h--edge cv-h--${h}" data-h="${h}"></span>`;
+      hs += `<span class="cv-rot" data-h="rot" title="Rotate (Shift: 15° steps; double-click to reset)"></span>`;
+    }
+    const G = S.gest;
+    const label = G && G.readout ? G.readout : hid ? `${it.name} · Hidden` : !kind ? `${it.name} · can't edit here` : it.name;
+    let h = "";
+    if (G && G.g0) h += box("cv-ghost", G.g0.w * G.g0.sx * S.k, G.g0.h * G.g0.sy * S.k, (G.g0.cx + G.g0.x) * S.k, (G.g0.cy + G.g0.y) * S.k, G.g0.rot);
+    for (const l of (G && G.guides) || []) h += l.v != null ? `<i class="cv-guide cv-guide--v" style="left:${l.v * S.k}px"></i>` : `<i class="cv-guide cv-guide--h" style="top:${l.h * S.k}px"></i>`;
+    for (const k2 of multi()) if (k2 !== it.key) { const e2 = elOfKey(k2); if (e2 && !e2.closest(".scrubline-mount").hidden) { const q = geom(e2); h += box("cv-box is-also", q.w * q.sx * S.k, q.h * q.sy * S.k, (q.cx + q.x) * S.k, (q.cy + q.y) * S.k, q.rot); } }
+    h += box(`cv-box${can ? " is-edit" : ""}${hid ? " is-hidden" : ""}`, W, H, cx, cy, g.rot, hs);
+    h += `<span class="cv-label${G && G.readout ? " is-readout" : ""}" style="left:${cx}px;top:${cy - (Math.abs(Math.cos(rad(g.rot))) * H + Math.abs(Math.sin(rad(g.rot))) * W) / 2 - (can ? 34 : 8)}px">${esc(label)}</span>`;
+    cv.innerHTML = h;
+    S.selGeom = g;
+  }
+  // ---- gestures on the frame: click to select (Alt-click: the next one under it), drag to move, handles to resize and rotate
+  const seenEl = (el) => { for (let n = el; n && n !== stage; n = n.parentElement) { const cs = getComputedStyle(n); if (cs.visibility === "hidden" || cs.display === "none" || +cs.opacity < 0.05) return false; } return true; };
+  /** Every element with an id under a point, topmost first, in the current scene. */
+  function hostsAt(cx, cy, { all = false } = {}) {
+    const cur = sceneAt(S.cur), out = [];
+    for (const hit of document.elementsFromPoint(cx, cy)) {
+      if (!stage.contains(hit) || hit === stage || hit.classList.contains("scrubline-mount") || hit.hasAttribute("data-scrubline-wrap") || !seenEl(hit)) continue;
+      for (let n = hit.closest("[id]"); n && n !== stage && !n.classList.contains("scrubline-mount"); n = n.parentElement && n.parentElement.closest("[id]")) {
+        if (n.hasAttribute("data-composition-id")) break;
+        if (cur && !cur.el.contains(n)) break;
+        if (!out.includes(n)) out.push(n);
+        if (!all) break;
+      }
+    }
+    return out;
+  }
+  /** Is a point (screen) inside the selection's rotated box? */
+  function inSel(px, py) {
+    const g = S.selGeom, it = selItem(); if (!g || !it || !it.el || it.el.closest(".scrubline-mount").hidden) return false;
+    const f = frame.getBoundingClientRect(), x = (px - f.left) / S.k - (g.cx + g.x), y = (py - f.top) / S.k - (g.cy + g.y), c = Math.cos(rad(-g.rot)), s = Math.sin(rad(-g.rot));
+    return Math.abs(x * c - y * s) <= g.w * g.sx / 2 + 2 / S.k && Math.abs(x * s + y * c) <= g.h * g.sy / 2 + 2 / S.k;
+  }
+  /** Lines a moving box snaps to: the frame's edges and centre, the safe margins, and the other elements' edges and centres. */
+  function snapLines(skip) {
+    const W = S.fmt.width, H = S.fmt.height, v = [0, W / 2, W, W * SAFE.action, W * (1 - SAFE.action), W * SAFE.title, W * (1 - SAFE.title)], h = [0, H / 2, H, H * SAFE.action, H * (1 - SAFE.action), H * SAFE.title, H * (1 - SAFE.title)];
+    const cur = sceneAt(S.cur), f = frame.getBoundingClientRect();
+    if (cur) for (const el of cur.el.querySelectorAll("[id]")) {
+      if (el === skip || skip.contains(el) || el.contains(skip) || el.hasAttribute("data-composition-id") || !seenEl(el)) continue;
+      const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) continue;
+      const a = (r.left - f.left) / S.k, b = (r.right - f.left) / S.k, c = (r.top - f.top) / S.k, d = (r.bottom - f.top) / S.k;
+      v.push(a, (a + b) / 2, b); h.push(c, (c + d) / 2, d);
+    }
+    return { v, h };
+  }
+  function snapAxis(edges, lines, thr) {   // edges: the box's [low, centre, high]; returns the shift that lands one on a line
+    let best = null;
+    for (const e of edges) for (const l of lines) { const d = l - e; if (Math.abs(d) <= thr && (!best || Math.abs(d) < Math.abs(best.d))) best = { d, l }; }
+    return best;
+  }
+  function startGesture(e, kind, h) {
+    const it = selItem(); if (!it) return;
+    const g = geom(it.el); S.selGeom = g;
+    const ek = editKind(it.el), tbox = ek === "text" && !boxTweened(it);
+    const others = kind === "move" ? multi().filter((k2) => k2 !== it.key && editKind(elOfKey(k2))).map((k2) => [k2, { ...(fov("transform")[k2] || {}) }]) : null;
+    S.gest = { kind, h, key: it.key, el: it.el, ek, tbox, others, b0: { ...(fov("box")[it.key] || {}) }, fs0: tbox ? baseFontSize(it.el, it.key) : 0,
+      x0: e.clientX, y0: e.clientY, g0: g, moved: false, pid: e.pointerId, lines: kind === "move" ? snapLines(it.el) : null };
+    if (kind !== "move") { S.gest.moved = true; frame.setPointerCapture(e.pointerId); }   // the film keeps playing (video in sync)
+  }
+  function moveGesture(e) {
+    const G = S.gest; if (!G || e.pointerId !== G.pid) return;
+    const f = frame.getBoundingClientRect(), g = G.g0;
+    if (!G.moved) { if (Math.hypot(e.clientX - G.x0, e.clientY - G.y0) < 4) return; G.moved = true; frame.setPointerCapture(e.pointerId); frame.classList.add("is-moving"); }
+    const free = e.metaKey || e.ctrlKey;
+    if (G.kind === "move") {
+      let dx = (e.clientX - G.x0) / S.k, dy = (e.clientY - G.y0) / S.k;
+      if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+      const c = Math.abs(Math.cos(rad(g.rot))), s = Math.abs(Math.sin(rad(g.rot))), ex = (c * g.w * g.sx + s * g.h * g.sy) / 2, ey = (s * g.w * g.sx + c * g.h * g.sy) / 2;
+      const X = g.cx + g.x + dx, Y = g.cy + g.y + dy; G.guides = [];
+      if (!free) {
+        const thr = SNAP_PX / S.k, sv = !(e.shiftKey && dx === 0) && snapAxis([X - ex, X, X + ex], G.lines.v, thr), sh = !(e.shiftKey && dy === 0) && snapAxis([Y - ey, Y, Y + ey], G.lines.h, thr);
+        if (sv) { dx += sv.d; G.guides.push({ v: sv.l }); } if (sh) { dy += sh.d; G.guides.push({ h: sh.l }); }
+      }
+      const nx = g.x + dx, ny = g.y + dy; G.readout = `X ${Math.round(nx)} · Y ${Math.round(ny)}`;
+      if (G.others) for (const [k2, t0] of G.others) setTransform(k2, { x: num(t0.x) + dx, y: num(t0.y) + dy }, { save: false });
+      setTransform(G.key, { x: nx, y: ny }, { save: false });
+    } else if (G.kind === "rot") {
+      const cx = f.left + (g.cx + g.x) * S.k, cy = f.top + (g.cy + g.y) * S.k;
+      const a0 = Math.atan2(G.y0 - cy, G.x0 - cx), a1 = Math.atan2(e.clientY - cy, e.clientX - cx);
+      let r = g.rot + (a1 - a0) * 180 / Math.PI; r = ((r + 540) % 360) - 180; if (e.shiftKey) r = Math.round(r / 15) * 15;
+      G.readout = `${fmtN(r)}°`; setTransform(G.key, { rotate: r }, { save: false });
+    } else if (G.tbox) {                                                     // a text box: the sides set its width (the text rewraps), the corners its type size
+      const h = G.h, ox = h.includes("e") ? 1 : h.includes("w") ? -1 : 0, oy = h.includes("s") ? 1 : h.includes("n") ? -1 : 0;
+      const C = { x: g.cx + g.x, y: g.cy + g.y }, hw = g.w * g.sx / 2, hh = g.h * g.sy / 2, co = Math.cos(rad(g.rot)), si = Math.sin(rad(g.rot));
+      const px = (e.clientX - f.left) / S.k - C.x, py = (e.clientY - f.top) / S.k - C.y, lx = px * co + py * si, ly = -px * si + py * co;
+      const mid = e.altKey, A = mid ? { x: 0, y: 0 } : { x: -ox * hw, y: oy ? -oy * hh : -hh }, dir = mid ? { x: 0, y: 0 } : { x: ox, y: oy || 1 };   // sides keep the top
+      if (ox && oy) {
+        const k = diagK(lx - A.x, ly - A.y, ox * hw * (mid ? 1 : 2), oy * hh * (mid ? 1 : 2));
+        const fs = clamp(num(G.b0.fontScale, 1) * k, 0.05, 50);
+        setBox(G.key, { fontScale: fs, ...(G.b0.width ? { width: G.b0.width * k } : {}) }, { save: false });
+        G.readout = `Type ${fmtN(G.fs0 * fs)} px`;
+      } else if (ox) {
+        const nw = Math.max(20, ox * (lx - A.x)) * (mid ? 2 : 1);
+        setBox(G.key, { width: nw / g.sx }, { save: false });
+        G.readout = `Box W ${Math.round(nw / g.sx)}`;
+      } else return;
+      const g2 = geom(G.el), lc = { x: A.x + dir.x * g2.w * g2.sx / 2, y: A.y + dir.y * g2.h * g2.sy / 2 };
+      setTransform(G.key, { x: C.x + lc.x * co - lc.y * si - g2.cx, y: C.y + lc.x * si + lc.y * co - g2.cy }, { save: false });
+    } else {                                                                 // resize: corners and edges, in the box's own (rotated) frame
+      const h = G.h, ox = h.includes("e") ? 1 : h.includes("w") ? -1 : 0, oy = h.includes("s") ? 1 : h.includes("n") ? -1 : 0;
+      const C = { x: g.cx + g.x, y: g.cy + g.y }, hw = g.w * g.sx / 2, hh = g.h * g.sy / 2, co = Math.cos(rad(g.rot)), si = Math.sin(rad(g.rot));
+      const px = (e.clientX - f.left) / S.k - C.x, py = (e.clientY - f.top) / S.k - C.y, lx = px * co + py * si, ly = -px * si + py * co;   // pointer, local
+      const fromCentre = e.altKey, A = fromCentre ? { x: 0, y: 0 } : { x: -ox * hw, y: -oy * hh };                                     // the fixed point
+      let nw = ox ? Math.max(2, ox * (lx - A.x)) * (fromCentre ? 2 : 1) : hw * 2, nh = oy ? Math.max(2, oy * (ly - A.y)) * (fromCentre ? 2 : 1) : hh * 2;
+      if (ox && oy && !e.shiftKey) { const k = diagK(lx - A.x, ly - A.y, ox * hw * (fromCentre ? 1 : 2), oy * hh * (fromCentre ? 1 : 2)); nw = hw * 2 * k; nh = hh * 2 * k; }   // corners keep the ratio; Shift frees it
+      const lc = fromCentre ? { x: 0, y: 0 } : { x: A.x + ox * nw / 2, y: A.y + oy * nh / 2 };                                  // the new centre, local
+      const ncx = C.x + lc.x * co - lc.y * si, ncy = C.y + lc.x * si + lc.y * co;
+      const sx = g.sx * nw / (hw * 2), sy = g.sy * nh / (hh * 2);
+      G.readout = `W ${Math.round(g.w * sx)} × H ${Math.round(g.h * sy)}`;
+      setTransform(G.key, { x: ncx - g.cx, y: ncy - g.cy, scaleX: sx, scaleY: sy }, { save: false });
+    }
+  }
+  /** A corner drag's uniform scale: the pointer (from the fixed point) projected on the box's diagonal. */
+  const diagK = (px, py, dx, dy) => Math.max(0.02, (px * dx + py * dy) / (dx * dx + dy * dy || 1));
+  function endGesture() {
+    const G = S.gest; if (!G) return null; S.gest = null; frame.classList.remove("is-moving");
+    if (G.moved) { saveOverrides(); renderInspector(); renderTimeline(); }
+    drawSel(); return G;
+  }
+  // ---- undo / redo for studio edits (Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z): snapshots of overrides.json, a burst of changes is one step
+  const hist = { undo: [], redo: [], top: null, at: 0 };
+  function record() {
+    const now = JSON.stringify(S.overrides); if (hist.top === null) { hist.top = now; return; }
+    if (now === hist.top) return;
+    if (Date.now() - hist.at > 600 || !hist.undo.length) hist.undo.push(hist.top);
+    hist.at = Date.now(); hist.top = now; hist.redo.length = 0; if (hist.undo.length > 200) hist.undo.shift();
+  }
+  function stepHistory(dir) {
+    const from = dir < 0 ? hist.undo : hist.redo, to = dir < 0 ? hist.redo : hist.undo; if (!from.length) return toast({ icon: "i-clock", title: dir < 0 ? "Nothing to undo" : "Nothing to redo", ms: 1800 });
+    to.push(hist.top); hist.top = from.pop(); hist.at = 0; S.overrides = normOv(JSON.parse(hist.top));
+    applyScenes(); saveOverrides({ record: false }); applyTiming(); repaintAll(); renderTimeline(); renderInspector(); drawSel();
   }
 
   // ------------------------------------------------------------ edit panel
@@ -750,95 +1372,324 @@
   /** Edits whose element isn't in this format any more (Claude renamed or removed it): shown, so they can be removed. */
   function staleOverrides() {
     const o = S.overrides || {}, out = [];
-    const has = (id, scene) => (scene ? S.mounts.filter((m) => m.cid === scene).map((m) => m.el) : [stage]).some((r) => r && r.querySelector("#" + CSS.escape(id)));
+    const has = (id, scene) => (scene ? (S.allMounts || S.mounts).filter((m) => m.cid === scene).map((m) => m.el) : [stage]).some((r) => r && r.querySelector("#" + CSS.escape(id)));   // a deleted scene's elements still count
     for (const [id, v] of Object.entries(o.text || {})) if (!has(id)) out.push({ bucket: "text", key: id, id, what: `Text → “${v}”` });
     for (const [id, v] of Object.entries(o.styles || {})) if (!has(id)) out.push({ bucket: "styles", key: id, id, what: `Colour → ${v && v.color || JSON.stringify(v)}`, color: v && v.color });
     for (const b of ["timing", "duration"]) for (const [k, v] of Object.entries(o[b] || {})) { const i = k.indexOf(":"), sc = k.slice(0, i), id = k.slice(i + 1); if (i < 1 || !id || !has(id, sc)) out.push({ bucket: b, key: k, id: id || k, what: b === "timing" ? `Timing ${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(2)} s` : `Length → ${(+v).toFixed(2)} s` }); }
+    const gone = (k) => { const i = k.indexOf(":"); return i < 1 || !has(k.slice(i + 1), k.slice(0, i)); };
+    for (const k of Object.keys(fov("transform"))) if (gone(k)) out.push({ bucket: "transform", key: k, id: idOfKey(k), what: "Move, size or rotation" });
+    for (const k of fov("hidden")) if (gone(k)) out.push({ bucket: "hidden", key: k, id: idOfKey(k), what: "Hidden" });
+    for (const k of Object.keys(fov("box"))) if (gone(k)) out.push({ bucket: "box", key: k, id: idOfKey(k), what: "Text box" });
+    for (const k of Object.keys(fov("trim"))) if (gone(k)) out.push({ bucket: "trim", key: k, id: idOfKey(k), what: "On-screen time" });
+    for (const cid of Object.keys(fov("scenes"))) if (!(S.allMounts || S.mounts).some((m) => m.cid === cid)) out.push({ bucket: "scenes", key: cid, id: cid, what: "Scene length or deletion" });
     return out;
   }
   const beatsTxt = (dt) => { const q = Math.round(dt / (beatLen() / 4)); if (!q) return "0 beats"; const n = Math.abs(q) / 4, w = Math.floor(n), f = n - w;
     const fr = f === 0.25 ? "¼" : f === 0.5 ? "½" : f === 0.75 ? "¾" : ""; return (q > 0 ? "+" : "−") + (w || !fr ? w : "") + fr + (n <= 1 ? " beat" : " beats"); };
   const audioSummary = (v) => [v.gainDb != null && +v.gainDb ? `${(+v.gainDb).toFixed(1)} dB` : "", v.fadeIn ? `fade in ${(+v.fadeIn).toFixed(2)} s` : "", v.fadeOut != null ? `fade out ${(+v.fadeOut).toFixed(2)} s` : "", v.muted ? "muted in the film" : "", v.offset ? `starts at ${(+v.offset).toFixed(2)} s` : ""].filter(Boolean).join(", ") || "default";
+  const xfSummary = (t) => [t.x || t.y ? `moved ${Math.round(num(t.x))}, ${Math.round(num(t.y))}` : "", t.scale != null ? `scaled ${Math.round(t.scale * 100)}%` : t.scaleX != null ? `scaled ${Math.round(t.scaleX * 100)}% × ${Math.round(t.scaleY * 100)}%` : "", t.rotate ? `rotated ${fmtN(t.rotate)}°` : ""].filter(Boolean).join(", ") || "unchanged";
+  /** Remove one edit: a key of a bucket (per format for the layout buckets; an entry of the list for hidden). */
+  function dropEdit(bk, key) {
+    if (bk === "hidden") setFov("hidden", fov("hidden").filter((k) => k !== key));
+    else if (["transform", "box", "trim", "scenes"].includes(bk)) { const v = { ...fov(bk) }; delete v[key]; setFov(bk, v); }
+    else delete (S.overrides[bk] || {})[key];
+  }
   function editsList() {
     const o = S.overrides, out = [], keyId = (k) => k.split(":").slice(1).join(":");
     for (const [id, v] of Object.entries(o.text || {})) out.push({ b: "text", k: id, html: `Text of ${esc(nameOf(id))} → “${esc(v)}” <code class="t-mono c-3">${esc(id)}</code>` });
     for (const [id, v] of Object.entries(o.styles || {})) out.push({ b: "styles", k: id, html: `${v && v.color ? `<span class="sl-swatch" style="background:${esc(v.color)}"></span>` : ""}Colour of ${esc(nameOf(id))} <code class="t-mono c-3">${esc(id)}</code>` });
     for (const [t, v] of Object.entries(o.tokens || {})) out.push({ b: "tokens", k: t, html: `<span class="sl-swatch" style="background:${esc(v)}"></span>Brand colour ${esc(title(t.replace(/^--(brand-)?/, "")))} → <span class="t-mono">${esc(v)}</span>` });
-    for (const [k, v] of Object.entries(o.timing || {})) out.push({ b: "timing", k, html: `${S.touched.has(k) ? `<span class="sl-dot sl-dot--hollow" aria-hidden="true"></span>` : ""}Timing of ${esc(nameOf(keyId(k)))} ${esc(beatsTxt(v))} <span class="t-mono c-3">${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(2)} s</span>` });
+    for (const [k, v] of Object.entries(o.timing || {})) out.push({ b: "timing", k, html: `${S.touched.has(k) ? `<span class="sl-dot sl-dot--hollow" aria-hidden="true"></span>` : ""}Timing of ${esc(nameOf(keyId(k)))} <span class="t-mono c-3">${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(2)} s</span>` });
     for (const [k, v] of Object.entries(o.duration || {})) out.push({ b: "duration", k, html: `${S.touched.has(k) ? `<span class="sl-dot sl-dot--hollow" aria-hidden="true"></span>` : ""}Length of ${esc(nameOf(keyId(k)))} → ${(+v).toFixed(2)} s` });
     for (const [k, v] of Object.entries(o.audio || {})) { const l = S.lanes.find((y) => y.key === k); out.push({ b: "audio", k, html: `Sound of ${esc(l ? l.name : k)}: ${esc(audioSummary(v))}` }); }
+    for (const [k, v] of Object.entries(fov("transform"))) out.push({ b: "transform", k, html: `Layout of ${esc(nameOf(idOfKey(k)))}: ${esc(xfSummary(v))}` });
+    for (const k of fov("hidden")) out.push({ b: "hidden", k, html: `Hid ${esc(nameOf(idOfKey(k)))}` });
+    for (const [k, v] of Object.entries(fov("box"))) out.push({ b: "box", k, html: `Text box of ${esc(nameOf(idOfKey(k)))}: ${esc([v.width ? `width ${Math.round(v.width)}` : "", v.fontScale ? `type ×${fmtN(v.fontScale, 2)}` : ""].filter(Boolean).join(", "))}` });
+    for (const [k, v] of Object.entries(fov("trim"))) out.push({ b: "trim", k, html: `On screen: ${esc(nameOf(idOfKey(k)))} ${esc([v.in != null ? `from ${(+v.in).toFixed(2)} s` : "", v.out != null ? `until ${(+v.out).toFixed(2)} s` : "", v.fade ? "fading" : ""].filter(Boolean).join(" "))}` });
+    for (const [cid, v] of Object.entries(fov("scenes"))) out.push({ b: "scenes", k: cid, html: `Scene ${esc(sceneName(cid))}: ${esc(v.removed ? "deleted" : `${(+v.duration).toFixed(2)} s${v.holdExit ? ", exit at the end" : ""}`)}` });
     return out;
   }
-  /** A selector that finds the same field again after the inspector is rebuilt. */
-  function focusKey(el) {
-    if (el.id) return "#" + CSS.escape(el.id);
-    for (const a of ["data-text-id", "data-token"]) if (el.hasAttribute(a)) return `[${a}="${CSS.escape(el.getAttribute(a))}"]`;
-    return null;
+  // ------------------------------------------------------------ the inspector: property groups for the selected layer (Text, Font, Transform, Timing)
+  const SYSTEM_FONTS = ["Arial", "Helvetica", "Georgia", "Times New Roman", "Courier New", "Verdana", "Impact", "system-ui", "sans-serif", "serif", "monospace"];
+  /** The project's fonts (its @font-face rules, not the studio's own), with the weights and styles each one has. */
+  function projectFonts() {
+    const out = new Map();
+    const walk = (rules) => { for (const r of rules || []) {
+      if (r.cssRules && !(r instanceof CSSFontFaceRule)) { try { walk(r.cssRules); } catch {} continue; }
+      if (!(r instanceof CSSFontFaceRule)) continue;
+      const fam = (r.style.getPropertyValue("font-family") || "").trim().replace(/^["']|["']$/g, ""); if (!fam) continue;
+      const f = out.get(fam) || { weights: new Set(), italic: false }; out.set(fam, f);
+      const w = (r.style.getPropertyValue("font-weight") || "400").trim().split(/\s+/).map((x) => (x === "normal" ? 400 : x === "bold" ? 700 : +x)).filter(Boolean);
+      if (w.length === 2) for (let x = 100; x <= 900; x += 100) { if (x >= w[0] && x <= w[1]) f.weights.add(x); } else w.forEach((x) => f.weights.add(x));
+      if (/italic|oblique/.test(r.style.getPropertyValue("font-style"))) f.italic = true;
+    } };
+    for (const sh of document.styleSheets) { if (sh.ownerNode?.hasAttribute?.("data-scrubline-ui")) continue; try { walk(sh.cssRules); } catch {} }
+    return out;
+  }
+  const famOf = (v) => (v || "").split(",")[0].trim().replace(/^["']|["']$/g, "");
+  const cssFam = (f) => (/^(serif|sans-serif|monospace|system-ui|cursive)$/.test(f) ? f : `"${f.replace(/"/g, "")}"`);
+  const WEIGHT = { 100: "Thin", 200: "Extra light", 300: "Light", 400: "Regular", 500: "Medium", 600: "Semibold", 700: "Bold", 800: "Extra bold", 900: "Black" };
+  const num = (v, d = 0) => { const n = parseFloat(v); return Number.isFinite(n) ? n : d; };
+  const fmtN = (n, dp = 1) => String(+(+n).toFixed(dp));
+  const grpOpen = (g, dflt = true) => (S.grp && g in S.grp ? S.grp[g] : dflt);
+  /** One property: label (drag it to scrub a number), control, and a reset when it's changed. */
+  const prow = (label, ctl, { prop, edited, scrub } = {}) => `<div class="scrubline-prop"><span class="scrubline-prop__l${scrub ? " is-scrub" : ""}"${scrub ? ` data-scrub="${esc(scrub)}" title="Drag to change · Shift ×10 · Alt fine"` : ""}>${esc(label)}</span><div class="scrubline-prop__c">${ctl}</div>${edited && prop ? `<button class="scrubline-prop__r" type="button" data-unset="${esc(prop)}" title="Reset ${esc(label.toLowerCase())}" aria-label="Reset ${esc(label.toLowerCase())}">${icon("i-reset")}</button>` : `<span class="scrubline-prop__r" aria-hidden="true"></span>`}</div>`;
+  const numIn = (prop, val, unit, { step = 1, min, max, dp = 1, label } = {}) => `<span class="scrubline-num"><input class="sl-input scrubline-num__in" inputmode="decimal" data-num="${esc(prop)}" data-step="${step}"${min != null ? ` data-min="${min}"` : ""}${max != null ? ` data-max="${max}"` : ""} data-dp="${dp}" value="${esc(fmtN(val, dp))}" aria-label="${esc(label || prop)}"${S.canEdit ? "" : " disabled"}>${unit ? `<span class="scrubline-num__u">${esc(unit)}</span>` : ""}</span>`;
+  const grp = (id, title, body, { dflt = true, edits = 0, reset } = {}) => `<details class="scrubline-grp" data-grp="${id}"${grpOpen(id, dflt) ? " open" : ""}><summary><span class="scrubline-grp__chev" aria-hidden="true"></span><span class="scrubline-grp__t">${esc(title)}</span>${edits ? `<span class="scrubline-grp__n" title="${plural(edits, "edit")}">${edits}</span>` : ""}${reset && edits && S.canEdit ? `<button class="sl-link t-caption scrubline-grp__reset" type="button" data-reset-grp="${esc(reset)}">Reset</button>` : ""}</summary><div class="scrubline-grp__b">${body}</div></details>`;
+  const FONT_KEYS = ["fontFamily", "fontWeight", "fontStyle", "fontSize", "letterSpacing", "lineHeight", "textAlign", "textTransform", "color"];
+  function textFields(el) {
+    const fields = []; if (!el) return fields;
+    if (el.id && (el.id in (S.overrides.text || {}) || (ownText(el) || "").trim())) fields.push(el);
+    el.querySelectorAll("[id]").forEach((c) => { if (c.id in (S.overrides.text || {}) || (ownText(c) || "").trim()) fields.push(c); });
+    return fields.slice(0, 8);
   }
   function renderInspector() {
     if (FRAME_MODE || !S.fmt) return;
-    const box = $("scrubline-insp"); const ly = allLayers().find((l) => l.key === S.sel);
+    const box = $("scrubline-insp"); const ly = selItem();
+    const ae = document.activeElement && box.contains(document.activeElement) ? document.activeElement : null, keep = ae ? { ...ae.dataset } : null, caret = ae && "selectionStart" in ae ? [ae.selectionStart, ae.selectionEnd] : null, scrollY = box.parentElement ? box.parentElement.scrollTop : 0;
     let h = "";
     const stale = staleOverrides();
     if (stale.length) h += `<div class="sl-section scrubline-stale"><div class="scrubline-stale-h">${icon("i-alert", "")}<b class="t-title-m">${stale.length === 1 ? "1 of your edits no longer applies" : stale.length + " of your edits no longer apply"}</b></div>
-      <p class="t-body-s c-2">They point at elements that aren't in this cut any more (Claude renamed or removed them), so they have nothing to attach to. Nothing is lost until you remove them.</p>
+      <p class="t-body-s c-2">They point at elements that aren't in this cut any more (Claude renamed or removed them). Nothing is lost until you remove them.</p>
       <ul>${stale.map((s) => `<li><span class="t-body-s">${s.color ? `<span class="sl-swatch scrubline-swatch-i" style="background:${esc(s.color)}"></span> ` : ""}${esc(s.what)}</span><span class="t-caption c-3">${esc(s.id)} · not in this cut any more</span>
         <div class="scrubline-acts"><button class="sl-btn sl-btn--sm" type="button" data-drop-ovr="${esc(s.bucket)}" data-drop-key="${esc(s.key)}">Remove edit</button>${S.canComment ? `<button class="sl-btn sl-btn--sm sl-btn--quiet" type="button" data-ask-stale="${esc(s.id)}" data-ask-what="${esc(s.what)}">Ask Claude</button>` : ""}</div></li>`).join("")}</ul></div>`;
     const lane = S.lanes.find((l) => l.key === S.selLane);
+    const dis = S.canEdit ? "" : " disabled";
+    const many = multi();
+    if (many.length && !lane) {
+      h += `<div class="scrubline-ih"><div class="scrubline-eh">${icon("i-layers", "")}<b class="t-title-m">${many.length} items selected</b></div>
+        <p class="t-body-s c-2 scrubline-ih__sub">${many.map((k) => esc(nameOf(idOfKey(k)))).join(", ")}</p></div>
+        <div class="sl-section"><p class="t-caption c-3">Drag one on the frame or its bar to move them all. Shift-click to add or remove one; Esc to clear.</p>
+        ${S.canEdit ? `<div class="scrubline-acts"><button class="sl-btn sl-btn--sm" type="button" data-multi="hide">Hide all</button><button class="sl-btn sl-btn--sm sl-btn--quiet" type="button" data-multi="layout">Reset layout</button><button class="sl-btn sl-btn--sm sl-btn--quiet" type="button" data-multi="timing">Reset timing</button></div>` : ""}</div>`;
+    } else
     if (lane) h += audioPanel(lane);
     else if (ly) {
       const el = ly.el, k = KIND[ly.kind] || KIND.shape, tws = ly.tws.length || ly.segs.length;
-      h += `<div class="sl-section"><div class="scrubline-eh"><span class="sl-i ${k[0]}" style="color:${k[1]}" aria-hidden="true"></span><b class="t-title-m">${esc(ly.name)}</b><span class="sl-chip">${esc(ly.kind.toUpperCase())}</span></div>
-        <p class="t-mono c-3">${esc(ly.id)} · ${esc(sceneName(ly.scene))} · ${plural(tws, "animation")}, ${ly.a.toFixed(2)}–${ly.b.toFixed(2)} s</p></div>`;
-      // text: the element itself, or each child with an id and its own text run (a card: title and description)
-      const fields = []; if (el) { if (firstText(el) && el.id) fields.push(el); el.querySelectorAll("[id]").forEach((c) => { if (firstText(c)) fields.push(c); }); }
+      const st = (el && el.id && (S.overrides.styles || {})[el.id]) || {}, cs = el ? getComputedStyle(el) : null;
+      h += `<div class="scrubline-ih"><div class="scrubline-eh"><span class="sl-i ${k[0]}" style="color:${k[1]}" aria-hidden="true"></span><b class="t-title-m">${esc(ly.name)}</b><span class="sl-chip">${esc(ly.kind.toUpperCase())}</span></div>
+        <p class="t-mono c-3 scrubline-ih__sub">${esc(ly.id)} · ${esc(sceneName(ly.scene))} · ${ly.a.toFixed(2)}–${ly.b.toFixed(2)} s</p></div>`;
+      const fields = textFields(el);
       if (fields.length) {
-        h += `<div class="sl-section"><span class="sl-eyebrow">Text</span>` + fields.slice(0, 6).map((f) => {
-          const orig = f.dataset.scrublineOrig ?? firstText(f).data, val = S.overrides.text?.[f.id] ?? orig, edited = f.id in (S.overrides.text || {});
-          const lab = /^H\d$/.test(f.tagName) ? "Title" : f.tagName === "P" ? "Description" : "Text", long = val.length > 40;
-          return `<div class="sl-field"><label for="scrubline-f-${esc(f.id)}">${lab} <code class="c-3 t-mono scrubline-fid">${esc(f.id)}</code></label>${long ? `<textarea id="scrubline-f-${esc(f.id)}" class="sl-input sl-textarea" rows="2" data-text-id="${esc(f.id)}">${esc(val)}</textarea>` : `<input id="scrubline-f-${esc(f.id)}" class="sl-input" data-text-id="${esc(f.id)}" value="${esc(val)}">`}
-            ${edited ? `<span class="scrubline-was">was “${esc(orig.trim())}” <button class="sl-link t-caption" type="button" data-reset-text="${esc(f.id)}">Reset</button></span>` : ""}</div>`;
-        }).join("");
-        const col = S.overrides.styles?.[el.id]?.color || rgbToHex(getComputedStyle(fields[0] || el).color);
-        const tok = brandTokens().find((t) => tokenVal(t).toLowerCase() === col.toLowerCase());
-        h += `<div class="sl-field"><span class="sl-field__label">Text colour</span><div class="scrubline-color"><input type="color" id="scrubline-f-color" value="${esc(col)}" aria-label="Text colour"><span class="t-mono">${esc(col.toUpperCase())}</span>${tok ? `<span class="sl-chip">${esc(tok)}</span>` : ""}${S.overrides.styles?.[el.id] ? `<button class="sl-link t-caption" type="button" data-reset-color="${esc(el.id)}">Reset</button>` : ""}</div></div></div>`;
+        h += grp("text", "Text", fields.map((f) => {
+          const orig = f.dataset.scrublineOrig ?? ownText(f) ?? "", val = S.overrides.text?.[f.id] ?? orig, edited = f.id in (S.overrides.text || {});
+          const lab = f === el ? "Source text" : /^H\d$/.test(f.tagName) ? "Title" : f.tagName === "P" ? "Description" : humanName(f);
+          const rows = Math.min(6, Math.max(1, val.split("\n").length));
+          return `<div class="scrubline-txt"><div class="scrubline-txt__h"><label for="scrubline-f-${esc(f.id)}">${esc(lab)}</label><code class="t-mono c-3 scrubline-fid">${esc(f.id)}</code>${edited && S.canEdit ? `<button class="scrubline-prop__r" type="button" data-reset-text="${esc(f.id)}" title="Back to “${esc(orig.trim())}”" aria-label="Reset text">${icon("i-reset")}</button>` : ""}</div>
+            <textarea id="scrubline-f-${esc(f.id)}" class="sl-input scrubline-txt__in" rows="${rows}" spellcheck="false" data-text-id="${esc(f.id)}"${dis}>${esc(val)}</textarea></div>`;
+        }).join("") + `<p class="t-caption c-3">Enter for a new line.</p>`, { edits: fields.filter((f) => f.id in (S.overrides.text || {})).length });
+        // Font: the project's own fonts first (they're what the render has), then system fonts
+        const fonts = projectFonts(), fam = famOf(st.fontFamily || cs.fontFamily), fe = (p) => p in st;
+        const famOpts = (list) => list.map((f) => `<option value="${esc(f)}"${f === fam ? " selected" : ""}>${esc(f)}</option>`).join("");
+        const inProj = [...fonts.keys()].sort(), sys = SYSTEM_FONTS.filter((f) => !fonts.has(f));
+        if (fam && !fonts.has(fam) && !sys.includes(fam)) inProj.unshift(fam);
+        const wNow = cs.fontWeight === "normal" ? 400 : cs.fontWeight === "bold" ? 700 : +cs.fontWeight || 400;
+        const ws = [...(fonts.get(fam)?.weights || [])].sort((x, y) => x - y); const wl = ws.length ? ws : [100, 200, 300, 400, 500, 600, 700, 800, 900]; if (!wl.includes(wNow)) wl.push(wNow), wl.sort((x, y) => x - y);
+        const size = num(cs.fontSize, 16), track = cs.letterSpacing === "normal" ? 0 : num(cs.letterSpacing), lead = cs.lineHeight === "normal" ? null : num(cs.lineHeight);
+        const align = { start: "left", end: "right", "-webkit-center": "center" }[cs.textAlign] || cs.textAlign, italic = /italic|oblique/.test(cs.fontStyle), caps = cs.textTransform === "uppercase";
+        const col = st.color || rgbToHex(cs.color), TOK = brandTokens(), tok = TOK.find((t) => tokenVal(t).toLowerCase() === col.toLowerCase());
+        const seg = (prop, opts, cur) => `<div class="sl-seg scrubline-segs">${opts.map(([v, lab, ic]) => `<button class="sl-seg__opt" type="button" data-seg="${prop}" data-v="${esc(v)}" aria-pressed="${v === cur}" title="${esc(lab)}" aria-label="${esc(lab)}"${dis}>${ic ? icon(ic) : esc(lab)}</button>`).join("")}</div>`;
+        let fb = prow("Font", `<select class="sl-input scrubline-sel" data-font="fontFamily" aria-label="Font"${dis}>${inProj.length ? `<optgroup label="In this project">${famOpts(inProj)}</optgroup>` : ""}<optgroup label="System (may differ in the render)">${famOpts(sys)}</optgroup></select>`, { prop: "fontFamily", edited: fe("fontFamily") });
+        fb += prow("Style", `<select class="sl-input scrubline-sel" data-font="fontWeight" aria-label="Weight"${dis}>${wl.map((w) => `<option value="${w}"${w === wNow ? " selected" : ""}>${esc(WEIGHT[w] || w)} ${w}</option>`).join("")}</select>
+          <button class="sl-btn sl-btn--sm sl-btn--icon scrubline-tog" type="button" data-tog="fontStyle" data-on="italic" data-off="normal" aria-pressed="${italic}" title="Italic" aria-label="Italic"${dis}><i class="scrubline-ital">I</i></button>
+          <button class="sl-btn sl-btn--sm sl-btn--icon scrubline-tog" type="button" data-tog="textTransform" data-on="uppercase" data-off="none" aria-pressed="${caps}" title="All caps" aria-label="All caps"${dis}><span class="scrubline-caps">TT</span></button>`, { prop: "fontWeight fontStyle textTransform", edited: fe("fontWeight") || fe("fontStyle") || fe("textTransform") });
+        fb += prow("Size", numIn("fontSize", size, "px", { step: 1, min: 1, max: 2000, label: "Font size" }), { prop: "fontSize", edited: fe("fontSize"), scrub: "fontSize" });
+        fb += prow("Tracking", numIn("letterSpacing", track, "px", { step: 0.5, min: -200, max: 400, label: "Letter spacing" }), { prop: "letterSpacing", edited: fe("letterSpacing"), scrub: "letterSpacing" });
+        fb += prow("Leading", `<span class="scrubline-num"><input class="sl-input scrubline-num__in" inputmode="decimal" data-num="lineHeight" data-step="1" data-min="0" data-max="4000" data-dp="1" value="${lead == null ? "" : esc(fmtN(lead))}" placeholder="auto" aria-label="Line height"${dis}><span class="scrubline-num__u">px</span></span>`, { prop: "lineHeight", edited: fe("lineHeight"), scrub: "lineHeight" });
+        fb += prow("Align", seg("textAlign", [["left", "Align left", "i-al-l"], ["center", "Centre", "i-al-c"], ["right", "Align right", "i-al-r"]], align), { prop: "textAlign", edited: fe("textAlign") });
+        fb += prow("Fill", `<label class="scrubline-fill"><input type="color" id="scrubline-f-color" value="${esc(col)}" aria-label="Text colour"${dis}><span class="t-mono">${esc(col.toUpperCase())}</span></label>${tok ? `<span class="sl-chip" title="Brand colour">${esc(title(tok.replace(/^--(brand-)?/, "")))}</span>` : ""}`, { prop: "color", edited: fe("color") });
+        if (TOK.length) fb += `<div class="scrubline-swatches" aria-label="Brand colours">${TOK.map((t) => `<button class="scrubline-sw" type="button" data-sw="${esc(tokenVal(t))}" style="background:${esc(tokenVal(t))}" title="${esc(title(t.replace(/^--(brand-)?/, "")))} ${esc(tokenVal(t).toUpperCase())}" aria-label="Fill with ${esc(title(t.replace(/^--(brand-)?/, "")))}"${dis}></button>`).join("")}</div>`;
+        h += grp("font", "Font", fb, { edits: FONT_KEYS.filter(fe).length, reset: "font" });
       }
+      const ek = el && editKind(el), hid = isHidden(ly.key);
+      if (hid) h += `<div class="sl-section scrubline-hiddenrow">${icon("i-eye")}<span class="t-body-s">Hidden for the whole scene, in this format.</span>${S.canEdit ? `<button class="sl-btn sl-btn--sm scrubline-ml" type="button" data-restore="${esc(ly.key)}">Restore</button>` : ""}</div>`;
+      if (ek && !hid) {
+        const g = geom(el), t = fov("transform")[ly.key] || {}, lk = locked(ly.key), bt = ek === "text" && boxTweened(ly), sized = ek !== "text" || bt;
+        if (ek === "text") {                                                  // a text box: width (rewraps) and type size
+          const b = fov("box")[ly.key] || {}, fs = baseFontSize(el, ly.key) * num(b.fontScale, 1), ds = bt ? " disabled" : dis;
+          let bb = prow("Width", `<span class="scrubline-num"><input class="sl-input scrubline-num__in" inputmode="decimal" data-num="bw" data-step="1" data-min="20" data-max="20000" data-dp="0" value="${b.width ? esc(fmtN(b.width, 0)) : ""}" placeholder="auto · ${Math.round(g.w)}" aria-label="Box width"${ds}><span class="scrubline-num__u">px</span></span>`, { prop: "bw", edited: "width" in b, scrub: bt ? null : "bw" });
+          bb += prow("Type size", numIn("bfs", fs, "px", { step: 1, min: 1, max: 2000, dp: 1, label: "Type size" }).replace("<input ", `<input${bt ? " disabled" : ""} `), { prop: "bfs", edited: "fontScale" in b, scrub: bt ? null : "bfs" });
+          bb += `<p class="t-caption c-3">${bt ? "The scene animates this text's width or size, so these are off: use Size in Transform to scale it instead." : `Drag a side handle to rewrap, a corner to change the type size${b.fontScale ? ` (×${fmtN(b.fontScale, 2)} of ${fmtN(fs / num(b.fontScale, 1))} px)` : ""}.`}</p>`;
+          h += grp("tbox", "Text box", bb, { edits: Object.keys(b).length, reset: "tbox" });
+        }
+        let xb = prow("Position", `${numIn("tx", g.x, "X", { step: 1, dp: 0, label: "X offset" })}${numIn("ty", g.y, "Y", { step: 1, dp: 0, label: "Y offset" })}`, { prop: "tx ty", edited: "x" in t || "y" in t, scrub: "tx" });
+        if (sized) xb += prow("Size", `${numIn("tw", g.w * g.sx, "W", { step: 1, min: 1, max: 20000, dp: 0, label: "Width" })}${numIn("th", g.h * g.sy, "H", { step: 1, min: 1, max: 20000, dp: 0, label: "Height" })}
+          <button class="sl-btn sl-btn--sm sl-btn--icon scrubline-tog" type="button" data-lock aria-pressed="${lk}" title="${lk ? "Aspect ratio locked" : "Aspect ratio free"}" aria-label="Lock aspect ratio"${dis}>${icon(lk ? "i-lock" : "i-unlock")}</button>`, { prop: "tw th", edited: "scale" in t || "scaleX" in t, scrub: "tw" });
+        xb += prow("Rotation", numIn("trot", g.rot, "°", { step: 1, min: -180, max: 180, dp: 1, label: "Rotation" }), { prop: "trot", edited: "rotate" in t, scrub: "trot" });
+        xb += `<p class="t-caption c-3">Applies for the whole scene${S.project.formats.length > 1 ? ", in this format" : ""}. The element's own animation still plays. Or drag it in the picture.</p>`;
+        h += grp("xf", "Transform", xb, { edits: ["x", "y", "rotate", "scale", "scaleX"].filter((k2) => k2 in t).length, reset: "xf" });
+      } else if (el && !ek) h += `<div class="sl-section"><p class="t-body-s c-2">${esc(CANT)}</p></div>`;
       if (isRetimable(ly)) {
         const dt = +(S.overrides.timing || {})[ly.key] || 0, len = (S.overrides.duration || {})[ly.key], o = origSpan(ly);
-        const bt = S.beats.length ? beatAt(ly.a) : null, onBeat = S.beats.length && Math.abs(S.beats[bt] - ly.a) < 0.02;
-        const status = dt ? `${dt > 0 ? "+" : "−"}${Math.abs(dt).toFixed(2)} s (${beatsTxt(dt)})${S.touched.has(ly.key) ? " · unsaved" : ""}` : onBeat ? `On beat ${bt} · no offset` : "No offset";
-        h += `<div class="sl-section"><span class="sl-eyebrow">Timing</span><div class="scrubline-timing">${S.canEdit ? `<div class="sl-seg"><button class="sl-seg__opt" type="button" data-nudge="-1">−¼ beat</button><button class="sl-seg__opt" type="button" data-nudge="1">+¼ beat</button></div>` : ""}
-          <span class="t-body-s${dt ? "" : " c-2"}">${esc(status)}</span>${(dt || len) && S.canEdit ? `<button class="sl-link t-caption scrubline-ml" type="button" data-reset-time="${esc(ly.key)}">Reset</button>` : ""}</div>
-          ${len ? `<p class="t-body-s">Length ${(+len).toFixed(2)} s <span class="c-3">(was ${(o.b - o.a).toFixed(2)} s; its animations play ${len > o.b - o.a ? "slower" : "faster"} to fit)</span></p>` : ""}
-          <p class="t-caption c-3">Or drag its bar in the timeline, and its ends to trim or stretch. Moves snap to ¼ beat; hold <span class="sl-kbd">Alt</span> for free timing.</p></div>`;
+        let tb = prow("Start", numIn("t-start", ly.a, "s", { step: 0.05, min: 0, dp: 2, label: "Start" }), { prop: "t-start", edited: !!dt, scrub: "t-start" })
+          + prow("Length", numIn("t-len", ly.b - ly.a, "s", { step: 0.05, min: 0.1, dp: 2, label: "Length" }), { prop: "t-len", edited: !!len, scrub: "t-len" })
+          + (len ? `<p class="t-caption c-3">Was ${(o.b - o.a).toFixed(2)} s: its animations play ${len > o.b - o.a ? "slower" : "faster"} to fit.</p>` : "");
+        // on-screen time (trim): where its entrance starts and its exit ends, in scene time
+        const tr = fov("trim")[ly.key] || {}, ph = phasesOf(ly), m0 = (S.mounts.find((x) => x.cid === ly.scene) || {}).start || 0;
+        let ob = "";
+        if (ph) {
+          ob += prow("In", numIn("tr-in", ph.entrance.s, "s", { step: 0.05, min: 0, dp: 2, label: "On screen from" }), { prop: "tr-in", edited: tr.in != null, scrub: "tr-in" });
+          ob += prow("Out", numIn("tr-out", ph.exit ? ph.exit.e : tr.out != null ? tr.out : ph.all.e, "s", { step: 0.05, min: 0, dp: 2, label: "On screen until" }), { prop: "tr-out", edited: tr.out != null, scrub: "tr-out" });
+          ob += `<p class="t-caption c-3">Entrance ${ph.entrance.s.toFixed(2)}–${ph.entrance.e.toFixed(2)} s · ${ph.exit && ph.exit !== ph.entrance ? `exit ${ph.exit.s.toFixed(2)}–${ph.exit.e.toFixed(2)} s` : "no exit: hidden from Out"} (scene time; shaded on its bar).</p>`;
+          if (!(ph.exit && ph.exit !== ph.entrance) && tr.out != null) ob += `<label class="scrubline-check t-body-s"><input type="checkbox" data-trim-fade${tr.fade ? " checked" : ""}${dis}> Fade out over 0.2 s</label>`;
+          const also = alsoMoves(ly); if (also.length) ob += `<p class="t-caption scrubline-also">Also moves: ${also.map((o) => esc(o.name)).join(", ")} <span class="c-3">(they share its tweens)</span></p>`;
+          void m0;
+        }
+        tb += ob ? `<div class="scrubline-sub"><span class="sl-eyebrow">On screen</span>${ob}</div>` : "";
+        h += grp("time", "Timing", tb, { edits: (dt ? 1 : 0) + (len ? 1 : 0) + Object.keys(tr).length, reset: "time" });
       }
-      if (!el) h += `<div class="sl-section"><p class="t-body-s c-2">This layer is driven by script (3D camera, counters). Ask Claude to change it, or leave a comment on the frame.</p></div>`;
-      if (S.canComment) h += `<div class="sl-section"><button class="sl-btn sl-btn--sm scrubline-start" id="scrubline-ask" type="button">${icon("i-pin")}Comment on this layer</button></div>`;
-    } else h += `<div class="sl-section"><p class="t-body-s c-2">Select a layer in the timeline, or click it in the picture, to edit its text, colour or timing. Edits show at once and are saved to <code>overrides.json</code>, which Claude and the render apply.</p></div>`;
+      if (!el) h += `<div class="sl-section"><p class="t-body-s c-2">${esc(CANT)}</p></div>`;
+    } else if (S.selScene && S.allMounts && S.allMounts.find((m) => m.cid === S.selScene)) {
+      const m = S.allMounts.find((x) => x.cid === S.selScene), e = fov("scenes")[m.cid] || {}, ex = sceneExit(m);
+      h += `<div class="scrubline-ih"><div class="scrubline-eh">${icon("i-layers", "")}<b class="t-title-m">${esc(sceneName(m.cid))}</b><span class="sl-chip">SCENE</span></div>
+        <p class="t-mono c-3 scrubline-ih__sub">${esc(m.cid)} · ${m.removed ? "deleted" : `${m.start.toFixed(2)}–${(m.start + m.dur).toFixed(2)} s`} · film ${S.fmt.duration.toFixed(2)} s</p></div>`;
+      if (m.removed) h += `<div class="sl-section scrubline-hiddenrow">${icon("i-eye")}<span class="t-body-s">Deleted from the film (${m.dur0.toFixed(1)} s).</span>${S.canEdit ? `<button class="sl-btn sl-btn--sm scrubline-ml" type="button" data-srestore-i="${esc(m.cid)}">Restore</button>` : ""}</div>`;
+      else {
+        let sb = prow("Length", numIn("s-len", m.dur, "s", { step: 0.05, min: MIN_SCENE, max: 3600, dp: 2, label: "Scene length" }), { prop: "s-len", edited: e.duration != null, scrub: "s-len" });
+        sb += ex ? `<label class="scrubline-check t-body-s"><input type="checkbox" data-hold-exit${e.holdExit ? " checked" : ""}${e.duration != null && S.canEdit ? "" : " disabled"}> ${m.dur >= m.dur0 ? "Hold before the exit" : "Keep the exit"} <span class="c-3">(${ex.s.toFixed(2)}–${ex.e.toFixed(2)} s)</span></label>`
+          : `<p class="t-caption c-3">No exit animation at its end: a longer scene holds its last frame.</p>`;
+        sb += `<p class="t-caption c-3">Was ${m.dur0.toFixed(2)} s. Later scenes move with it; the music is cut at the film's new end.</p>`;
+        if (S.canEdit && S.mounts.filter((x) => !x.root).length > 1) sb += `<div><button class="sl-btn sl-btn--sm" type="button" data-sdel-i="${esc(m.cid)}">Delete scene</button></div>`;
+        h += grp("scene", "Scene", sb, { edits: Object.keys(e).length, reset: "scene" });
+      }
+    } else h += `<div class="scrubline-empty"><span class="sl-i lg i-layers" aria-hidden="true"></span><p class="t-body-s c-2">Select a layer in the timeline or click it in the picture to edit its text, font, position and timing.</p><p class="t-caption c-3">Edits show at once and are saved to <code>overrides.json</code>, which Claude and the render apply.</p></div>`;
     const TOKENS = brandTokens();
-    if (TOKENS.length && !lane) h += `<div class="sl-section"><div class="scrubline-eyerow"><span class="sl-eyebrow">Brand colours</span><span class="t-caption c-3">whole film</span></div><div class="scrubline-toks">` + TOKENS.map((t) => {
+    if (TOKENS.length && !lane) h += grp("brand", "Brand colours · whole film", `<div class="scrubline-toks">` + TOKENS.map((t) => {
       const v = tokenVal(t), hex = v.startsWith("#") && v.length === 7 ? v : "#000000";
-      return `<label class="scrubline-tok"><input type="color" data-token="${esc(t)}" value="${esc(hex)}" aria-label="${esc(t)}"><span><span class="t-body-s">${esc(title(t.replace(/^--(brand-)?/, "")))}</span><span class="t-mono c-3">${esc(v.toUpperCase())}${S.overrides.tokens?.[t] ? " · edited" : ""}</span></span></label>`;
-    }).join("") + `</div></div>`;
-    const ed = editsList();
-    h += `<div class="sl-section"><span class="sl-eyebrow">Your edits in this round</span>${ed.length ? `<ul class="scrubline-edits">${ed.map((e) => `<li class="t-body-s">${e.html}<button class="sl-link t-caption" type="button" data-drop-ovr="${e.b}" data-drop-key="${esc(e.k)}">Reset</button></li>`).join("")}</ul>` : `<p class="t-body-s c-3">Nothing changed yet.</p>`}</div>`;
-    const fa = document.activeElement, fkey = fa && box.contains(fa) ? focusKey(fa) : null;
-    const caret = fkey && typeof fa.selectionStart === "number" ? [fa.selectionStart, fa.selectionEnd] : null;
+      return `<label class="scrubline-tok"><input type="color" data-token="${esc(t)}" value="${esc(hex)}" aria-label="${esc(t)}"${dis}><span><span class="t-body-s">${esc(title(t.replace(/^--(brand-)?/, "")))}</span><span class="t-mono c-3">${esc(v.toUpperCase())}${S.overrides.tokens?.[t] ? " · edited" : ""}</span></span></label>`;
+    }).join("") + `</div>`, { dflt: !ly, edits: Object.keys(S.overrides.tokens || {}).length });
+    const ed = editsList().filter((e) => lane || e.b !== "audio");       // sound edits live in the sound's own panel
+    if (S.project.formats.length > 1 && S.canEdit && ["trim", "scenes", "hidden"].some((b) => (b === "hidden" ? fov(b).length : Object.keys(fov(b)).length)))
+      h += `<div class="sl-section"><button class="sl-btn sl-btn--sm" type="button" data-apply-all>Apply timeline edits to all formats</button><p class="t-caption c-3">Copies this format's scene lengths, on-screen times and hidden items to the others. Moves and sizes stay per format.</p></div>`;
+    h += grp("edits", "All edits this round", ed.length ? `<ul class="scrubline-edits">${ed.map((e) => `<li class="t-body-s"><span>${e.html}</span><button class="scrubline-prop__r" type="button" data-drop-ovr="${e.b}" data-drop-key="${esc(e.k)}" title="Undo this edit" aria-label="Undo this edit">${icon("i-reset")}</button></li>`).join("")}</ul>` : `<p class="t-body-s c-3">Nothing changed yet.</p>`, { dflt: false, edits: ed.length });
     box.innerHTML = h;
-    if (fkey) { const nf = box.querySelector(fkey); if (nf) { nf.focus({ preventScroll: true }); if (caret) try { nf.setSelectionRange(...caret); } catch {} } }   // a re-render never takes the field from under the cursor
-    box.querySelectorAll("[data-text-id]").forEach((f) => f.addEventListener("input", () => { (S.overrides.text ||= {})[f.dataset.textId] = f.value; saveOverrides(); renderTimelineSoon(); }));
-    box.querySelectorAll("[data-text-id], [data-token]").forEach((f) => f.addEventListener("change", () => setTimeout(renderInspector)));   // "was …", Reset and the edits list catch up when the field is left
-    const fc = $("scrubline-f-color"); if (fc) fc.addEventListener("input", () => { ((S.overrides.styles ||= {})[ly.el.id] ||= {}).color = fc.value; saveOverrides(); });
-    box.querySelectorAll("[data-nudge]").forEach((b) => b.addEventListener("click", () => { const dt = +(S.overrides.timing || {})[ly.key] || 0; setTiming(ly, dt + +b.dataset.nudge * beatLen() / 4, (S.overrides.duration || {})[ly.key] ?? null); saveOverrides(); renderInspector(); }));
-    box.querySelectorAll("[data-reset-time]").forEach((b) => b.addEventListener("click", () => { const k2 = b.dataset.resetTime; delete S.overrides.timing[k2]; delete (S.overrides.duration || {})[k2]; applyTiming(); saveOverrides(); repaint(k2.split(":")[0]); renderInspector(); }));
-    box.querySelectorAll("[data-token]").forEach((inp) => inp.addEventListener("input", () => { (S.overrides.tokens ||= {})[inp.dataset.token] = inp.value; saveOverrides(); }));
-    box.querySelectorAll("[data-reset-text]").forEach((b) => b.addEventListener("click", () => { delete S.overrides.text[b.dataset.resetText]; saveOverrides(); renderInspector(); renderTimeline(); }));
-    box.querySelectorAll("[data-reset-color]").forEach((b) => b.addEventListener("click", () => { delete S.overrides.styles[b.dataset.resetColor]; saveOverrides(); renderInspector(); renderTimeline(); }));
-    box.querySelectorAll("[data-drop-ovr]").forEach((b) => b.addEventListener("click", () => { const bk = b.dataset.dropOvr, key = b.dataset.dropKey; delete (S.overrides[bk] || {})[key]; applyOverrides(); applyTiming(); saveOverrides(); if (bk === "timing" || bk === "duration") repaint(key.split(":")[0]); renderInspector(); renderTimeline(); }));
-    box.querySelectorAll("[data-ask-stale]").forEach((b) => b.addEventListener("click", () => openCompose(S.fmt.width / 2, S.fmt.height / 2, null, `My edit (${b.dataset.askWhat}) on ${b.dataset.askStale} no longer applies: that element isn't in the film any more. Can you carry it over to what replaced it?`)));
-    const ask = $("scrubline-ask"); if (ask) ask.addEventListener("click", () => { const r = ly.el?.getBoundingClientRect(), f = frame.getBoundingClientRect();
-      openCompose(r && r.width ? (r.left + r.width / 2 - f.left) / S.k : S.fmt.width / 2, r && r.width ? (r.top + r.height / 2 - f.top) / S.k : S.fmt.height / 2, ly.id); });
+    if (box.parentElement) box.parentElement.scrollTop = scrollY;
+    if (keep) { const sel = Object.entries(keep).map(([k2, v]) => `[data-${k2.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase())}="${CSS.escape(v)}"]`).join(""); const f = sel && box.querySelector(sel); if (f && f.matches("input, textarea, select")) { f.focus(); if (caret && caret[0] != null) try { f.setSelectionRange(caret[0], caret[1]); } catch {} } }
+    wireInspector(box, ly);
     wireAudioPanel(box, lane);
+  }
+  /** Set (or clear, with null) one style property of an element; drops the element's entry when nothing is left. */
+  function setStyle(id, patch) {
+    const all = (S.overrides.styles ||= {}), v = { ...(all[id] || {}) };
+    for (const [k2, x] of Object.entries(patch)) if (x == null || x === "") delete v[k2]; else v[k2] = String(x);
+    if (Object.keys(v).length) all[id] = v; else delete all[id];
+    saveOverrides(); drawSel();
+  }
+  const NUMSET = {
+    fontSize: (v) => ({ fontSize: fmtN(v) + "px" }), letterSpacing: (v) => ({ letterSpacing: fmtN(v, 2) + "px" }), lineHeight: (v) => ({ lineHeight: v == null ? null : fmtN(v) + "px" }),
+  };
+  function wireInspector(box, ly) {
+    box.querySelectorAll("details.scrubline-grp").forEach((d) => d.addEventListener("toggle", () => { (S.grp ||= {})[d.dataset.grp] = d.open; try { sessionStorage.setItem("scrubline.grp", JSON.stringify(S.grp)); } catch {} }));
+    box.querySelectorAll("[data-drop-ovr]").forEach((b) => b.addEventListener("click", () => { const bk = b.dataset.dropOvr, key = b.dataset.dropKey; dropEdit(bk, key); if (bk === "scenes" || bk === "trim") { applyScenes(); applyTiming(); repaintAll(); } applyOverrides(); applyTiming(); saveOverrides(); if (bk === "timing" || bk === "duration") repaint(key.split(":")[0]); renderInspector(); renderTimeline(); drawSel(); }));
+    box.querySelectorAll("[data-ask-stale]").forEach((b) => b.addEventListener("click", () => openCompose(S.fmt.width / 2, S.fmt.height / 2, null, `My edit (${b.dataset.askWhat}) on ${b.dataset.askStale} no longer applies: that element isn't in the film any more. Can you carry it over to what replaced it?`)));
+    box.querySelectorAll("[data-token]").forEach((inp) => inp.addEventListener("input", () => { (S.overrides.tokens ||= {})[inp.dataset.token] = inp.value; saveOverrides(); }));
+    box.querySelectorAll("[data-apply-all]").forEach((b) => b.addEventListener("click", applyToAllFormats));
+    box.querySelectorAll("[data-multi]").forEach((b) => b.addEventListener("click", () => {
+      const ks = multi(), what = b.dataset.multi;
+      if (what === "hide") return hideSelection();
+      if (what === "layout") { const T = { ...fov("transform") }, Bx = { ...fov("box") }; for (const k of ks) { delete T[k]; delete Bx[k]; } setFov("transform", T); setFov("box", Bx); }
+      else { const TR = { ...fov("trim") }; for (const k of ks) { delete (S.overrides.timing || {})[k]; delete (S.overrides.duration || {})[k]; delete TR[k]; } setFov("trim", TR); applyTiming(); repaintAll(); }
+      saveOverrides(); renderTimeline(); renderInspector(); drawSel();
+    }));
+    if (!ly && S.selScene && S.canEdit) {                                    // the scene panel
+      const cid = S.selScene;
+      box.querySelectorAll("[data-sdel-i]").forEach((b) => b.addEventListener("click", () => deleteScene(cid)));
+      box.querySelectorAll("[data-srestore-i]").forEach((b) => b.addEventListener("click", () => setScenes({ [cid]: { removed: false } })));
+      box.querySelectorAll("[data-hold-exit]").forEach((b) => b.addEventListener("change", () => setScenes({ [cid]: { holdExit: b.checked } })));
+      box.querySelectorAll("[data-reset-grp=scene]").forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); setScenes({ [cid]: null }); }));
+      box.querySelectorAll("[data-unset=s-len]").forEach((b) => b.addEventListener("click", () => setScenes({ [cid]: { duration: null } })));
+      const inp = box.querySelector('[data-num="s-len"]');
+      if (inp) {
+        const go = (final) => { const v = parseFloat(inp.value); if (!Number.isFinite(v)) return; setScenes({ [cid]: { duration: Math.max(MIN_SCENE, v) } }, { save: final }); if (final) afterSceneResize(cid); };
+        inp.addEventListener("change", () => go(true));
+        inp.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") inp.blur(); });
+      }
+      return;
+    }
+    if (!ly || !S.canEdit) return;
+    const id = ly.el && ly.el.id;
+    box.querySelectorAll("[data-text-id]").forEach((f) => {
+      const grow = () => { f.rows = Math.min(8, Math.max(1, f.value.split("\n").length)); };
+      f.addEventListener("input", () => { (S.overrides.text ||= {})[f.dataset.textId] = f.value; grow(); saveOverrides(); renderTimelineSoon(); });
+      f.addEventListener("keydown", (e) => e.stopPropagation());
+    });
+    box.querySelectorAll("[data-reset-text]").forEach((b) => b.addEventListener("click", () => { delete S.overrides.text[b.dataset.resetText]; saveOverrides(); renderInspector(); renderTimeline(); }));
+    box.querySelectorAll("[data-restore]").forEach((b) => b.addEventListener("click", () => setHidden([b.dataset.restore], false)));
+    box.querySelectorAll("[data-trim-fade]").forEach((b) => b.addEventListener("change", () => setTrim(ly.key, { fade: b.checked ? 0.2 : null })));
+    box.querySelectorAll("[data-lock]").forEach((b) => b.addEventListener("click", () => { (S.lock ||= {})[ly.key] = !locked(ly.key); drawSel(); renderInspector(); }));
+    if (!id) return;
+    box.querySelectorAll("[data-font]").forEach((sel) => sel.addEventListener("change", () => {
+      const p = sel.dataset.font; setStyle(id, { [p]: p === "fontFamily" ? cssFam(sel.value) : sel.value }); renderInspector();
+    }));
+    box.querySelectorAll("[data-tog]").forEach((b) => b.addEventListener("click", () => { const on = b.getAttribute("aria-pressed") !== "true"; setStyle(id, { [b.dataset.tog]: on ? b.dataset.on : b.dataset.off }); renderInspector(); }));
+    box.querySelectorAll("[data-seg]").forEach((b) => b.addEventListener("click", () => { setStyle(id, { [b.dataset.seg]: b.dataset.v }); renderInspector(); }));
+    const fc = $("scrubline-f-color"); if (fc) { fc.addEventListener("input", () => { setStyle(id, { color: fc.value }); fc.nextElementSibling.textContent = fc.value.toUpperCase(); }); fc.addEventListener("change", renderInspector); }
+    box.querySelectorAll("[data-sw]").forEach((b) => b.addEventListener("click", () => { setStyle(id, { color: b.dataset.sw }); renderInspector(); }));
+    box.querySelectorAll("[data-unset]").forEach((b) => b.addEventListener("click", () => {
+      const ps = b.dataset.unset.split(" ");
+      if (ps[0] === "t-start") { setTiming(ly, 0, (S.overrides.duration || {})[ly.key] ?? null); saveOverrides(); return renderInspector(); }
+      if (ps[0] === "t-len") { const o = origSpan(ly); setTiming(ly, +(S.overrides.timing || {})[ly.key] || 0, o.b - o.a); saveOverrides(); return renderInspector(); }
+      if (ps[0] === "tr-in" || ps[0] === "tr-out") { setTrim(ly.key, ps[0] === "tr-in" ? { in: null } : { out: null, fade: null }); return renderInspector(); }
+      if (ps[0] === "bw" || ps[0] === "bfs") { setBox(ly.key, ps[0] === "bw" ? { width: null } : { fontScale: null }); return renderInspector(); }
+      const XF = { tx: ["x"], ty: ["y"], tw: ["scale", "scaleX", "scaleY"], th: ["scale", "scaleX", "scaleY"], trot: ["rotate"] };
+      if (XF[ps[0]]) { const T = { ...fov("transform") }, t = { ...(T[ly.key] || {}) }; for (const p of ps) for (const k2 of XF[p]) delete t[k2]; if (Object.keys(t).length) T[ly.key] = t; else delete T[ly.key]; setFov("transform", T); saveOverrides(); drawSel(); return renderInspector(); }
+      setStyle(id, Object.fromEntries(ps.map((p) => [p, null]))); renderInspector();
+    }));
+    box.querySelectorAll("[data-reset-grp]").forEach((b) => b.addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation(); const g = b.dataset.resetGrp;
+      if (g === "time") { delete (S.overrides.timing || {})[ly.key]; delete (S.overrides.duration || {})[ly.key]; const TR = { ...fov("trim") }; delete TR[ly.key]; setFov("trim", TR); applyTiming(); saveOverrides(); repaint(ly.scene); renderTimeline(); }
+      else if (g === "xf") { const T = { ...fov("transform") }; delete T[ly.key]; setFov("transform", T); saveOverrides(); drawSel(); }
+      else if (g === "tbox") { const Bx = { ...fov("box") }; delete Bx[ly.key]; setFov("box", Bx); saveOverrides(); drawSel(); }
+      else setStyle(id, Object.fromEntries(FONT_KEYS.map((p) => [p, null])));
+      renderInspector();
+    }));
+    // numbers: type, ↑/↓ (Shift ×10), or drag the property's label (scrub) like an editor's blue numbers
+    const commitNum = (inp, v, final) => {
+      const p = inp.dataset.num, lo = inp.dataset.min != null ? +inp.dataset.min : -Infinity, hi = inp.dataset.max != null ? +inp.dataset.max : Infinity;
+      if (v != null) v = clamp(v, lo, hi);
+      if (p === "t-start" || p === "t-len") {
+        if (v == null) return; const o = origSpan(ly), cur = allLayers().find((l) => l.key === ly.key) || ly;
+        if (p === "t-start") setTiming(cur, v - o.a, (S.overrides.duration || {})[ly.key] ?? null); else setTiming(cur, +(S.overrides.timing || {})[ly.key] || 0, v);
+        if (final) { saveOverrides(); renderInspector(); } return;
+      }
+      if (p === "tr-in" || p === "tr-out") { if (v == null) return; setTrim(ly.key, p === "tr-in" ? { in: v } : { out: v }, { save: !!final }); if (final) renderInspector(); return; }
+      if (p === "bw" || p === "bfs") {
+        if (p === "bw") setBox(ly.key, { width: v }, { save: !!final });
+        else setBox(ly.key, { fontScale: v == null ? null : v / baseFontSize(ly.el, ly.key) }, { save: !!final });
+        if (final) renderInspector(); return;
+      }
+      if (p[0] === "t" && p !== "t-start" && p !== "t-len") {
+        const g = geom(ly.el), lk = locked(ly.key);
+        if (p === "tx") setTransform(ly.key, { x: v }, { save: !!final }); else if (p === "ty") setTransform(ly.key, { y: v }, { save: !!final });
+        else if (p === "trot") setTransform(ly.key, { rotate: v }, { save: !!final });
+        else if (p === "tw" && g.w) { const sx = v / g.w; setTransform(ly.key, { scaleX: sx, scaleY: lk ? sx : g.sy }, { save: !!final }); }
+        else if (p === "th" && g.h) { const sy = v / g.h; setTransform(ly.key, { scaleY: sy, scaleX: lk ? sy : g.sx }, { save: !!final }); }
+        if (final) renderInspector();
+        return;
+      }
+      setStyle(id, NUMSET[p](v));
+      if (final) renderInspector();
+    };
+    box.querySelectorAll("[data-num]").forEach((inp) => {
+      const read = () => { const t = inp.value.trim(); if (t === "" && (inp.dataset.num === "lineHeight" || inp.dataset.num === "bw")) return null; const v = parseFloat(t); return Number.isFinite(v) ? v : undefined; };
+      inp.addEventListener("change", () => { const v = read(); if (v !== undefined) commitNum(inp, v, true); });
+      inp.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") { inp.blur(); return; }
+        if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+        e.preventDefault(); const st = +inp.dataset.step * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1) * (e.key === "ArrowUp" ? 1 : -1), v = (read() ?? 0) + st;
+        inp.value = fmtN(v, +inp.dataset.dp); commitNum(inp, v, false);
+      });
+      inp.addEventListener("blur", () => { if (inp.dataset.dirty) { delete inp.dataset.dirty; renderInspector(); } });
+      inp.addEventListener("keyup", (e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") inp.dataset.dirty = "1"; });
+    });
+    box.querySelectorAll("[data-scrub]").forEach((lab) => lab.addEventListener("pointerdown", (e) => {
+      const row = lab.closest(".scrubline-prop"), inp = row.querySelector(`[data-num="${CSS.escape(lab.dataset.scrub)}"]`); if (!inp) return;
+      e.preventDefault(); lab.setPointerCapture(e.pointerId); document.body.classList.add("is-scrubbing");
+      const x0 = e.clientX, v0 = parseFloat(inp.value) || parseFloat((inp.placeholder.match(/[\d.]+/) || [])[0]) || 0, step = +inp.dataset.step; let moved = false;
+      const mv = (ev) => { const dx = ev.clientX - x0; if (!moved && Math.abs(dx) < 2) return; moved = true; const v = v0 + Math.round(dx / 2) * step * (ev.shiftKey ? 10 : ev.altKey ? 0.1 : 1); inp.value = fmtN(v, +inp.dataset.dp); commitNum(inp, v, false); };
+      const up = () => { lab.removeEventListener("pointermove", mv); lab.removeEventListener("pointerup", up); lab.removeEventListener("pointercancel", up); document.body.classList.remove("is-scrubbing"); if (moved) { if (/^(t|b)/.test(inp.dataset.num)) saveOverrides(); renderInspector(); } else inp.focus(); };
+      lab.addEventListener("pointermove", mv); lab.addEventListener("pointerup", up); lab.addEventListener("pointercancel", up);
+    }));
   }
   let rtSoon = null; const renderTimelineSoon = () => { clearTimeout(rtSoon); rtSoon = setTimeout(() => { renderTimeline(); drawSel(); }, 120); };
   function audioPanel(l) {
@@ -858,8 +1709,7 @@
         <p class="t-caption c-3">Level and fades are saved as edits, like text and colour, and applied on render. The M and S buttons on the lane only affect what you hear here.</p></div>
       ${l.root ? `<div class="sl-section"><span class="sl-eyebrow">Timing</span><div class="scrubline-timing">${S.canEdit ? `<div class="sl-seg"><button class="sl-seg__opt" type="button" data-au-off="-1">−1 beat</button><button class="sl-seg__opt" type="button" data-au-off="1">+1 beat</button></div>` : ""}<span class="t-body-s c-2">Starts at ${fmtT(+ov.offset || 0)}</span></div>
         <p class="t-caption c-3">The music is the clock: moving it moves the beat grid with it. Claude sees the change with the round's edits.</p></div>` : ""}
-      <div class="sl-section"><span class="sl-eyebrow">Other audio in this film</span>${others.length ? `<ul class="scrubline-otheraudio">${others.map((o) => `<li class="t-body-s">${icon(o.icon)}${esc(o.name)} · ${esc(o.file)}<span class="t-mono c-3">${o.root ? "whole film" : o.start.toFixed(1) + "–" + (o.start + o.dur).toFixed(1) + " s"}</span></li>`).join("")}</ul>` : `<p class="t-body-s c-3">None. Sound inside a scene (an &lt;audio&gt; with data-start) gets its own lane.</p>`}
-        ${S.canComment ? `<button class="sl-btn sl-btn--sm scrubline-start" type="button" id="scrubline-au-comment">${icon("i-pin")}Comment on the sound at ${fmtT(S.cur)}</button>` : ""}</div>`;
+      <div class="sl-section"><span class="sl-eyebrow">Other audio in this film</span>${others.length ? `<ul class="scrubline-otheraudio">${others.map((o) => `<li class="t-body-s">${icon(o.icon)}${esc(o.name)} · ${esc(o.file)}<span class="t-mono c-3">${o.root ? "whole film" : o.start.toFixed(1) + "–" + (o.start + o.dur).toFixed(1) + " s"}</span></li>`).join("")}</ul>` : `<p class="t-body-s c-3">None. Sound inside a scene (an &lt;audio&gt; with data-start) gets its own lane.</p>`}</div>`;
   }
   function wireAudioPanel(box, l) {
     if (!l) return;
@@ -873,7 +1723,6 @@
     num($("scrubline-au-fi"), "fadeIn"); num($("scrubline-au-fo"), "fadeOut");
     const mu = $("scrubline-au-mute"); if (mu) mu.addEventListener("change", () => { set({ muted: mu.checked }); renderInspector(); });
     box.querySelectorAll("[data-au-off]").forEach((b) => b.addEventListener("click", () => { const cur = +((S.overrides.audio || {})[l.key] || {}).offset || 0; set({ offset: Math.max(0, +(cur + +b.dataset.auOff * beatLen()).toFixed(3)) }); applyBeats(); renderInspector(); renderTimeline(); }));
-    const c = $("scrubline-au-comment"); if (c) c.addEventListener("click", () => openCompose(null, null, "audio:" + l.key));
   }
 
   // ------------------------------------------------------------ comments (pinned to a time and a point in the frame, or to a sound)
@@ -1499,7 +2348,7 @@
     if (f.some((p) => p.endsWith(".scrubline/work.json"))) loadWork();
     const fresh = f.includes("overrides.json") ? normOv(await api("overrides")) : null;
     // overrides.json changed: skip our own save coming back (or one still on its way), so the field being typed in stays as it is
-    if (fresh && S.saveState !== "saving" && stable(fresh) !== stable(S.overrides)) { S.overrides = fresh; applyOverrides(); applyTiming(); renderInspector(); renderTimeline(); const sc = sceneAt(S.cur); repaint(sc ? sc.cid : ""); }
+    if (fresh && S.saveState !== "saving" && stable(fresh) !== stable(S.overrides)) { S.overrides = fresh; hist.top = JSON.stringify(fresh); applyScenes(); applyOverrides(); applyTiming(); renderInspector(); renderTimeline(); repaintAll(); }
     if (f.some((p) => p.endsWith(".scrubline/comments.json"))) {
       const before = new Map(S.comments.map((c) => [c.id, c]));
       S.comments = await api("comments"); renderComments(); renderTimeline(); renderPins();
@@ -1564,41 +2413,117 @@
     $("scrubline-tab-insp").addEventListener("click", () => showTab("insp"));
     $("scrubline-tab-com").addEventListener("click", () => showTab("com"));
     $("scrubline-pins").addEventListener("click", (e) => { const p = e.target.closest(".sl-pin[data-cid]"); if (!p) return; e.stopPropagation(); const c = S.comments.find((y) => y.id === p.dataset.cid); if (c) { if (S.full) { S.fullOpen = c.id; renderFull(); } else openThread(c); } });
+    // the frame: in comment mode a click pins a comment; otherwise click selects (Alt-click: the next element under it),
+    // dragging the selection moves it, its handles resize and rotate it (see the canvas section)
+    let swallowClick = false;
+    $("scrubline-canvas").addEventListener("pointerdown", (e) => {             // the handles (the overlay sits over the frame)
+      const h = e.target.closest("[data-h]");
+      if (e.button !== 0 || !h || !S.canEdit || S.commenting) return;
+      e.preventDefault(); e.stopPropagation(); startGesture(e, h.dataset.h === "rot" ? "rot" : "size", h.dataset.h);
+    });
+    $("scrubline-canvas").addEventListener("dblclick", (e) => { if (e.target.closest('[data-h="rot"]') && S.sel && S.canEdit) setTransform(S.sel, { rotate: 0 }); });
+    // phones and tablets: two fingers on the selection pinch to scale it and twist to rotate it
+    const touches = new Map();
+    frame.addEventListener("pointerdown", (e) => {
+      if (e.pointerType !== "touch" || S.commenting || !S.canEdit) return;
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const it = selItem();
+      if (touches.size === 2 && it && editKind(it.el) && !isHidden(it.key)) {
+        const [p, q] = [...touches.values()], g = geom(it.el), ek = editKind(it.el), tb = ek === "text" && !boxTweened(it);
+        S.gest = { kind: "pinch", key: it.key, el: it.el, ek, tb, g0: g, d0: Math.hypot(q.x - p.x, q.y - p.y) || 1, a0: Math.atan2(q.y - p.y, q.x - p.x), m0: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 },
+                   fs0: num((fov("box")[it.key] || {}).fontScale, 1), moved: true, pid: e.pointerId, ids: [...touches.keys()] };
+        e.stopImmediatePropagation();
+      }
+    }, true);
+    frame.addEventListener("pointermove", (e) => {
+      if (!touches.has(e.pointerId)) return; touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const G = S.gest; if (!G || G.kind !== "pinch" || touches.size < 2) return;
+      e.stopImmediatePropagation();
+      const [p, q] = G.ids.map((i) => touches.get(i)); if (!p || !q) return;
+      const k = Math.hypot(q.x - p.x, q.y - p.y) / G.d0, rot = G.g0.rot + (Math.atan2(q.y - p.y, q.x - p.x) - G.a0) * 180 / Math.PI;
+      const mx = ((p.x + q.x) / 2 - G.m0.x) / S.k, my = ((p.y + q.y) / 2 - G.m0.y) / S.k;
+      if (G.tb) setBox(G.key, { fontScale: clamp(G.fs0 * k, 0.05, 50) }, { save: false });
+      setTransform(G.key, { x: G.g0.x + mx, y: G.g0.y + my, rotate: ((rot + 540) % 360) - 180, ...(G.tb ? {} : { scaleX: G.g0.sx * k, scaleY: G.g0.sy * k }) }, { save: false });
+      G.readout = `${Math.round(k * 100)}% · ${fmtN(((rot + 540) % 360) - 180)}°`;
+    }, true);
+    const touchUp = (e) => { if (!touches.delete(e.pointerId)) return; if (S.gest && S.gest.kind === "pinch" && touches.size < 2) { S.gest = null; saveOverrides(); renderInspector(); drawSel(); } };
+    frame.addEventListener("pointerup", touchUp, true); frame.addEventListener("pointercancel", touchUp, true);
+    frame.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || S.commenting || S.full || S.cmp || e.target.closest(".sl-pin[data-cid], .scrubline-cmp-h")) return;
+      if (e.shiftKey && S.canEdit) { const host = hostsAt(e.clientX, e.clientY)[0], key = host && kOf(host); if (key) { e.preventDefault(); toggleMulti(key); swallowClick = true; setTimeout(() => { swallowClick = false; }, 0); } return; }
+      if (!S.canEdit) return;
+      const it = selItem();
+      if (!e.altKey && it && editKind(it.el) && !isHidden(it.key) && inSel(e.clientX, e.clientY)) return startGesture(e, "move");
+      const host = hostsAt(e.clientX, e.clientY)[0], key = host && kOf(host);
+      if (!e.altKey && key && editKind(host)) { S.sel = key; S.selLane = null; drawSel(); startGesture(e, "move"); }
+    });
+    frame.addEventListener("dragstart", (e) => e.preventDefault());           // an <img> would start a native drag (and cancel the pointer)
+    frame.addEventListener("pointermove", moveGesture);
+    const gEnd = () => { const G = endGesture(); if (G && G.moved) { swallowClick = true; setTimeout(() => { swallowClick = false; }, 0); selectLayer(G.key, { noSeek: true }); } };
+    frame.addEventListener("pointerup", gEnd); frame.addEventListener("pointercancel", gEnd);
     frame.addEventListener("click", (e) => {
+      if (swallowClick || e.target.closest("[data-h]")) return;
       if (e.target.closest(".sl-pin[data-cid], .scrubline-cmp-h")) return;
       const f = frame.getBoundingClientRect(), px = (e.clientX - f.left) / S.k, py = (e.clientY - f.top) / S.k;
-      // the first VISIBLE element under the cursor (copy for other beats sits in the DOM at opacity 0)
-      const seen = (el) => { for (let n = el; n && n !== stage; n = n.parentElement) { const cs = getComputedStyle(n); if (cs.visibility === "hidden" || cs.display === "none" || +cs.opacity < 0.05) return false; } return true; };
-      const hit = document.elementsFromPoint(e.clientX, e.clientY).find((el) => stage.contains(el) && el !== stage && !el.classList.contains("scrubline-mount") && seen(el));
-      const host = hit && hit.closest("#stage [id]");
+      const hosts = hostsAt(e.clientX, e.clientY, { all: e.altKey }), host = hosts[0];
       const target = host ? (host.tagName === "CANVAS" ? "3D device" : host.id) : null;
       if (S.commenting) {
         if (S.full) { S.draftPin = { x: px, y: py, target }; setCommenting(false); renderPins(); renderFull(); const n = $("scrubline-full-note"); if (n) n.focus(); return; }
         setCommenting(false); return openCompose(px, py, target);
       }
       if (S.full) return;
-      const ly = host && allLayers().find((l) => l.el === host && l.scene === (sceneAt(S.cur) || {}).cid);
-      if (ly) selectLayer(ly.key, { noSeek: true });
+      if (e.altKey && hosts.length) {                                          // Alt-click: cycle through what's stacked under the cursor
+        const keys = hosts.map(kOf).filter(Boolean), i = keys.indexOf(S.sel);
+        return selectLayer(keys[(i + 1) % keys.length], { noSeek: true });
+      }
+      const key = host && kOf(host);
+      if (key && !(S.multi || []).includes(key)) clearMulti();
+      if (key) selectLayer(key, { noSeek: true });
+      else if (S.sel) { S.sel = null; clearMulti(); renderTimeline(); renderInspector(); drawSel(); }
     });
     frame.tabIndex = 0; frame.setAttribute("aria-label", "The film. In comment mode, click (or press Enter) to pin a comment.");
     frame.addEventListener("keydown", (e) => { if (e.key === "Enter" && S.commenting) { e.preventDefault(); setCommenting(false); openCompose(S.fmt.width / 2, S.fmt.height / 2, null); } });
     let drag = false, resume = false;
     const tip = $("scrubline-tip");
     const showTip = (txt, ic, px, row) => { tip.hidden = false; tip.innerHTML = `${icon(ic)}${esc(txt)}`; tip.style.left = Math.max(0, px - 20) + "px"; tip.style.top = Math.max(0, row.offsetTop + $("scrubline-rows").offsetTop - 26) + "px"; };
+    /** An item's edge: to the beat grid, the playhead, its scene's edges or the other items' edges (whichever is nearest, within 8 px); len: a moving bar's length, so either end can snap. */
+    const snapEdge = (t, free, key, len = null) => {
+      if (free) return Math.round(t * FPS) / FPS;
+      const thr = 8 / trackW() * (S.v1 - S.v0), sc = sceneOfKey(key), m = S.mounts.find((x) => x.cid === sc), c = [S.cur];
+      if (m) c.push(m.start, m.start + m.dur);
+      for (const l of allLayers()) if (l.key !== key && l.scene === sc) c.push(l.a, l.b);
+      let best = null;
+      for (const p of c) for (const [o, k] of [[0, t], ...(len != null ? [[len, t + len]] : [])]) { const d = Math.abs(p - k); if (d <= thr && (!best || d < best.d)) best = { d, t: p - o }; }
+      return best ? best.t : snapT(t, false);
+    };
     const snapT = (t, free) => { if (free || !S.snap) return Math.round(t * FPS) / FPS; const q = beatLen() / 4, b0 = S.beats.length ? S.beats[0] : 0; return b0 + Math.round((t - b0) / q) * q; };
     tracks.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("[data-sdel], [data-srestore], [data-restore-bar]")) return;    // buttons on the track: their click does it
+      const sh = e.target.closest("[data-sh]");
+      if (sh && S.canEdit) {                                                  // a scene's right edge: lengthen or shorten it
+        const m = S.mounts.find((y) => y.cid === sh.dataset.sh); if (!m) return;
+        if (S.playing) pause();
+        S.srz = { m, x0: e.clientX, dur0: m.dur, moved: false }; S.selScene = m.cid; tracks.setPointerCapture(e.pointerId); return;
+      }
+      const scn = e.target.closest(".sl-scene[data-cid]"); S.sceneClick = scn ? { cid: scn.dataset.cid, x0: e.clientX } : null;
       const mk = e.target.closest(".sl-tlmark[data-cid]"); if (mk) { e.preventDefault(); const c = S.comments.find((y) => y.id === mk.dataset.cid); if (c) openThread(c); return; }
       if (e.target.closest("[data-retry-lane]")) return;
       const lane = e.target.closest(".sl-tlrow--audio[data-lane]");
       if (lane && S.commenting) { setCommenting(false); seek(tAt(e.clientX - tracks.getBoundingClientRect().left)); openCompose(null, null, "audio:" + lane.dataset.lane); return; }
       if (lane && e.target.closest(".sl-wave")) selectLane(lane.dataset.lane);
       const bar = e.target.closest(".sl-tbar[data-key]");
+      if (bar && e.shiftKey) { e.preventDefault(); return toggleMulti(bar.dataset.key); }
+      if (bar && !(S.multi || []).includes(bar.dataset.key)) clearMulti();
       if (bar) {
         const ly = allLayers().find((l) => l.key === bar.dataset.key);
         if (isRetimable(ly) && S.canEdit) {
           if (S.playing) pause();
           const hnd = e.target.closest("[data-h]");
-          S.rt = { ly, mode: hnd ? hnd.dataset.h : "move", x0: e.clientX, len0: ly.b - ly.a, a0: ly.a, b0: ly.b, o: origSpan(ly), moved: false };
+          // the middle moves it (timing); an end changes how long it's on screen (trim); Alt on an end speeds its animation up or down (length)
+          const ph = phasesOf(ly), mm = S.mounts.find((x) => x.cid === ly.scene);
+          const tmode = hnd && !e.altKey;
+          S.rt = { ly, mode: hnd ? (e.altKey ? hnd.dataset.h : "t" + hnd.dataset.h) : "move", x0: e.clientX, len0: ly.b - ly.a, a0: ly.a, b0: tmode && hnd.dataset.h === "r" ? onScreenEnd(ly) : ly.b, o: origSpan(ly), moved: false,
+                   ph, m0: mm ? mm.start : 0, tr0: { ...(fov("trim")[ly.key] || {}) } };
           S.sel = ly.key; S.selLane = null; renderInspector(); showTab("insp"); tracks.setPointerCapture(e.pointerId); return;
         }
         selectLayer(bar.dataset.key); return;
@@ -1607,22 +2532,46 @@
       seek(tAt(e.clientX - tracks.getBoundingClientRect().left));
     });
     tracks.addEventListener("pointermove", (e) => {
+      if (S.srz) {
+        const Z = S.srz, dx = e.clientX - Z.x0; if (Math.abs(dx) > 2) Z.moved = true; if (!Z.moved) return;
+        const end = snapT(Z.m.start + Z.dur0 + (dx / trackW()) * (S.v1 - S.v0), e.altKey), dur = Math.max(MIN_SCENE, end - Z.m.start);
+        setScenes({ [Z.m.cid]: { duration: dur } }, { save: false });
+        const d = Z.m.dur - Z.m.dur0, row = $("scrubline-rows").querySelector(".sl-tlrow.is-scene");
+        if (row) showTip(`${d >= 0 ? "+" : "−"}${Math.abs(d).toFixed(1)} s · film ${S.fmt.duration.toFixed(1)} s${e.altKey || !S.snap ? " · free" : ""}`, "i-fit", x(Z.m.start + Z.m.dur), row);
+        return;
+      }
       if (S.rt) {
         const R = S.rt, dx = e.clientX - R.x0; if (Math.abs(dx) > 3) R.moved = true; if (!R.moved) return;
         const dt = (dx / trackW()) * (S.v1 - S.v0), free = e.altKey;
         let a = R.a0, b = R.b0;
-        if (R.mode === "move") { a = snapT(R.a0 + dt, free); b = a + R.len0; }
+        if (R.mode === "tl" || R.mode === "tr") {                              // trim: the entrance starts, or the exit ends, at the edge
+          const left = R.mode === "tl", edge = snapEdge((left ? R.a0 : R.b0) + dt, e.metaKey || e.ctrlKey, R.ly.key);
+          const tt = clamp(edge - R.m0, 0, 3600);
+          setTrim(R.ly.key, left ? { in: Math.min(tt, (R.b0 - R.m0) - 0.05) } : { out: Math.max(tt, (R.a0 - R.m0) + 0.05) }, { save: false });
+          const ly = allLayers().find((l) => l.key === R.ly.key) || R.ly, row = $("scrubline-rows").querySelector(`.sl-tlrow[data-key="${CSS.escape(ly.key)}"]`);
+          if (row) showTip(left ? `in ${tt.toFixed(2)} s · the entrance moves` : `out ${tt.toFixed(2)} s · ${R.ph && R.ph.exit ? "the exit moves" : "hidden from here"}`, "i-fit", x(left ? ly.a : onScreenEnd(ly)), row);
+          return;
+        }
+        if (R.mode === "move") { a = snapEdge(R.a0 + dt, free, R.ly.key, R.len0); b = a + R.len0; }
         if (R.mode === "l") a = Math.min(snapT(R.a0 + dt, free), R.b0 - 0.1);
         if (R.mode === "r") b = Math.max(snapT(R.b0 + dt, free), R.a0 + 0.1);
+        if (R.mode === "move") for (const k2 of multi()) if (k2 !== R.ly.key) {     // the other selected bars move by as much
+          const o2 = allLayers().find((l) => l.key === k2); if (!o2 || !isRetimable(o2)) continue;
+          R.base ||= {}; if (!(k2 in R.base)) R.base[k2] = +(S.overrides.timing || {})[k2] || 0;
+          setTiming(o2, R.base[k2] + (a - R.a0), (S.overrides.duration || {})[k2] ?? null);
+        }
         setTiming(R.ly, a - R.o.a, R.mode === "move" ? (S.overrides.duration || {})[R.ly.key] ?? null : b - a);
         const ly = allLayers().find((l) => l.key === R.ly.key) || R.ly;
-        const txt = R.mode === "move" ? `${ly.a.toFixed(2)} s · ${beatsTxt(ly.a - R.o.a)}${free || !S.snap ? " · free" : " · snapped"}` : `${R.mode === "l" ? "starts " + ly.a.toFixed(2) + " s" : "ends " + ly.b.toFixed(2) + " s"} · length ${(ly.b - ly.a).toFixed(2)} s${free ? " · free" : ""}`;
+        const txt = R.mode === "move" ? `${ly.a.toFixed(2)} s${free || !S.snap ? " · free" : " · snapped"}` : `${R.mode === "l" ? "starts " + ly.a.toFixed(2) + " s" : "ends " + ly.b.toFixed(2) + " s"} · animation ${(ly.b - ly.a).toFixed(2)} s · ${(ly.b - ly.a) > (R.b0 - R.a0) ? "slower" : "faster"}`;
         const row = $("scrubline-rows").querySelector(`.sl-tlrow[data-key="${CSS.escape(ly.key)}"]`); if (row) showTip(txt, R.mode === "move" ? "i-magnet" : "i-fit", x(R.mode === "r" ? ly.b : ly.a), row);
         return;
       }
       if (drag) seek(tAt(e.clientX - tracks.getBoundingClientRect().left));
     });
-    const end = () => {
+    const end = (e) => {
+      if (S.srz) { const Z = S.srz; S.srz = null; setTimeout(() => { tip.hidden = true; }, 900); if (Z.moved) { saveOverrides(); afterSceneResize(Z.m.cid); } renderTimeline(); renderInspector(); return; }
+      if (S.sceneClick && e && Math.abs(e.clientX - S.sceneClick.x0) < 4 && !S.rt) { S.selScene = S.sceneClick.cid; S.sel = null; S.selLane = null; renderTimeline(); renderInspector(); drawSel(); if (S.canEdit) showTab("insp"); }
+      S.sceneClick = null;
       if (S.rt) { const ly = S.rt.ly, moved = S.rt.moved; S.rt = null; setTimeout(() => { tip.hidden = true; }, 900);
         if (moved) { saveOverrides(); renderInspector(); } else selectLayer(ly.key, { noSeek: true }); return; }
       if (drag) { drag = false; if (resume) play(); }
@@ -1651,11 +2600,25 @@
       const ln = e.target.closest(".is-audio[data-lane]"); if (!ln || e.target.closest("[data-ms]")) return;
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); selectLane(ln.dataset.lane); }
     });
-    $("scrubline-rows").addEventListener("click", (e) => { const r = e.target.closest("[data-retry-lane]"); if (r) { const l = S.lanes.find((y) => y.key === r.dataset.retryLane); if (l) { ss.del("scrubline.peaks." + l.path); loadPeaks(l); } } });
+        $("scrubline-rows").addEventListener("click", (e) => {
+      const sd = e.target.closest("[data-sdel]"); if (sd) { e.stopPropagation(); return deleteScene(sd.dataset.sdel); }
+      const sr = e.target.closest("[data-srestore]"); if (sr) { e.stopPropagation(); return setScenes({ [sr.dataset.srestore]: { removed: false } }); }
+      const rb = e.target.closest("[data-restore-bar]"); if (rb) { e.stopPropagation(); return setHidden([rb.dataset.restoreBar], false); } const r = e.target.closest("[data-retry-lane]"); if (r) { const l = S.lanes.find((y) => y.key === r.dataset.retryLane); if (l) { ss.del("scrubline.peaks." + l.path); loadPeaks(l); } } });
     new ResizeObserver(() => renderTimeline()).observe(tracks);
     ["mousemove", "pointerdown", "keydown"].forEach((ev) => document.addEventListener(ev, () => { if (S.full) wake(); }, { passive: true }));
     document.addEventListener("keydown", (e) => {
-      if (e.target.matches("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.target.matches("input, textarea, select")) return;
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === "z" || e.key === "Z") && S.canEdit && !FRAME_MODE) { e.preventDefault(); return stepHistory(e.shiftKey ? 1 : -1); }
+      const it = S.sel && !S.full && !S.commenting ? selItem() : null, canv = it && S.canEdit && editKind(it.el) && !isHidden(it.key);
+      if (canv && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key.startsWith("Arrow") && document.activeElement === frame) {      // nudge: 1 px, Shift 10 px
+          e.preventDefault(); const d = e.shiftKey ? 10 : 1, t = fov("transform")[it.key] || {};
+          setTransform(it.key, { x: num(t.x) + (e.key === "ArrowLeft" ? -d : e.key === "ArrowRight" ? d : 0), y: num(t.y) + (e.key === "ArrowUp" ? -d : e.key === "ArrowDown" ? d : 0) }); return;
+        }
+        if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); return hideSelection(); }
+        if (e.key === "r" || e.key === "R") { e.preventDefault(); const T = { ...fov("transform") }; if (!T[it.key]) return; delete T[it.key]; setFov("transform", T); saveOverrides(); drawSel(); renderInspector(); return; }
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === " ") { if (e.target.closest("button") && e.target !== document.body) return; e.preventDefault(); S.playing ? pause() : play(); if (S.full) renderFull(); }
       else if (e.key === "ArrowRight" || e.key === "ArrowLeft") { if (e.target.closest(".sl-tbar, .scrubline-cmp-h")) return; e.preventDefault(); if (S.playing) pause(); const d = e.key === "ArrowRight" ? 1 : -1; e.shiftKey ? stepBeat(d) : seek(S.cur + d / FPS); }
       else if (e.key === "c" || e.key === "C") setCommenting(!S.commenting);
@@ -1675,6 +2638,7 @@
         if (!$("scrubline-details").hidden) return closeDetails();
         if (S.full) return exitFull();
         if (S.cmp) return stopCompare();
+        if (S.sel || clearMulti()) { S.sel = null; S.multi = []; renderTimeline(); renderInspector(); drawSel(); }
       }
     });
     document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && S.full) exitFull(); else setTimeout(fit, 50); });

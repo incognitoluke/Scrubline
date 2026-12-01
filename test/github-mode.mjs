@@ -22,7 +22,8 @@
 //      Try again; nothing to review yet; then a pasted token: /user/repos, "owner/name", continuing the review round
 //  11. studio edits are held and committed in batches: several edits → one commit after the idle timer; Save now; a
 //      comment saves pending edits first; a draft survives a reload (on the broker origin only); a remote change merges
-//      in live; a same-key conflict is shown, settled and committed; the 10-minute cap; edits on removed elements
+//      in live; a same-key conflict is shown, settled and committed; canvas layout edits (held, merged per format and
+//      key, conflicts, removed elements); the 10-minute cap; edits on removed elements
 //  12. projects on other branches: the automatic scan when the default branch has none (deduped commits scanned once,
 //      the budget, "Look in N more places", Stop), a specific branch, a review round made from the branch the project is
 //      on and the studio opening on it, the question before writing straight to that branch, and the signed-out budget
@@ -766,6 +767,40 @@ try {
     assert.ok(!(await pg.isVisible("#b-conflicts")));
     await until("Saved", async () => (await status()) === "All changes saved");
     console.log("  same-key conflict: shown, settled (theirs / mine), committed ✓");
+
+    // canvas edits (layout, per format): a drag on the frame is held and committed like any studio edit; other keys merge;
+    // the same key both sides changed goes to the conflict dialog; a layout edit on a removed element is flagged
+    const layout = (key) => sf.evaluate((k) => ((window.scrubline.state.overrides.transform || {}).landscape || {})[k], key);
+    await sf.evaluate(() => window.scrubline.seek(1.9));
+    const star = await sf.locator("#title-star").boundingBox();
+    await pg.mouse.click(star.x + star.width / 2, star.y + star.height / 2);
+    await pg.mouse.move(star.x + star.width / 2, star.y + star.height / 2); await pg.mouse.down();
+    await pg.mouse.move(star.x + star.width / 2 + 60, star.y + star.height / 2 + 25, { steps: 6 }); await pg.mouse.up();
+    await until("drag held", async () => !!(await layout("title:title-star")) && /^1 unsaved change/.test(await status()), 5000);
+    const moved = await layout("title:title-star");
+    assert.ok(moved.x > 50 && moved.y > 10, "the drag moved the star: " + JSON.stringify(moved));
+    assert.ok(await sf.evaluate(() => !!document.querySelector("[data-scrubline-wrap] > #title-star")), "wrapped, never rewritten");
+    await remote((v) => { v.transform = { landscape: { "title:title-eb": { y: -30 } } }; });               // another key, same format
+    await until("merged live", async () => (await layout("title:title-eb"))?.y === -30 && !!(await layout("title:title-star")), 15000);
+    t0 = tipOf(); await pg.click("#b-savenow"); await until("saved", () => since(t0) === 1);
+    assert.ok(!(await pg.isVisible("#b-conflicts")), "no conflict");
+    assert.deepEqual(fileAtTip().transform.landscape["title:title-star"], moved); assert.equal(fileAtTip().transform.landscape["title:title-eb"].y, -30);
+    assert.match(subject(), /layout landscape title:title-star/);
+    await sf.evaluate(() => { const o = window.scrubline.state.overrides; o.transform.landscape["title:title-eb"] = { y: -45, rotate: 5 }; return window.SCRUBLINE_API("overrides", { method: "PUT", body: JSON.stringify(o) }); });
+    await remote((v) => { v.transform.landscape["title:title-eb"] = { y: 12 }; });
+    await until("layout conflict shown", () => pg.isVisible("#b-conflicts"), 15000);
+    assert.match(await pg.textContent("#b-conflicts"), /Position, size or rotation of.*title:title-eb.*landscape.*Keep mine.*"rotate":5.*Keep theirs.*"y":12/s);
+    t0 = tipOf(); await pg.click("#b-cf-save"); await until("settled", () => since(t0) === 1);
+    assert.deepEqual(fileAtTip().transform.landscape["title:title-eb"], { y: -45, rotate: 5 });
+    await until("Saved", async () => (await status()) === "All changes saved");
+    await remote((v) => { v.transform.landscape["title:gone-logo"] = { x: 4 }; v.hidden = { landscape: ["features:gone-card"] }; });
+    await pg.reload(); sf = await loaded(pg);
+    await until("layout flagged", () => sf.evaluate(() => /2 of your edits no longer apply/.test(document.getElementById("scrubline-insp").textContent)), 15000);
+    await sf.click("#scrubline-tab-insp");
+    await sf.click('[data-drop-key="title:gone-logo"]'); await sf.click('[data-drop-key="features:gone-card"]');
+    t0 = tipOf(); await pg.click("#b-savenow"); await until("saved", () => since(t0) === 1);
+    assert.ok(!("title:gone-logo" in fileAtTip().transform.landscape) && !fileAtTip().hidden, "removed");
+    console.log("  canvas: a drag is held and committed (wrapped, never rewritten) ✓ · other layout keys merge ✓ · same key → the conflict dialog ✓ · removed elements flagged ✓");
 
     // edits on elements that no longer exist: flagged in the inspector, removable
     await remote((v) => { v.text["gone-element"] = "x"; v.timing["features:gone-too"] = 0.5; });

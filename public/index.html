@@ -62,6 +62,7 @@
     <div class="scrubline-workstrip" id="scrubline-workstrip" role="status" aria-live="polite" hidden></div>
     <div class="sl-stagewrap" id="scrubline-stagewrap">
       <div class="sl-frame scrubline-frame" id="scrubline-frame"><div id="stage"></div><div class="scrubline-pins" id="scrubline-pins"></div></div>
+      <div class="scrubline-canvas" id="scrubline-canvas" aria-hidden="true"></div>
       <div class="scrubline-loading" id="scrubline-loading" role="status">
         <div class="scrubline-loadbox"><span class="t-mono-label" id="scrubline-loading-title">Loading scenes</span>
           <div class="sl-progress" id="scrubline-loading-bar"></div><span class="t-caption" id="scrubline-loading-note"></span></div>
@@ -145,7 +146,13 @@
         <dt><span class="sl-kbd">M</span></dt><dd>Mute studio sound (not the film)</dd>
         <dt><span class="sl-kbd">P</span></dt><dd>Full-screen preview</dd>
         <dt><span class="sl-kbd">Alt</span></dt><dd>While dragging a bar: free timing, no snapping</dd>
-        <dt><span class="sl-kbd">Esc</span></dt><dd>Stop commenting, close what's open</dd>
+        <dt>Click / <span class="sl-kbd">Alt</span>-click</dt><dd>Select what's under the cursor / the next thing stacked under it</dd>
+        <dt>Drag, handles</dt><dd>Move, resize (corners keep the ratio; <span class="sl-kbd">⇧</span> frees it, <span class="sl-kbd">Alt</span> from the centre) and rotate (<span class="sl-kbd">⇧</span>: 15° steps). <span class="sl-kbd">⌘</span>/<span class="sl-kbd">Ctrl</span> while dragging: no snapping</dd>
+        <dt><span class="sl-kbd">←</span> <span class="sl-kbd">→</span> <span class="sl-kbd">↑</span> <span class="sl-kbd">↓</span> on the frame</dt><dd>Nudge the selection 1 px (<span class="sl-kbd">⇧</span>: 10 px)</dd>
+        <dt><span class="sl-kbd">Delete</span></dt><dd>Hide the selection (Undo in the toast)</dd>
+        <dt><span class="sl-kbd">R</span></dt><dd>Reset the selection's move, size and rotation</dd>
+        <dt><span class="sl-kbd">⌘</span>/<span class="sl-kbd">Ctrl</span> <span class="sl-kbd">Z</span></dt><dd>Undo (<span class="sl-kbd">⇧</span>: redo) your studio edits</dd>
+        <dt><span class="sl-kbd">Esc</span></dt><dd>Stop commenting, close what's open, deselect</dd>
         <dt><span class="sl-kbd">[</span> <span class="sl-kbd">]</span></dt><dd>Hide / show the assets or comments panel</dd>
         <dt><span class="sl-kbd">\</span></dt><dd>Hide / show the timeline (the transport stays)</dd>
         <dt><span class="sl-kbd">?</span></dt><dd>This list</dd>

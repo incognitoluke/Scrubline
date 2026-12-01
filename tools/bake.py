@@ -33,11 +33,11 @@ def main():
                 html = open(a, encoding="utf-8").read()
                 if "data-composition-id" in html:
                     is_root = 'data-composition-id="main"' in html
-                    html = overrides.apply(html, ov, is_index=is_root); n += 1
+                    html = overrides.apply(html, ov, is_index=is_root, fmt=overrides.format_of(src, a)); n += 1
                 open(b, "w", encoding="utf-8").write(html)
             else:
                 shutil.copy2(a, b)
-    edits = sum(len(ov[k]) for k in ("text", "styles", "tokens", "timing", "duration", "audio"))
+    edits = sum(len(ov[k]) for k in overrides.BUCKETS) + sum(len(v) for k in overrides.FORMAT_BUCKETS for v in ov[k].values() if isinstance(v, (dict, list)))
     print(f"baked {edits} edit(s) into {n} composition file(s) -> {out}")
 
 if __name__ == "__main__":
