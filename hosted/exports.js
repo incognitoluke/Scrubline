@@ -94,6 +94,23 @@
       return out;
     }
 
+    /**
+     * Render it in a chat instead: a prompt for Claude Code or Codex with the Scrubline plugin, which renders this commit
+     * with the same tools/export.mjs (scrubline_export) in that session and hands over the MP4. Nothing is added to the
+     * repository and no Actions permission is needed. One prompt per agent, for the format picked in the panel.
+     */
+    const chat = (sha) => (fmt) => {
+      const b = ctx.branch(), p = ctx.project();
+      const open = `open ${OWNER}/${NAME}${p ? ` (the project in ${p}/)` : ""}${/^scrubline\/./.test(b) ? ` on the review round ${b}` : ""}`;
+      const what = fmt === "all" ? "every format (format: all)" : `the ${fmt} format`;
+      const ask = `Use Scrubline to export this video to an MP4: ${open}, then run scrubline_export for commit ${sha} in ${what}. Don’t change anything in the repository.`;
+      return [
+        { id: "claude", label: "Claude Code", text: `${ask} When it’s done, send me the MP4 file here in the chat.`,
+          how: "In Claude Code (on the web, the desktop app or the terminal), with the Scrubline plugin. To add it:", setup: "/plugin marketplace add incognitoluke/Scrubline\n/plugin install scrubline@scrubline" },
+        { id: "codex", label: "Codex", text: `${ask} Save the MP4 outside the repository and tell me where it is.`,
+          how: "In Codex, with the Scrubline plugin. To add it, run this, then install Scrubline from the Plugins Directory:", setup: "codex plugin marketplace add incognitoluke/Scrubline" },
+      ];
+    };
     const setupHTML = (yaml) => `<p class="xp-dim">It adds one file to <code>${esc(G.defaultBranch)}</code>, <code>${esc(WF_PATH)}</code>: a workflow that runs only when someone presses Export here, on this repository’s own GitHub Actions minutes, and writes only the MP4 (to a pre-release on a <code>${esc(TAG)}…</code> tag).</p>
       <details class="xp-log"><summary>Show the file</summary><pre>${esc(yaml)}</pre></details>
       <div class="xp-row"><button class="xp-btn xp-primary" type="button" data-setup="commit">Add it to ${esc(G.defaultBranch)}</button></div>`;
@@ -120,6 +137,8 @@
         fix: w.blocked ? { href: ctx.permsLink(), label: "Review permissions" } : w.error && w.error.fix ? w.error.fix : null,
         setup: canWrite && w.needed ? { needed: true, text: "Exports render on this repository’s own GitHub Actions. Set it up once:", html: setupHTML(await yaml()) } : null,
         pending: n ? { kind: "unsaved", n } : null,
+        chat: { prompts: chat(at), first: !(canWrite && !!w.ok) },
+        draft: ctx.draft ? ctx.draft(at) : null,                              // "Record a draft" in this browser (broker.js): quick, lower quality        // first: when Export can't start here (set-up needed, not allowed, signed out)
         estimate: (d, k) => `About ${mmss(k * d * FACTOR + SETUP_S)} on GitHub Actions (an estimate; it uses this repository’s Actions minutes).`,
         version: { sha: at, short: at.slice(0, 7), label: opened.label || (G.closed ? "The final version" : at === head ? "The latest version" : "This version"), subject: c ? c.subject : "" } };
     }

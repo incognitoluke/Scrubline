@@ -39,3 +39,9 @@
 .xp-bar i { display: block; height: 100%; background: var(--sl-status-claude, #e09378); transition: width .3s ease; }
 .xp-log summary, .xp-more summary { cursor: pointer; color: var(--sl-text-secondary, #a9b4b2); }
 @media (prefers-reduced-motion: reduce) { .xp-bar i { transition: none; } }
+/* Render it in a chat (hosted): a prompt for Claude Code or Codex, with a copy button */
+.xp-tabs { display: flex; gap: 4px; }
+.xp-tab { height: 28px; padding: 0 10px; border: 1px solid var(--sl-line-strong, #3a4644); border-radius: var(--sl-radius-pill, 999px); background: transparent; color: var(--sl-text-secondary, #a9b4b2); font: 500 12px/1 var(--sl-font-ui, system-ui, sans-serif); cursor: pointer; }
+.xp-tab[aria-selected="true"] { border-color: var(--sl-select, #8fc29b); color: var(--sl-text-primary, #ecefee); box-shadow: inset 0 0 0 1px var(--sl-select, #8fc29b); }
+.xp-tab:focus-visible { outline: 2px solid var(--sl-focus-ring, #8fc29b); outline-offset: 2px; }
+.xp-prompt { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px; border: 1px solid var(--sl-line-strong, #3a4644); border-radius: var(--sl-radius-4, 4px); background: var(--sl-bg-canvas, #0e1312); color: var(--sl-text-primary, #ecefee); font: 400 12px/1.5 var(--sl-font-mono, monospace); }

@@ -46,8 +46,8 @@
   // read from there, while the page's <base> stays on the commit it loaded (its other files didn't change)
   const projEnc = () => (H.hello.project ? H.hello.project.split("/").map(encodeURIComponent).join("/") + "/" : "");
   const fileAt = (p) => `${HERE}p/${H.current}/${projEnc()}${String(p).split("/").map(encodeURIComponent).join("/")}`;
-  const UI = new Set(["theme", "details", "versions", "access", "preview"]), uiQueue = [];
-  const toStudio = (m) => { const ev = { event: m.event }; for (const k of ["theme", "round", "comment", "edit", "finish", "why", "login", "export", "exportWhy"]) if (k in m && (m[k] === null || ["string", "number", "boolean"].includes(typeof m[k]))) ev[k] = m[k];
+  const UI = new Set(["theme", "details", "versions", "access", "preview", "draft"]), uiQueue = [];
+  const toStudio = (m) => { const ev = { event: m.event }; for (const k of ["theme", "round", "comment", "edit", "finish", "why", "login", "export", "exportWhy", "step", "nonce"]) if (k in m && (m[k] === null || ["string", "number", "boolean"].includes(typeof m[k]))) ev[k] = m[k];
     window.scrublineHost ? window.scrublineHost(ev) : uiQueue.push(ev); };
   listeners.add((m) => { if (UI.has(m.event)) toStudio(m); });
   const inProject = (f) => (H.hello.project ? H.hello.project + "/" + f : f);
@@ -188,6 +188,9 @@
     window.scrublineHosted.share = () => rpc("share").catch(() => {});
     window.scrublineHosted.finish = () => rpc("round.finish");               // opens the broker's own "Approve and close" dialog
     window.scrublineHosted.exportOpen = (v) => rpc("export.open", { sha: v && v.sha || null, label: v && v.label || null }).catch(() => {});   // opens the broker's own Export panel
+    // "Record a draft" (the broker records this tab): ready, with the crop target for the picture; then the film's end
+    window.scrublineHosted.draftReady = (v) => rpc("draft.ready", { nonce: v.nonce, target: v.target, format: v.format, duration: v.duration });
+    window.scrublineHosted.draftDone = (v) => rpc("draft.done", { nonce: v.nonce });
     const s = document.createElement("script"); s.src = HERE + "app.js";
     s.onload = () => { if (NESTED) return; toStudio({ event: "theme", theme: H.hello.theme }); if (H.hello.access) toStudio({ event: "access", ...H.hello.access }); for (const ev of uiQueue.splice(0)) window.scrublineHost(ev); };
     document.body.appendChild(s);

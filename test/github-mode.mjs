@@ -1283,8 +1283,21 @@ try {
     assert.match(await panel(), /Your token needs “Actions: Read and write” on example\/film/); assert.ok(!(await pg.isVisible(".xp [data-start]")), "no Export button without Actions");
     await closePanel();
     gh.setActions("noWorkflows"); await openPanel();
-    assert.match(await panel(), /Set up exports for this repository/); assert.match(await panel(), /\.github\/workflows\/scrubline-render\.yml/);
-    await pg.click(".xp summary"); assert.match(await pg.textContent(".xp pre"), /workflow_dispatch:[\s\S]*export_id/, "the file is shown before it's added");
+    assert.match(await panel(), /Or set up exports on GitHub Actions/); assert.match(await panel(), /\.github\/workflows\/scrubline-render\.yml/);
+    // ... and before it, the way that adds nothing to the repository: a prompt for Claude Code or Codex, with a copy button
+    assert.ok(await pg.evaluate(() => { const c = document.getElementById("xp-chat"), s = document.querySelector(".xp [data-setup]"); return !!c && !!(c.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING); }), "the chat prompt comes first");
+    const prompt = () => pg.inputValue("#xp-prompt");
+    assert.match(await prompt(), new RegExp(`^Use Scrubline to export this video to an MP4: open example/film \\(the project in video/\\) on the review round ${BRANCH.replace("/", "\\/")}, then run scrubline_export for commit ${head18} in the landscape format\\.`));
+    assert.match(await prompt(), /send me the MP4 file here in the chat\.$/);
+    assert.match(await pg.textContent("#xp-chat pre"), /\/plugin marketplace add incognitoluke\/Scrubline/);
+    await pg.click('[data-agent="codex"]'); assert.match(await prompt(), /Save the MP4 outside the repository and tell me where it is\.$/);
+    assert.match(await pg.textContent("#xp-chat pre"), /codex plugin marketplace add incognitoluke\/Scrubline/);
+    await c18.grantPermissions(["clipboard-read", "clipboard-write"], { origin: srv.broker });
+    await pg.click("[data-copy-prompt]"); await until("copied", async () => /Copied/.test(await pg.textContent("#xp-copied")));
+    assert.equal(await pg.evaluate(() => navigator.clipboard.readText()), await prompt());
+    await pg.click('[data-agent="claude"]');
+    await shot("0-chat-prompt");
+    await pg.click(".xp-card:not(.xp-chat) summary"); assert.match(await pg.textContent(".xp-card:not(.xp-chat) pre"), /workflow_dispatch:[\s\S]*export_id/, "the file is shown before it's added");
     await shot("1-setup");
     await pg.click(".xp [data-setup]"); await pg.waitForSelector("#xp-msg:not(:empty)");
     assert.match(await pg.textContent("#xp-msg"), /“Workflows: Read and write”/); assert.equal(hasWF(), null);
@@ -1300,6 +1313,14 @@ try {
     const wf = hasWF(); assert.ok(wf && /run-name: "Scrubline export \$\{\{ inputs\.export_id \}\}"/.test(wf) && !wf.includes("__SCRUBLINE_REF__"), "the workflow is on main");
     assert.match(run(bare, "log", "-1", "--format=%s", "main"), /^Scrubline: set up exports/);
     assert.match(await panel(), /on GitHub Actions/, "an estimate");
+    // with Export ready, the chat prompt is still there, under the Export button, and follows the format picked
+    assert.match(await pg.textContent("#xp-chat > b"), /Or render it in a chat with Claude Code or Codex/);
+    await pg.click('.xp input[name="xp-fmt"][value="vertical"]'); assert.match(await prompt(), /in the vertical format\./);
+    await pg.click('.xp input[name="xp-fmt"][value="landscape"]'); assert.match(await prompt(), /in the landscape format\./);
+    await shot("0-chat-under-export");
+    // and the quick draft in this browser, said plainly to be lower quality than an export
+    assert.match(await pg.textContent("#xp-draft"), /Or record a quick draft in this browser[\s\S]*It’s lower quality than an export with Claude, Codex or GitHub Actions/);
+    assert.ok(await pg.isVisible("#xp-draft [data-draft]") || /Chrome or Edge/.test(await pg.textContent("#xp-draft")));
     // dispatch, progress, ready
     gh.setRunStep(350); const nRuns = gh.runs.length;
     await pg.click(".xp [data-start]");
@@ -1350,7 +1371,54 @@ try {
     await rp.click("#b-export"); await rp.waitForSelector(".xp [data-dl]");
     assert.match(await rp.textContent(".xp"), /Sign in to export/); assert.ok(!(await rp.isVisible(".xp [data-start]")));
     await c18r.close(); await c18.close();
-    console.log(`18 export: missing Actions / Workflows permissions named ✓ · protected main → pull request ✓ · set up: the workflow committed to main ✓ · dispatch (sha, project, format, id) ✓ · progress ${[...stages].join(" → ")} ✓ · download: Blob (CORS) ✓, GitHub link (no CORS) ✓ · reuse ✓ · cancel ✓ · failure with the log ✓ · reader downloads, can't start ✓`);
+    // Record a draft, for real: a headed Chromium (tab capture needs a display: Xvfb here) records its own tab, cropped to
+    // the studio's picture, while the film plays once; the file is saved from the broker origin
+    let draftNote = "skipped (no display for tab capture)";
+    {
+      let xvfb = null, display = process.env.DISPLAY;
+      if (!display && fs.existsSync("/usr/bin/Xvfb")) { const { spawn } = await import("node:child_process"); display = ":" + (90 + Math.floor(Math.random() * 9)); xvfb = spawn("Xvfb", [display, "-screen", "0", "1600x1000x24", "-nolisten", "tcp"], { stdio: "ignore" }); await sleep(800); }
+      if (display) {
+        const hb = await chromium.launch({ headless: false, args: ["--auto-accept-this-tab-capture", "--autoplay-policy=no-user-gesture-required"], env: { ...process.env, DISPLAY: display } });
+        try {
+          const cd = await hb.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+          await cd.addInitScript((b) => { if (location.origin === b) try { localStorage.setItem("scrubline.auth", JSON.stringify({ kind: "pat", access: "github_pat_draft" })); } catch {} }, srv.broker);
+          const dp = await studio(cd, STUDIO); const dsf = await loaded(dp);
+          await dp.click("#b-export"); await dp.waitForSelector("#xp-draft [data-draft]");
+          const got = dp.waitForEvent("download", { timeout: 90000 });
+          await dp.click("#xp-draft [data-draft]");
+          await dp.waitForSelector("#b-rec:not([hidden])"); assert.ok(!(await dp.isVisible(".xp")), "the panel steps aside while recording");
+          await until("recording", async () => /Recording a draft · \d:\d\d \/ 0:10/.test(await dp.textContent("#b-rec")), 20000);
+          assert.ok(await dsf.evaluate(() => document.getElementById("scrubline").classList.contains("is-recording") && getComputedStyle(document.querySelector(".scrubline-full")).visibility === "hidden"), "only the picture is on screen");
+          const box = await dsf.evaluate(() => { const r = document.getElementById("scrubline-frame").getBoundingClientRect(); return { w: r.width, h: r.height }; });   // Preview's full-size picture
+          assert.ok(box.h < 900 - 20, "the picture, not the whole tab");
+          const dl = await got, file = await dl.path(), name = dl.suggestedFilename();
+          assert.match(name, /^video-landscape-review-film-[0-9a-f]{7}-draft\.(mp4|webm)$/);
+          const probe = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", file], { encoding: "utf8" }));
+          const v = probe.streams.find((x) => x.codec_type === "video"), secs = +probe.format.duration;
+          assert.ok(v && Math.abs(v.width - box.w) <= 4 && Math.abs(v.height - box.h) <= 4, `cropped to the picture (${v && v.width}×${v && v.height} vs ${box.w}×${box.h}), not the whole tab`);
+          assert.ok(!(secs > 0) || (secs > 8 && secs < 16), "about the film's length: " + secs);
+          await dp.waitForSelector("#xp-draft [data-draft-file]");
+          assert.match(await dp.textContent("#xp-draft"), /draft quality/);
+          assert.ok(await dsf.evaluate(() => !document.getElementById("scrubline").classList.contains("is-recording") && !document.getElementById("scrubline").classList.contains("is-full")), "the studio's tools are back");
+          if (process.env.SCRUBLINE_SHOTS) await dp.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, "x-0-draft-saved.png") });
+          draftNote = `${name} ${v.width}×${v.height}${probe.streams.some((x) => x.codec_type === "audio") ? " + audio" : ""}, ${secs > 0 ? secs.toFixed(1) + " s" : "length not in the header"}`;
+          await cd.close();
+        } finally { await hb.close(); if (xvfb) xvfb.kill(); }
+      }
+    }
+    // what the chat prompt asks for, on the agent's side: in this cloud session, scrubline_export renders a commit from a
+    // branch its clone has never fetched (fetched by sha), and says to hand the MP4 over in the chat
+    const other = path.join(tmp, "other18"); run(tmp, "clone", "-q", bare, other);
+    for (const [k, v] of [["user.email", "dev@example.com"], ["user.name", "Dev"]]) run(other, "config", k, v);
+    run(other, "switch", "-q", "-c", "claude/elsewhere", `origin/${BRANCH}`); fs.writeFileSync(path.join(other, "elsewhere.txt"), "a commit on another branch\n");
+    run(other, "add", "-A"); run(other, "commit", "-qm", "Elsewhere"); run(other, "push", "-q", "origin", "claude/elsewhere");
+    const far = run(other, "rev-parse", "HEAD");
+    assert.throws(() => run(film, "cat-file", "-e", far + "^{commit}"), "the session's clone doesn't have it yet");
+    const t18 = Date.now();
+    const xr = json(await client.callTool({ name: "scrubline_export", arguments: { sha: far, format: "landscape" } }, undefined, { timeout: 15 * 60000 }));
+    assert.equal(xr.exports[0].sha, far); assert.ok(xr.exports[0].file && fs.statSync(xr.exports[0].file).size > 10000, "an MP4 in the session");
+    assert.match(xr.hosted, /give it to them in the chat/);
+    console.log(`18 export: missing Actions / Workflows permissions named ✓ · protected main → pull request ✓ · set up: the workflow committed to main ✓ · dispatch (sha, project, format, id) ✓ · progress ${[...stages].join(" → ")} ✓ · download: Blob (CORS) ✓, GitHub link (no CORS) ✓ · reuse ✓ · cancel ✓ · failure with the log ✓ · reader downloads, can't start ✓ · chat prompt (Claude Code, Codex, copy, follows the format) ✓ · draft in this browser: ${draftNote} ✓ · scrubline_export of a commit on an unfetched branch: ${xr.exports[0].name} in ${Math.round((Date.now() - t18) / 1000)} s ✓`);
   }
   // ------------------------------------------------------------------ 19. Permissions: what the Scrubline app can do on each account
   {

@@ -428,13 +428,87 @@
     }
     return { ...(await closeRound(f.D)), merged: true };
   }
+  // ---------------------------------------------------------------- a draft recorded in this browser (the Export panel's "Record a draft")
+  // Quick and free, but not the real render: the broker records its own tab (getDisplayMedia, "This tab"), cropped to the
+  // studio's picture (Region Capture: the frame hands over a CropTarget for its frame element), while the studio plays the
+  // film once from 0 with its tools hidden. The file is made and saved here, on the broker origin, from a click here: the
+  // frame can only say it's ready (with the crop target) and that the film ended, for the recording this page started.
+  const DRAFT_OK = () => !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia && window.CropTarget && window.MediaRecorder);
+  const DRAFT_TYPES = ["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/mp4;codecs=avc1,opus", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
+  const DRAFT_SAY = { cancelled: "Recording was cancelled.", stopped: "Recording stopped before the end, so no draft was saved.", othertab: "Pick “This tab” when the browser asks what to share, so only the studio is recorded.",
+    timeout: "The studio didn’t get ready to record. Reload the page and try again.", failed: "This browser couldn’t record the tab." };
+  let rec = null;                                                         // { nonce, stream, track, recorder, chunks, type, state, format, dur, t0, resolve, reject }
+  function draftInfo(at) {
+    if (!G.frame || G.closed) return { why: "Open the studio to record a draft." };
+    if (at !== G.head) return { why: "A draft records what the studio shows now, so it’s only for the latest version." };
+    if (!DRAFT_OK()) return { why: "Recording a draft needs Chrome or Edge on a computer." };
+    return { record: recordDraft, unsaved: draft ? pendingCount() : 0 };
+  }
+  /** Called from the panel's click (getDisplayMedia needs it): ask for this tab, then let the studio get ready. */
+  async function recordDraft() {
+    if (rec) throw err("A draft is already being recorded.");
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: "browser", frameRate: { ideal: 30, max: 60 }, cursor: "never" }, audio: { suppressLocalAudioPlayback: false },
+        preferCurrentTab: true, selfBrowserSurface: "include", surfaceSwitching: "exclude", systemAudio: "exclude", monitorTypeSurfaces: "exclude" });
+    } catch (e) { throw err(e && e.name === "NotAllowedError" ? DRAFT_SAY.cancelled : DRAFT_SAY.failed); }
+    const track = stream.getVideoTracks()[0];
+    if (!track || !track.cropTo || (track.getSettings().displaySurface && track.getSettings().displaySurface !== "browser")) { stream.getTracks().forEach((t) => t.stop()); throw err(DRAFT_SAY.othertab); }
+    return new Promise((resolve, reject) => {
+      rec = { nonce: rid() + rid() + rid(), stream, track, chunks: [], state: "prepare", resolve, reject };
+      track.addEventListener("ended", () => draftEnd(rec && rec.state === "recording" ? "stopped" : "cancelled"));
+      rec.timer = setTimeout(() => draftEnd("timeout"), 20000);
+      renderRec(); tell({ event: "draft", step: "prepare", nonce: rec.nonce });
+    });
+  }
+  async function draftReady({ nonce, target, format, duration }) {
+    if (!rec || nonce !== rec.nonce || rec.state !== "prepare") throw err("No draft is being recorded.", 409);
+    if (!(target instanceof window.CropTarget)) throw err("Bad crop target.", 400);
+    rec.format = typeof format === "string" && /^[\w-]{1,60}$/.test(format) ? format : "video"; rec.dur = num(duration, "length", 0.05, 3600);
+    try { await rec.track.cropTo(target); } catch { draftEnd("othertab"); throw err(DRAFT_SAY.othertab, 409); }
+    rec.type = DRAFT_TYPES.find((t) => MediaRecorder.isTypeSupported(t)) || "";
+    try { rec.recorder = new MediaRecorder(rec.stream, { ...(rec.type ? { mimeType: rec.type } : {}), videoBitsPerSecond: 12e6, audioBitsPerSecond: 192e3 }); } catch { draftEnd("failed"); throw err(DRAFT_SAY.failed); }
+    rec.type ||= rec.recorder.mimeType || "video/webm";
+    rec.recorder.ondataavailable = (e) => { if (rec && e.data && e.data.size) rec.chunks.push(e.data); };
+    await new Promise((r) => setTimeout(r, 300));                         // the crop settles before the first frame is kept
+    if (!rec) return { ok: false };
+    rec.recorder.start(1000); rec.state = "recording"; rec.t0 = Date.now();
+    clearTimeout(rec.timer); rec.timer = setTimeout(() => draftEnd("stopped"), (rec.dur + 30) * 1000);
+    rec.tick = setInterval(renderRec, 250); renderRec();
+    tell({ event: "draft", step: "play", nonce: rec.nonce });
+    return { ok: true };
+  }
+  /** Stop: the film ended ("done": the file is saved), or it was stopped, cancelled or failed (nothing is saved). */
+  async function draftEnd(why) {
+    const r = rec; if (!r || r.ending) return; r.ending = true;
+    clearTimeout(r.timer); clearInterval(r.tick);
+    if (r.recorder && r.recorder.state !== "inactive") await new Promise((ok) => { r.recorder.onstop = ok; r.recorder.stop(); });
+    r.stream.getTracks().forEach((t) => t.stop());
+    tell({ event: "draft", step: "stop", nonce: r.nonce });                // the studio puts its tools back
+    rec = null; renderRec();
+    if (why !== "done" || !r.chunks.length) return r.reject(err(DRAFT_SAY[why] || DRAFT_SAY.failed));
+    const ext = /mp4/.test(r.type) ? "mp4" : "webm", blob = new Blob(r.chunks, { type: "video/" + ext });
+    const sl = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+    const name = `${sl(PROJECT ? PROJECT.split("/").pop() : NAME) || "video"}-${sl(r.format) || "video"}-${sl(BRANCH.replace(/^scrubline\//, "")) || "version"}-${(G.head || "").slice(0, 7)}-draft.${ext}`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    r.resolve({ name, url, bytes: blob.size, ext, seconds: Math.round((Date.now() - r.t0) / 100) / 10 });
+  }
+  function renderRec() {
+    const el = $("b-rec"); if (!el) return;
+    el.hidden = !rec; if (!rec) { el.replaceChildren(); return; }
+    const t = rec.state === "recording" ? Math.min(rec.dur, (Date.now() - rec.t0) / 1000) : 0, mm = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+    el.innerHTML = `<i class="b-rec__dot" aria-hidden="true"></i><span>${rec.state === "recording" ? `Recording a draft · ${mm(t)} / ${mm(rec.dur)}` : "Getting the studio ready to record…"}</span><button class="b-btn" type="button" id="b-rec-stop">Stop</button>`;
+    $("b-rec-stop").addEventListener("click", () => draftEnd("stopped"));
+  }
+
   // ---------------------------------------------------------------- Export (hosted/exports.js): the panel on this origin, rendering on the repo's own Actions
   let exportsX = null;
   function openExport(v = {}) {
     if (!window.ScrublineBrokerExports || !window.ScrublineExportPanel) return toast("Export didn't load. Reload the page.");
     exportsX ||= window.ScrublineBrokerExports.create({ OWNER, NAME, R, gh, ghJSON, esc, enc, G, LOCAL, b64, tree, project: () => PROJECT, branch: () => BRANCH,
       authKind: () => (auth.get() || {}).kind || "pat", pending: () => (draft ? pendingCount() : 0), flush: () => flush("export"), headNow: async () => (await headSha()).sha,
-      blocked: () => blockedBy("export"), permsLink: () => permsLink(OWNER), recheck: () => checkPerms(true) });
+      draft: (at) => draftInfo(at), blocked: () => blockedBy("export"), permsLink: () => permsLink(OWNER), recheck: () => checkPerms(true) });
     exportsX.open(v);
   }
   function roundClosed() {
@@ -561,6 +635,11 @@
     "export.open": async (v) => {                                         // "Export MP4": only opens the broker's own Export panel (a version and a label to show)
       const sha = v.sha == null ? null : hex(v.sha, "sha"), label = v.label == null ? null : str(v.label, 120, "label");
       openExport({ sha, label }); return { ok: true };
+    },
+    "draft.ready": async (v) => draftReady(v),                             // "Record a draft": the studio is ready (its crop target), for the recording this page started
+    "draft.done": async ({ nonce }) => {                                   // ... and the film reached its end
+      if (!rec || nonce !== rec.nonce || rec.state !== "recording") throw err("No draft is being recorded.", 409);
+      setTimeout(() => draftEnd("done"), 250); return { ok: true };
     },
     "overrides.put": async ({ value }) => {                                 // held, not committed (see "Studio edits" above)
       const o = overridesValue(value);
@@ -765,7 +844,7 @@
   /** Export, as far as the bar can tell: Workflows alone is only needed to add the workflow, so the panel decides that one. */
   const exportBlocked = () => { const f = blockedBy("export"); return f && !(f.missing.length && f.missing.every((m) => m.key === "workflows")) ? f : null; };
   const permsMissing = () => ["edit", "finish", "export"].some((id) => blockedBy(id));
-  function toast(text) { const t = $("b-toast"); t.textContent = text; t.hidden = false; clearTimeout(G.toastT); G.toastT = setTimeout(() => { t.hidden = true; }, 4000); }
+  function toast(text) { if (rec) return; const t = $("b-toast"); t.textContent = text; t.hidden = false; clearTimeout(G.toastT); G.toastT = setTimeout(() => { t.hidden = true; }, 4000); }
   async function share() {
     const link = location.origin + studioLink(`${OWNER}/${NAME}`, BRANCH, PROJECT).replace(/&(scenes|api|raw|oauth|poll|anon)=[^&]*/g, LOCAL ? "$&" : "");
     try { await navigator.clipboard.writeText(link); toast("Link copied. Anyone who can read this repository on GitHub can open it; commenting needs write access."); }

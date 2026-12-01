@@ -266,3 +266,8 @@ body.b-studio .b-live.off { color: var(--sl-text-secondary); }
 .b-menulink { display: grid; justify-items: start; gap: 2px; height: auto; padding: 8px 10px; text-decoration: none; border: 1px solid var(--sl-line-hair); }
 .b-choice--off { cursor: default; margin: 0; } .b-choice--off b { color: var(--sl-text-tertiary); grid-column: 1 / -1; } .b-choice--off .b-choice__val { grid-column: 1 / -1; display: block; }
 .b-choice--off a { color: inherit; }
+/* "Record a draft" (Export panel): in the bar, outside the cropped picture */
+.b-rec { display: inline-flex; align-items: center; gap: 8px; font: 500 12px/1.3 var(--sl-font-ui); color: var(--sl-text-primary); white-space: nowrap; }
+.b-rec__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sl-status-conflict); animation: b-rec 1s steps(2) infinite; }
+@keyframes b-rec { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .b-rec__dot { animation: none; } }

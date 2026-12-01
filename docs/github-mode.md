@@ -397,6 +397,26 @@ API) and **Ask for approval** says what's missing.
 
 ### Export (`hosted/exports.js`: the user's own GitHub Actions)
 
+The Export panel offers three ways, in this order when Export can't start here (set-up needed, not allowed, signed out),
+and with GitHub Actions first when it can:
+
+- **Render it in a chat** (nothing added to the repository, no Actions): a prompt for **Claude Code** or **Codex** with
+  the Scrubline plugin, with **Copy prompt** and how to add the plugin. It names the repository, the project, the review
+  round, the commit and the format picked in the panel, and asks the agent to run `scrubline_export` and hand over the
+  MP4 (Claude Code: in the chat; Codex: saved outside the repository). `scrubline_export` renders with the same
+  `tools/export.mjs`; in a cloud session it first fetches a commit its clone doesn't have (`git fetch origin <sha>`),
+  and its answer tells the agent to send the file in the chat.
+- **Record a quick draft in this browser** (`broker.js`, Chrome and Edge): lower quality than an export, and the panel
+  says so. The broker asks for this tab (`getDisplayMedia`, *This tab*, with tab audio if the person ticks it), the
+  studio switches to Preview with every tool, pin and handle hidden and hands the broker a `CropTarget` for its picture
+  (`draft.ready`), the broker crops to it and records (`MediaRecorder`: MP4 where the browser can, else WebM) while the
+  studio plays once from 0, and stops when the studio says the film ended (`draft.done`), with **Stop** in the bar. The
+  file is made and saved on the broker origin (`<project>-<format>-<round>-<short sha>-draft.mp4`); the frame can only
+  answer the recording the broker started (a nonce), never start one or hand over a file. It records what the studio
+  shows: the latest version, the format on screen, unsaved edits included, at the picture's size on screen, in real time
+  (frames can drop). Only for the latest version.
+- **GitHub Actions** (below): the real render on the repository's own Actions, after a one-time **Set up exports**.
+
 There's no Scrubline server to render on, and none that stores files, so the hosted studio renders on the repository's
 own GitHub Actions and keeps the result on GitHub. The panel is the same one the local studio uses
 (`public/export-panel.js`); `hosted/exports.js` is its engine on the broker origin.
@@ -603,7 +623,10 @@ ignored, so a crafted link can't point the token at another server.
   can approve this" with the link copied; after the fake approves the update, a focus re-check clears the warning in the
   panel and in the studio; without *Pull requests*, Ask for approval off and Merge now kept; a pasted token explained
   instead of an empty panel; no installation; and the welcome step naming Actions.
-  And Export (section 18), against the fake's Actions and releases: missing *Actions* and *Workflows* permissions named
+  And Export (section 18), against the fake's Actions and releases: the chat prompt (Claude Code and Codex, copied,
+  following the format, first when exports aren't set up), a real draft recorded in a headed Chromium under Xvfb
+  (`--auto-accept-this-tab-capture`; cropped to the picture, with sound, about the film's length; skipped without a
+  display), `scrubline_export` in the cloud session rendering a commit from a branch its clone never fetched; missing *Actions* and *Workflows* permissions named
   in the panel, a protected default branch getting a pull request, Set up exports committing the workflow to `main`,
   a dispatch with the right inputs, progress through the stages, the download into a Blob when the asset host sends
   CORS and through GitHub's link when it doesn't (as today), reuse of an existing export, cancel, a failed render with

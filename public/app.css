@@ -939,3 +939,7 @@ body.frame-mode .scrubline-canvas, .sl-studio.is-full .scrubline-canvas { displa
 .scrubline-hold { position: absolute; top: 3px; bottom: 3px; background: var(--sl-surface-1); opacity: .55; pointer-events: none; }
 .cv-box.is-also { outline: 1.5px dashed var(--sl-select); }
 .scrubline-frame { touch-action: none; }
+/* "Record a draft" (hosted): only the picture is on screen while the broker records this tab */
+.sl-studio.is-recording .scrubline-full, .sl-studio.is-recording #scrubline-canvas, .sl-studio.is-recording .sl-pin, .sl-studio.is-recording .scrubline-workstrip,
+.sl-studio.is-recording .scrubline-toasts { visibility: hidden !important; }
+.sl-studio.is-recording, .sl-studio.is-recording * { cursor: none !important; }
