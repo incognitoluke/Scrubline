@@ -776,7 +776,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     let st = document.getElementById("scrubline-peek");
     if (!st) { st = document.createElement("style"); st.id = "scrubline-peek"; document.head.appendChild(st); }
     const els = FRAME_MODE ? [] : (S.peek || []).map((k) => { const i = k.indexOf(":"), m = S.mounts.find((x) => x.cid === k.slice(0, i)); return m && m.el ? m.el.querySelector("#" + CSS.escape(k.slice(i + 1))) : null; }).filter(Boolean);
-    st.textContent = els.length ? els.map((el) => "#" + CSS.escape(el.id)).join(",") + "{visibility:hidden!important}" : "";
+    // never in a recorded draft (the studio is .is-recording then): the eye is for looking, not for the film
+    st.textContent = els.length ? els.map((el) => ".sl-studio:not(.is-recording) #" + CSS.escape(el.id)).join(",") + "{visibility:hidden!important}" : "";
     S.peekEls = els;
   }
   function togglePeek(key) {
@@ -859,7 +860,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     const fromAudio = !audio.paused && audio.readyState >= 2 && !audio.ended;
     const t = fromAudio ? audio.currentTime + off : (performance.now() - S.clock0) / 1000;
     if (fromAudio) S.clock0 = performance.now() - t * 1000;
-    if (t >= S.fmt.duration) { seek(S.fmt.duration); pause(); return; }
+    if (t >= S.fmt.duration) { seek(S.fmt.duration); pause(); if (S.drafting) draftEnded(); return; }
     seek(t); requestAnimationFrame(loop);
   }
   function play() {
@@ -2382,9 +2383,32 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (m.event === "details") { $("scrubline-details").hidden ? openDetails() : closeDetails(); }
     if (m.event === "versions") { S.leftTab = "versions"; if (Number.isInteger(m.round)) S.openRound = m.round; renderLeft(); }
     if (m.event === "preview") enterFull();
+    if (m.event === "draft" && typeof m.nonce === "string") draftStep(m);
     if (m.event === "access") { S.canFinish = !!m.finish; S.canComment = !!m.comment; S.canEdit = !!m.edit; S.cantWhy = typeof m.why === "string" ? m.why.slice(0, 200) : ""; S.me = typeof m.login === "string" ? m.login : S.me;
       S.exportWhy = m.export === false && typeof m.exportWhy === "string" ? m.exportWhy.slice(0, 300) : ""; applyAccess(); }
   };
+  // "Record a draft" (hosted Export panel): the broker records this tab, cropped to the picture. Here: Preview's full-size
+  // picture with every tool, pin and handle hidden, the sound on, the crop target for the frame, then one play from 0.
+  let draftNonce = null, draftWas = null;
+  async function draftStep(m) {
+    if (m.step === "prepare") {
+      if (draftNonce) draftOff();
+      draftNonce = m.nonce; draftWas = { muted: S.muted };
+      if (S.playing) pause(); if (S.muted) toggleMute();
+      enterFull(); root.classList.add("is-recording"); seek(0);
+      await new Promise((r) => setTimeout(r, 500)); fit();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      let target = null; try { target = window.CropTarget ? await window.CropTarget.fromElement(frame) : null; } catch {}
+      if (draftNonce !== m.nonce) return;
+      window.scrublineHosted.draftReady({ nonce: m.nonce, target, format: S.fmt.id, duration: S.fmt.duration }).catch(() => draftOff());
+    } else if (m.step === "play" && m.nonce === draftNonce) { S.drafting = true; seek(0); play(); }
+    else if (m.step === "stop" && m.nonce === draftNonce) draftOff();
+  }
+  function draftEnded() { S.drafting = false; const n = draftNonce; if (n) window.scrublineHosted.draftDone({ nonce: n }).catch(() => draftOff()); }   // the broker stops, then says "stop"
+  function draftOff() {
+    if (!draftNonce) return; const was = draftWas; draftNonce = null; S.drafting = false;
+    if (S.playing) pause(); root.classList.remove("is-recording"); exitFull(); if (was && was.muted !== S.muted) toggleMute();
+  }
   function applyAccess() {
     if (S.leftTab === "versions") renderLeft();
     if (S.git) renderGit(S.git);

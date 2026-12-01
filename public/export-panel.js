@@ -8,6 +8,9 @@
 //   engine: "local" | "actions",
 //   state({ sha }) -> { formats: [{ id, width, height, duration }], exports: [job], canStart, why, setup: null | { needed: true, ... },
 //                       pending: null | { kind: "uncommitted" | "unsaved", n }, estimate: (duration, nFormats) -> string, version: { sha, short, label } }
+//                       chat?: { prompts: (format) -> [{ id, label, text, how, setup }], first } (render it in a chat with an agent instead: shown first when
+//                       `first`, otherwise under the Export button)
+//                       draft?: { record() -> { name, url, bytes, ext }, unsaved } | { why } (record a quick, lower-quality draft in this browser)
 //                       fix?: { href, label } (a link that fixes `why`, e.g. the hosted studio's Permissions panel)
 //   start({ sha, format, round }) -> [job]     cancel(id)     download(job)     setup?() -> state     onClose?()
 // }
@@ -28,7 +31,7 @@
 
   function create(host, backend) {
     const box = document.createElement("div"); box.className = "xp-scrim"; box.hidden = true; host.appendChild(box);
-    let S = null, ver = null, fmt = null, busy = false, lastFocus = null;
+    let S = null, ver = null, fmt = null, busy = false, lastFocus = null, agent = "claude", lastDraft = null, draftErr = "";
     const jobs = new Map();
     const keydown = (e) => { if (e.key === "Escape" && !box.hidden) close(); };
     function close() { box.hidden = true; document.removeEventListener("keydown", keydown); backend.onClose && backend.onClose(); if (lastFocus && lastFocus.focus) lastFocus.focus(); }
@@ -64,14 +67,33 @@
             <div class="xp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${j.pct || 0}"><i data-w="${Math.max(2, j.pct || 0)}"></i></div>
             <div class="xp-row">${j.link ? `<a class="xp-btn xp-quiet" href="${esc(j.link)}" target="_blank" rel="noopener noreferrer">Watch it on GitHub</a>` : ""}<button class="xp-btn" type="button" data-cancel="${esc(j.id)}">Cancel</button></div>`}</li>`;
       const setup = S.setup && S.setup.needed;
+      const prompts = S.chat && typeof S.chat.prompts === "function" ? S.chat.prompts(fmt || (f0 && f0.id) || "") : [];
+      const cur = prompts.find((x) => x.id === agent) || prompts[0];
+      const chatBody = cur ? `<p class="xp-dim">Paste this into Claude Code or Codex: it renders this version there and hands you the MP4. Nothing is added to the repository.</p>
+          <div class="xp-tabs" role="tablist" aria-label="Agent">${prompts.map((x) => `<button class="xp-tab" type="button" role="tab" data-agent="${esc(x.id)}" aria-selected="${x === cur}">${esc(x.label)}</button>`).join("")}</div>
+          <textarea class="xp-prompt" id="xp-prompt" readonly rows="2" aria-label="Prompt for ${esc(cur.label)}">${esc(cur.text)}</textarea>
+          <div class="xp-row"><button class="xp-btn xp-primary" type="button" data-copy-prompt>Copy</button><span class="xp-dim" id="xp-copied" role="status"></span></div>
+          <details class="xp-log"><summary>${esc(cur.how)}</summary><pre>${esc(cur.setup)}</pre></details>` : "";
+      const chatFirst = cur && S.chat.first;
+      const chatHTML = !cur ? "" : chatFirst ? `<div class="xp-card xp-chat" id="xp-chat"><b>Render it in a chat</b>${chatBody}</div>`
+        : `<div class="xp-card xp-chat" id="xp-chat"><b>Or render it in a chat with Claude Code or Codex</b>${chatBody}</div>`;
+      const D = S.draft;
+      const draftHTML = !D ? "" : `<div class="xp-card xp-draft" id="xp-draft"><b>Or record a quick draft in this browser</b>
+          <p class="xp-dim">Plays the film once in this tab and records it. <b>It’s lower quality than an export</b> with Claude, Codex or GitHub Actions: it’s the size of the studio on your screen, it can drop frames, and the timing isn’t frame-exact. Good for a quick look, not for publishing.</p>
+          ${D.record ? `<p class="xp-dim">When the browser asks what to share, pick <b>This tab</b>, and tick <b>Also share tab audio</b> for sound. It records the format on screen in the studio${D.unsaved ? ", with your unsaved edits" : ""}.</p>
+            <div class="xp-row"><button class="xp-btn" type="button" data-draft>Record a draft</button></div>` : `<p class="xp-dim">${esc(D.why || "")}</p>`}
+          ${lastDraft ? `<div class="xp-row"><a class="xp-btn xp-primary" data-draft-file href="${esc(lastDraft.url)}" download="${esc(lastDraft.name)}">Download ${esc(lastDraft.name)}</a><span class="xp-dim">${esc(size(lastDraft.bytes))} · draft quality</span></div>` : ""}
+          ${draftErr ? `<p class="xp-err" role="alert">${esc(draftErr)}</p>` : ""}</div>`;
       box.querySelector(".xp").innerHTML = `<div class="xp-head"><h2 id="xp-h">Export MP4</h2><button class="xp-btn xp-quiet" type="button" data-x aria-label="Close">✕</button></div>
         <p class="xp-ver">${esc(v.label || "This version")} <code>${esc(v.short || "")}</code>${v.subject ? ` <span class="xp-dim">${esc(v.subject)}</span>` : ""}</p>
-        ${setup ? `<div class="xp-card"><b>Set up exports for this repository</b><p class="xp-dim">${esc(S.setup.text || "")}</p>${S.setup.html || ""}</div>` : `
+        ${chatFirst ? chatHTML + draftHTML : ""}
+        ${setup ? `<div class="xp-card"><b>${chatFirst ? "Or set up exports on GitHub Actions" : "Set up exports for this repository"}</b><p class="xp-dim">${esc(S.setup.text || "")}</p>${S.setup.html || ""}</div>` : `
         ${S.formats.length > 1 ? `<fieldset class="xp-fmts"><legend>Format</legend>${S.formats.map((f) => `<label class="xp-chip"><input type="radio" name="xp-fmt" value="${esc(f.id)}"${fmt === f.id ? " checked" : ""}>${esc(FMT(f))} <span class="xp-dim">${f.width}×${f.height}</span></label>`).join("")}
           <label class="xp-chip"><input type="radio" name="xp-fmt" value="all"${fmt === "all" ? " checked" : ""}>All formats</label></fieldset>` : f0 ? `<p class="xp-dim">${esc(FMT(f0))} · ${f0.width}×${f0.height}</p>` : ""}
         <p class="xp-dim">H.264 High, the project’s own size and frame rate, AAC 320 kbit/s. ${dur ? esc(S.estimate(dur, nF)) : ""}</p>
         ${S.pending && S.pending.n ? `<p class="xp-note">${S.pending.kind === "unsaved" ? `Your ${S.pending.n} unsaved edit${S.pending.n === 1 ? "" : "s"} will be saved first, so the file has everything on screen.` : `${S.pending.n} change${S.pending.n === 1 ? " isn’t" : "s aren’t"} committed yet, so ${S.pending.n === 1 ? "it isn’t" : "they aren’t"} in this export (it renders the last commit). Ask Claude to checkpoint first if ${S.pending.n === 1 ? "it" : "they"} should be.`}</p>` : ""}
         <div class="xp-row">${S.canStart ? `<button class="xp-btn xp-primary" type="button" data-start${busy || exporting ? " disabled" : ""}>${exporting ? "Exporting…" : already ? "Download (already exported)" : fmt === "all" ? `Export ${S.formats.length} formats` : "Export"}</button>` : `<p class="xp-dim" id="xp-why">${esc(S.why || "You can download existing exports; starting a new one needs write access to the repository.")}</p>${fixLink(S.fix)}`}</div>`}
+        ${chatFirst ? "" : chatHTML + draftHTML}
         <p class="xp-err" id="xp-msg" role="alert"></p>
         ${live.length ? `<h3>In progress</h3><ul class="xp-list">${live.map(row).join("")}</ul>` : ""}
         <h3>This version</h3>${mine.length ? `<ul class="xp-list">${mine.map(row).join("")}</ul>` : `<p class="xp-dim">No exports of this version yet.</p>`}
@@ -81,6 +103,19 @@
       p.querySelector("[data-x]").addEventListener("click", close);
       p.querySelectorAll('input[name="xp-fmt"]').forEach((r) => r.addEventListener("change", () => { fmt = r.value; draw(); }));
       p.querySelector("[data-start]")?.addEventListener("click", start);
+      p.querySelector("[data-draft]")?.addEventListener("click", async () => {   // the panel steps aside (it would be in the recording); back with the file
+        const keep = ver; draftErr = "";
+        const run = S.draft.record();                                         // first, inside the click: the browser asks what to share
+        close();
+        try { lastDraft = await run; } catch (e) { draftErr = e.message || String(e); }
+        open(keep);
+      });
+      p.querySelectorAll("[data-agent]").forEach((b) => b.addEventListener("click", () => { agent = b.dataset.agent; draw(); p.querySelector(`[data-agent="${CSS.escape(agent)}"]`)?.focus(); }));
+      p.querySelector("[data-copy-prompt]")?.addEventListener("click", async () => {
+        const t = p.querySelector("#xp-prompt"), out = p.querySelector("#xp-copied");
+        try { await navigator.clipboard.writeText(t.value); out.textContent = "Copied. Paste it into a new chat."; }
+        catch { t.focus(); t.select(); out.textContent = "Press Ctrl+C (⌘C on a Mac) to copy it."; }
+      });
       p.querySelectorAll("[data-dl]").forEach((b) => b.addEventListener("click", async () => { b.disabled = true; try { await backend.download(jobs.get(b.dataset.dl)); } catch (e) { msg(e.message || e); } finally { b.disabled = false; } }));
       p.querySelectorAll("[data-cancel]").forEach((b) => b.addEventListener("click", async () => { b.disabled = true; try { const j = await backend.cancel(b.dataset.cancel); if (j) update(j); } catch (e) { msg(e.message || e); } }));
       p.querySelectorAll("[data-setup]").forEach((b) => b.addEventListener("click", async () => { b.disabled = true; try { S = await backend.setup(b.dataset.setup); draw(); } catch (e) { msg(e.message || e, e.fix); b.disabled = false; } }));

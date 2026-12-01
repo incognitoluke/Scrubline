@@ -951,3 +951,7 @@ body.frame-mode .scrubline-canvas, .sl-studio.is-full .scrubline-canvas { displa
 .scrubline-lrow.is-peeked .sl-tl__lbl > :not(code) { opacity: .45; }
 .sl-tl.is-lbl-off .scrubline-eye { display: none; }
 .sl-tbar.is-peeked { opacity: .3; }
+/* "Record a draft" (hosted): only the picture is on screen while the broker records this tab */
+.sl-studio.is-recording .scrubline-full, .sl-studio.is-recording #scrubline-canvas, .sl-studio.is-recording .sl-pin, .sl-studio.is-recording .scrubline-workstrip,
+.sl-studio.is-recording .scrubline-toasts { visibility: hidden !important; }
+.sl-studio.is-recording, .sl-studio.is-recording * { cursor: none !important; }

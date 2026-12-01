@@ -287,6 +287,7 @@ More formats: any first-level folder with its own root `index.html` (for example
 Where it renders:
 
 - **Local mode, on this computer.** `POST /api/exports` checks out the commit with `git archive` into a temp folder outside the repo, then runs `tools/export.mjs` (lint, bake, render, encode) in a child process; progress comes over the studio's SSE stream (`export` events), with a stage, frames rendered and time left. Files are kept in `~/.scrubline/exports/<repo>/` (or `SCRUBLINE_EXPORTS`), cached by commit + format + settings (exporting the same thing again is instant), and cleaned up (the newest 20, none older than 14 days). Claude can do the same with `scrubline_export`. The sample's 10.2 s film takes about 28–30 s here (2 render workers, software GL).
+- **The hosted studio, without touching your repository.** The Export panel gives one line to paste into **Claude Code** or **Codex** (with the Scrubline plugin), e.g. `/scrubline:export you/repo@1a2b3c4 video landscape`: the agent renders that version and format with the same pipeline (`scrubline_export`) and hands you the MP4 in the chat. Or **Record a quick draft in this browser** (Chrome and Edge): it records the studio playing once, cropped to the picture; it's lower quality than an export (your screen's size, real time, frames can drop), for a quick look only.
 - **The hosted studio, on your own GitHub Actions.** There's no Scrubline server to render on, so a one-time **Set up exports** shows, then commits, `.github/workflows/scrubline-render.yml` to the default branch (a pull request instead when that branch is protected). Each export dispatches it (`workflow_dispatch` with the commit, project, format and round); the run checks out that commit, installs ffmpeg and Chrome, runs the same `tools/export.mjs`, and attaches the MP4 to a pre-release on the tag `scrubline-export/<project>/<short sha>`. A run of the 10.2 s sample takes about 1 min 10 s on `ubuntu-latest` (27 s of set-up, 31 s to export; a 10 s WebGL scene exports in 47 s). The studio follows the run (Starting → Preparing the runner → Rendering → Uploading → Ready) and lists past exports from those releases, so the same commit and format is downloaded again rather than rendered again. Details, permissions and the download path: [docs/github-mode.md](docs/github-mode.md#export).
 
 By hand:
@@ -312,6 +313,7 @@ The demo runs the whole studio with your edits and comments saved in the viewer'
 .claude-plugin/       plugin + marketplace manifests (plugin.json also declares the MCP server)
 skills/open/          /scrubline:open, which starts a session
 skills/review/        /scrubline:review, which works through the comments
+skills/export/        /scrubline:export, which renders one version to an MP4 (the command the hosted Export panel gives)
 src/mcp.mjs           MCP server for Claude (sessions, branch, comments, frames)
 src/mcp-stdio.mjs     minimal MCP-over-stdio implementation (no dependencies)
 src/studio.mjs        studio server (overrides, comments, assets, live reload, branch state, access control)

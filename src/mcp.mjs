@@ -121,7 +121,7 @@ const METHOD = [
   "6. Never hold finished work for a final checkpoint: commit each unit the moment it's done. scrubline_checkpoint is for leftovers only.",
   "Building a new video: first commit a quick skeleton (every scene mounted in index.html with placeholder titles and timings) as its own unit, so the timeline shows the whole structure at once; then fill it scene by scene, one unit and one commit each.",
   "Reviewers' hand edits (scrubline_overrides: text, styles, timing, and per format the layout and timeline: moved, resized, rotated and hidden items, text boxes, on-screen times, scene lengths and deleted scenes) are theirs: read them before you change an element, and never undo one unless a comment asks. To make one permanent, move it into the scene HTML and delete the override (scrubline_set_override with no value) in the same commit.",
-  "When the round is approved (every comment resolved, or the user says so), offer scrubline_export: it renders one committed version to a final MP4 with the studio edits baked in (github mode: the person exports from the studio, on their repository's GitHub Actions).",
+  "When the round is approved (every comment resolved, or the user says so), offer scrubline_export: it renders one committed version to a final MP4 with the studio edits baked in (github mode: it renders here, then give the person the file in the chat; or they export from the studio, on their repository's GitHub Actions).",
   "Only the session's scrubline/* branch and the project's folder are ever written. Keep element ids stable; keep the project deterministic (no Math.random, Date.now or network at render time).",
 ].join("\n");
 const server = createServer({ name: "scrubline", version: VERSION, instructions: METHOD });
@@ -455,12 +455,20 @@ server.tool("scrubline_export", {
   description: "Render one committed version of the project to a final .mp4 on this machine: the commit's files with the studio edits baked in (tools/bake.py), at the project's own size and frame rate, H.264 High / CRF 17 / slow, AAC 320 kbit/s, +faststart. " +
     "Runs `npx hyperframes lint` first and returns readable errors. Exports are cached by commit + format + settings, so a second export of the same version is instant. " +
     "Offer it when a round is approved (or the user asks for the video). Default: the session branch's last commit, the first format; format \"all\" exports every format. Uncommitted changes aren't in an export: checkpoint first. " +
-    "In local mode the result has a download link that opens on this computer; in github mode the file stays in this cloud session, so point the user at Export in the hosted studio (it renders on their GitHub Actions and downloads in their browser).",
+    "In local mode the result has a download link that opens on this computer. In github mode the file is in this session: hand it to the user in the chat (send or attach the file if your client can; otherwise say where it is). " +
+"The hosted studio's Export panel gives people a command for exactly this (/scrubline:export <owner/repo>@<commit> <project> <format> [round]: open the repo and round, then scrubline_export for that commit and format), so nothing has to be added to their repository; its other route renders on their GitHub Actions.",
   properties: { format: { type: "string", description: "Format id from scrubline_project (e.g. landscape, vertical), or \"all\"" },
     sha: { type: "string", description: "Commit to export (default: the session branch's last commit)" },
     round: { type: "string", description: "Round or version name for the file name (default: the branch's)" } },
 }, async ({ format, sha, round }) => {
   const s = need();
+  // a commit from the hosted studio's prompt may be on another branch than this clone has: fetch just that commit
+  if (sha && /^[0-9a-f]{7,40}$/.test(sha) && s.repo && !(await G.git(s.repo, ["rev-parse", "--verify", "--quiet", sha + "^{commit}"], { allowFail: true })))
+    // a full sha is fetched by itself; a short one (as /scrubline:export passes it) only resolves once the branches are here
+    for (const args of sha.length === 40 ? [["--filter=blob:none", "origin", sha], ["origin", sha]] : [["--filter=blob:none", "origin", "+refs/heads/*:refs/remotes/origin/*"], ["origin", "+refs/heads/*:refs/remotes/origin/*"]]) {
+      await G.git(s.repo, ["fetch", "-q", ...args], { allowFail: true });
+      if (await G.git(s.repo, ["rev-parse", "--verify", "--quiet", sha + "^{commit}"], { allowFail: true })) break;
+    }
   const st = await call("exports");
   const started = await call("exports", { method: "POST", body: JSON.stringify({ format: format || null, sha: sha || null, round: round || null, by: "claude" }) });
   const ex = s.studio ? await s.studio.exports() : null;
@@ -479,7 +487,7 @@ server.tool("scrubline_export", {
       download: GH() ? null : `${s.origin}/api/exports/${j.id}.mp4${s.token ? "?k=" + s.token : ""}` });
   }
   return text({ exports: results, ...(st.uncommitted && !sha ? { note: `${st.uncommitted} uncommitted change(s) in the project aren't in this export (it renders the last commit). Checkpoint first if they should be.` } : {}),
-    ...(GH() ? { hosted: "This file is in the cloud session. For the user's own download, they press Export in the hosted studio: it renders on their GitHub Actions." } : {}) });
+    ...(GH() ? { hosted: "The file is in this session, not on the user's computer: give it to them in the chat now (send or attach the file if your client can; otherwise say where it is)." } : {}) });
 });
 
 server.tool("scrubline_close", {

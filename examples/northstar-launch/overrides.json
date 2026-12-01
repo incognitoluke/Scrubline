@@ -14,11 +14,29 @@
     "features:feat-card-bolt": 0.3,
     "features:feat-card-share": 0.3,
     "features:feat-w0": 1.05,
-    "outro:outro-mark-path": 1.2
+    "outro:outro-mark-path": 1.2,
+    "outro:outro-glow": 0.7833
   },
   "duration": {
     "features:feat-card-bolt": 2.25,
     "features:feat-card-share": 0.1,
     "features:feat-w0": 5.7
+  },
+  "trim": {
+    "landscape": {
+      "features:feat-w0": {
+        "in": 2.4
+      }
+    }
+  },
+  "scenes": {
+    "landscape": {
+      "title": {
+        "duration": 1.95
+      },
+      "outro": {
+        "duration": 4.55
+      }
+    }
   }
 }
