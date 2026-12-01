@@ -121,6 +121,7 @@ const METHOD = [
   "6. Never hold finished work for a final checkpoint: commit each unit the moment it's done. scrubline_checkpoint is for leftovers only.",
   "Building a new video: first commit a quick skeleton (every scene mounted in index.html with placeholder titles and timings) as its own unit, so the timeline shows the whole structure at once; then fill it scene by scene, one unit and one commit each.",
   "Reviewers' hand edits (scrubline_overrides: text, styles, timing, and per format the layout and timeline: moved, resized, rotated and hidden items, text boxes, on-screen times, scene lengths and deleted scenes) are theirs: read them before you change an element, and never undo one unless a comment asks. To make one permanent, move it into the scene HTML and delete the override (scrubline_set_override with no value) in the same commit.",
+  "When the round is approved (every comment resolved, or the user says so), offer scrubline_export: it renders one committed version to a final MP4 with the studio edits baked in (github mode: the person exports from the studio, on their repository's GitHub Actions).",
   "Only the session's scrubline/* branch and the project's folder are ever written. Keep element ids stable; keep the project deterministic (no Math.random, Date.now or network at render time).",
 ].join("\n");
 const server = createServer({ name: "scrubline", version: VERSION, instructions: METHOD });
@@ -449,6 +450,38 @@ server.tool("scrubline_unit_failed", {
   return text(r);
 });
 
+server.tool("scrubline_export", {
+  title: "Export the final video",
+  description: "Render one committed version of the project to a final .mp4 on this machine: the commit's files with the studio edits baked in (tools/bake.py), at the project's own size and frame rate, H.264 High / CRF 17 / slow, AAC 320 kbit/s, +faststart. " +
+    "Runs `npx hyperframes lint` first and returns readable errors. Exports are cached by commit + format + settings, so a second export of the same version is instant. " +
+    "Offer it when a round is approved (or the user asks for the video). Default: the session branch's last commit, the first format; format \"all\" exports every format. Uncommitted changes aren't in an export: checkpoint first. " +
+    "In local mode the result has a download link that opens on this computer; in github mode the file stays in this cloud session, so point the user at Export in the hosted studio (it renders on their GitHub Actions and downloads in their browser).",
+  properties: { format: { type: "string", description: "Format id from scrubline_project (e.g. landscape, vertical), or \"all\"" },
+    sha: { type: "string", description: "Commit to export (default: the session branch's last commit)" },
+    round: { type: "string", description: "Round or version name for the file name (default: the branch's)" } },
+}, async ({ format, sha, round }) => {
+  const s = need();
+  const st = await call("exports");
+  const started = await call("exports", { method: "POST", body: JSON.stringify({ format: format || null, sha: sha || null, round: round || null, by: "claude" }) });
+  const ex = s.studio ? await s.studio.exports() : null;
+  const results = [];
+  for (const j0 of started.exports) {
+    let j = j0; const t0 = Date.now();
+    while (!["ready", "failed", "cancelled"].includes(j.state)) {
+      if (Date.now() - t0 > 45 * 60000) throw new Error(`Export ${j.id} is still running after 45 minutes.`);
+      await new Promise((r) => setTimeout(r, 1000));
+      j = await call("exports/" + j.id);
+    }
+    if (j.state !== "ready") throw new Error(`${j.error ? j.error.message : "The export " + j.state + "."}${j.log ? "\n\nLast lines of the log:\n" + j.log.split("\n").slice(-25).join("\n") : ""}`);
+    const f = ex && ex.file(j.id);
+    results.push({ file: f ? f.path : null, name: j.name, sha: j.sha, format: j.format, bytes: j.bytes, probe: j.probe, seconds: j.seconds ?? null,
+      ...(j.draft ? { draft: "Draft quality: linked footage used preview copies" } : {}),
+      download: GH() ? null : `${s.origin}/api/exports/${j.id}.mp4${s.token ? "?k=" + s.token : ""}` });
+  }
+  return text({ exports: results, ...(st.uncommitted && !sha ? { note: `${st.uncommitted} uncommitted change(s) in the project aren't in this export (it renders the last commit). Checkpoint first if they should be.` } : {}),
+    ...(GH() ? { hosted: "This file is in the cloud session. For the user's own download, they press Export in the hosted studio: it renders on their GitHub Actions." } : {}) });
+});
+
 server.tool("scrubline_close", {
   title: "End the session",
   description: "Stop the studio (the link stops working). The branch and its commits stay as they are.",
@@ -466,7 +499,8 @@ server.tool("scrubline_project", {
   need(); await syncIn();
   const p = await call("project");
   return text({ name: p.name, path: S.project ?? null, studio: S.url, formats: p.formats.map((f) => ({ id: f.id, size: `${f.width}x${f.height}`, duration: f.duration,
-    scenes: f.scenes.map((s) => ({ id: s.cid, start: s.start, end: +(s.start + s.dur).toFixed(3), file: f.base + s.src })) })) });
+    scenes: [...(f.rootLayers ? [{ id: "main", start: 0, end: f.duration, file: f.base + "index.html", note: "layers authored in the root composition, on screen under every scene for the whole film" }] : []),
+      ...f.scenes.map((s) => ({ id: s.cid, start: s.start, end: +(s.start + s.dur).toFixed(3), file: f.base + s.src }))] })) });
 });
 
 server.tool("scrubline_comments", {

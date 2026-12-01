@@ -187,6 +187,7 @@
     window.scrublineHosted = { owner: H.hello.owner, name: H.hello.name, branch: H.hello.branch, project: H.hello.project, sha: () => H.current, url: (p) => fileAt(p) };
     window.scrublineHosted.share = () => rpc("share").catch(() => {});
     window.scrublineHosted.finish = () => rpc("round.finish");               // opens the broker's own "Approve and close" dialog
+    window.scrublineHosted.exportOpen = (v) => rpc("export.open", { sha: v && v.sha || null, label: v && v.label || null }).catch(() => {});   // opens the broker's own Export panel
     const s = document.createElement("script"); s.src = HERE + "app.js";
     s.onload = () => { if (NESTED) return; toStudio({ event: "theme", theme: H.hello.theme }); if (H.hello.access) toStudio({ event: "access", ...H.hello.access }); for (const ev of uiQueue.splice(0)) window.scrublineHost(ev); };
     document.body.appendChild(s);
