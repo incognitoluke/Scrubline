@@ -20,6 +20,51 @@ export async function repoRoot(dir) {
   return r ? path.resolve(r) : null;
 }
 
+/** Does the repository have a commit yet? (`git init` with nothing committed has none: no versions, nothing to export.) */
+export async function hasCommits(root) {
+  return !!(await git(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { allowFail: true }));
+}
+
+/** Why `dir` has no usable repository, for a message: a .git folder git can't read (ownership, a broken repo), or none. */
+export async function whyNoRepo(dir) {
+  for (let d = path.resolve(dir); ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, ".git"))) {
+      const e = await new Promise((ok) => execFile("git", ["rev-parse", "--show-toplevel"], { cwd: dir, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (err, _o, stderr) => ok(err ? String(stderr || err.message).trim().split("\n")[0] : "")));
+      return `${d} has a .git folder, but git can't use it${e ? ` (${e})` : ""}`;
+    }
+    if (path.dirname(d) === d) return null;
+  }
+}
+
+/** -c user.name/-c user.email for a commit, only when git has no identity configured (a fresh computer or container). */
+export async function identityArgs(root) {
+  const email = await git(root, ["config", "user.email"], { allowFail: true }), name = await git(root, ["config", "user.name"], { allowFail: true });
+  return [...(name ? [] : ["-c", "user.name=Scrubline"]), ...(email ? [] : ["-c", "user.email=scrubline@localhost"])];
+}
+
+const IGNORE_NEW = "# Scrubline made this repository: these are build output and caches, not the video\nnode_modules/\nrenders/\ndist/\n.hyperframes/\n.DS_Store\n";
+/**
+ * Turn on version history for a project that has none (scrubline_open with init_git, only when the person agreed):
+ * `git init` in the project folder if it isn't in a repository, then commit the project's folder as the first version, on
+ * the session branch (never on main/master: the repository's first branch is the scrubline/* one). Only the project's
+ * folder is committed. Returns { root, initialized, commit }.
+ */
+export async function initVersions(project, branch) {
+  checkSessionBranch(branch);
+  let root = await repoRoot(project), initialized = false;
+  if (!root) {
+    if (await whyNoRepo(project)) throw new Error(`${await whyNoRepo(project)}. Fix that repository (or remove its .git folder) first; Scrubline won't replace it.`);
+    await git(project, ["init", "--quiet"]); root = path.resolve(project); initialized = true;
+    if (!fs.existsSync(path.join(project, ".gitignore"))) fs.writeFileSync(path.join(project, ".gitignore"), IGNORE_NEW);
+  }
+  if (await hasCommits(root)) return { root, initialized, commit: null };
+  await git(root, ["symbolic-ref", "HEAD", "refs/heads/" + branch]);       // the unborn branch becomes the session branch
+  const scope = path.relative(root, project).split(path.sep).join("/") || ".";
+  const commit = await commitPaths(root, [scope], `Scrubline: first version of ${path.basename(project)}`);
+  if (!commit) throw new Error(`Nothing to commit in ${project}.`);
+  return { root, initialized, commit };
+}
+
 /** owner/name from a GitHub remote URL (https, ssh or scp-style), else null. */
 export function parseGitHub(url) {
   const m = String(url || "").match(/github\.com[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i);
@@ -94,7 +139,8 @@ export async function defaultBranch(root) {
   const h = await git(root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], { allowFail: true });
   if (h) return h.replace(/^origin\//, "");
   for (const b of ["main", "master"]) if (await git(root, ["rev-parse", "--verify", "--quiet", b], { allowFail: true })) return b;
-  return (await git(root, ["branch", "--show-current"], { allowFail: true })) || "HEAD";
+  const cur = await git(root, ["branch", "--show-current"], { allowFail: true });
+  return cur && !cur.startsWith(SESSION_PREFIX) ? cur : null;            // a repository whose only branch is the session's has no base
 }
 
 export const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "edit";
@@ -127,8 +173,10 @@ export async function state(root, base, scope = null) {
     git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], { allowFail: true }),
   ]);
   const gh = parseGitHub(remoteUrl);
-  const baseRef = base && base !== branch ? base : null;
+  let baseRef = base && base !== branch ? base : null;
   const local = baseRef && (await git(root, ["rev-parse", "--verify", "--quiet", "refs/heads/" + baseRef], { allowFail: true }));
+  const remoteBase = baseRef && !local && (await git(root, ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/" + baseRef], { allowFail: true }));
+  if (baseRef && !local && !remoteBase) baseRef = null;                   // the base has no commit (a fresh repository): the branch's whole history
   const range = baseRef ? `${local ? baseRef : "refs/remotes/origin/" + baseRef}..HEAD` : "HEAD";   // a sparse clone has only origin's
   const log = await git(root, ["log", range, "-n", "50", "--format=%H%x00%s%x00%an%x00%cI"], { allowFail: true });
   const commits = (log || "").split("\n").filter(Boolean).map((l) => {
@@ -168,7 +216,7 @@ export async function commitPaths(root, paths, message) {
   await git(root, ["add", "-A", "--", ...paths]);
   const staged = await git(root, ["diff", "--cached", "--quiet", "--", ...paths], { allowFail: true });
   if (staged !== null) return null;
-  await git(root, ["commit", "-m", message, "--", ...paths]);
+  await git(root, [...(await identityArgs(root)), "commit", "-m", message, "--", ...paths]);
   const [sha, subject] = (await git(root, ["log", "-1", "--format=%H%x00%s"])).split("\0");
   return { sha, short: sha.slice(0, 7), subject };
 }

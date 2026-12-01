@@ -621,8 +621,10 @@
       return writeData("comments", (list) => {
         const c = list.find((x) => x && x.id === id);
         if (!c) throw err("No such comment (it may have been removed).", 404);
-        if (v.status && v.status !== c.status) { c.status = v.status; c.statusAt = new Date().toISOString(); }
-        if (v.status) delete c.claim;                                       // resolved or reopened: nobody is on it now
+        // a person's reply on a fixed comment is a follow-up ("it's still there"): it reopens, so Claude sees it with the open ones
+        const st = v.status || (reply && c.status === "fixed" ? "open" : null);
+        if (st && st !== c.status) { c.status = st; c.statusAt = new Date().toISOString(); }
+        if (st) delete c.claim;                                             // resolved or reopened: nobody is on it now
         if (reply) (c.replies ||= []).push({ author: G.login || "you", text: reply, at: new Date().toISOString() });
         return { value: list, result: c };
       }, `Scrubline: ${reply ? "reply to" : v.status === "resolved" ? "resolve" : v.status === "fixed" ? "mark fixed" : "reopen"} comment ${id}`);

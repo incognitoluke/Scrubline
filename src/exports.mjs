@@ -49,7 +49,14 @@ export async function createExports({ project, repo = null, broadcast = () => {}
   const tell = (j) => broadcast({ type: "export", job: pub(j) });
 
   async function resolve(sha) {
-    if (!repo) return { sha: "working", short: "working" };
+    if (!repo) {                                                            // no git: the files as they are now, cached by their sizes and times
+      const h = crypto.createHash("sha1");
+      const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+        const f = path.join(d, e.name); if (/^(\.git|node_modules|dist|renders|\.hyperframes)$/.test(e.name) || f.endsWith(path.join(".scrubline", "undo"))) continue;
+        if (e.isDirectory()) walk(f); else if (e.isFile()) { const st = fs.statSync(f); h.update(`${path.relative(project, f)}\0${st.size}\0${st.mtimeMs}\n`); } } };
+      walk(project);
+      return { sha: "working-" + h.digest("hex").slice(0, 12), short: "working" };
+    }
     const s = String(await git(repo, ["rev-parse", "--verify", "--quiet", (sha || "HEAD") + "^{commit}"]) || "").trim();
     if (!/^[0-9a-f]{40}$/.test(s)) throw Object.assign(new Error(`There's no commit ${sha || "HEAD"} in this repository.`), { status: 404 });
     return { sha: s, short: s.slice(0, 7) };

@@ -58,6 +58,8 @@ From there, ask for changes, or leave comments on the frame (press C, then click
 
 The plugin has no npm dependencies. Node 20+ and `git` are all it needs. To grab frames (`scrubline_frame`), Claude also needs Playwright: if it isn't next to Scrubline or in your project, the first `scrubline_frame` installs it once into `~/.scrubline/runtime` and uses the Chrome or Edge you already have (it downloads Chromium only when there's neither). Set `SCRUBLINE_NO_INSTALL=1` to turn that off and install it yourself (`npm i playwright && npx playwright install chromium` in this folder or in your project).
 
+**A project with no version history** (a folder that isn't in a git repository, or one where `git init` ran but nothing is committed yet): the studio, comments, studio edits, replies and work units all work, but there's nothing to list under **Versions**, compare or export from the studio. `scrubline_open` says which case it is and Claude asks whether to turn versions on; if you agree, `scrubline_open` with `init_git: true` runs `git init` in the project folder when needed and commits the project as its first version on `scrubline/<project>` (it never makes a `main` of its own, and the studio link stays the same). Until then the **Versions** tab explains why it's empty, with that request ready to copy, and **Export MP4** gives you the prompt to paste into Claude instead (Claude's `scrubline_export` renders the project as it is). `scrubline_open` also says up front whether the checks Claude runs after each fix are ready here (`checks`: the frame preview, and `npx hyperframes lint`), and starts the one-time Playwright install in the background when it's missing.
+
 Each project opened in a Claude session gets its own studio and keeps its link for the whole session: opening a second project leaves the first studio running, and opening a project again gives the same link back. Only a project in the same repository on another branch is closed (the branch switch changed its files); an open tab says when its studio was closed.
 
 ### What Scrubline touches
@@ -236,13 +238,17 @@ An item's tweens fall into clusters wherever there's a gap of at least 50 ms (`G
 | `fixed` | **Fixed · check it** | `scrubline_reply` (the default), with what changed |
 | `resolved` | Resolved | the reviewer, usually after Before / after |
 
+A reviewer's reply on a **Fixed** comment ("it's still there") reopens it, so Claude sees the follow-up with the open comments (`scrubline_comments` also returns a fixed comment whose last reply is a person's, as `follow_up`). A comment also records the other elements stacked under its point (`under`), and the hit test looks through see-through overlays (a decorative border, an empty box) to what's painted there.
+
+**Undo a fix.** On a **Fixed** comment, Claude's (or Codex's) newest reply has **Undo this change**, and the one before it **Undo last 2 changes**. It takes back exactly what those work units changed and reopens the comment, with a note saying which change was undone. With git, each unit is its own commit, so the undo reverts those commits' project files (three-way: later changes elsewhere in the file stay; `overrides.json` key by key, so your later studio edits stay) and commits the result on the session branch (`Scrubline: undo … (reverts <sha>)`); without git, it restores the snapshot `scrubline_unit_start` kept in `.scrubline/undo/` (images and audio too). If a file changed again since in the same place, it says so and changes nothing (`src/undo.mjs`).
+
 Concurrent edits merge by id; when both sides changed a status, resolved beats fixed beats open, and a newer reopen wins (`src/merge-core.js`).
 
 ### MCP tools
 
 | Tool | Purpose |
 |---|---|
-| `scrubline_open` | start or resume a session: repo (path, `owner/name` or URL), project, branch, mode (`local` or `github`); returns the studio link |
+| `scrubline_open` | start or resume a session: repo (path, `owner/name` or URL), project, branch, mode (`local` or `github`); returns the studio link, whether versions are on (`versions`; `init_git: true` turns them on when the user agrees) and which checks are ready (`checks`) |
 | `scrubline_status` | the link again, the branch, its commits and uncommitted files, the project's other open review rounds |
 | `scrubline_plan` | record the work as small units (one per comment, or per scene), each owning a few files, in `.scrubline/work.json`; units that share a file must be ordered (`after`) |
 | `scrubline_unit_start` | mark a unit working (its comment shows "Claude is on it"); refused while a unit it waits for isn't done, or another working unit owns one of its files |
@@ -252,7 +258,7 @@ Concurrent edits merge by id; when both sides changed a status, resolved beats f
 | `scrubline_export` | render one committed version (default: the latest commit, the first format) to a final MP4 with the studio edits baked in; returns the file, its checks (size, fps, codecs, faststart) and a download link. Local mode; in github mode it explains the studio's Export, which renders on the repository's GitHub Actions |
 | `scrubline_close` | stop the studio (the branch stays) |
 | `scrubline_project` | formats, sizes, scenes with start, end and source file |
-| `scrubline_comments` | open (or all) comments: timecode, scene, element, point, text, replies (`claim: true` marks them all "Claude is on it" at once; with units, each is claimed when its unit starts) |
+| `scrubline_comments` | open (or all) comments, follow-ups on fixed ones included: timecode, scene, element (and what else is under the point), point, text, replies (`claim: true` marks them all "Claude is on it" at once; with units, each is claimed when its unit starts) |
 | `scrubline_frame` | one frame as a PNG, exactly as the studio shows it |
 | `scrubline_reply` | reply on a comment, saying what changed; it becomes **Fixed · check it** for the reviewer to resolve (`status: "open"` to ask a question instead, `resolve: true` to close it) |
 | `scrubline_overrides` / `scrubline_set_override` | read or set the studio's hand edits: text, colour and style, token, timing, length and audio, and per format (`format`) layout (`transform`), hidden items (`hidden`), text boxes (`box`), scenes (`scene`) and on-screen time (`trim`) |
@@ -325,6 +331,7 @@ src/git.mjs           git helpers (branch, state, checkpoint, push, clone, githu
 src/merge-json.mjs    merge driver for comments.json / overrides.json (github mode)
 src/merge-core.js     the three-way merges, shared by the merge driver and the hosted studio
 src/exports.mjs       local exports: the queue, the cache and the clean-up (README "Export")
+src/undo.mjs          undo Claude's last changes on a comment (unit commits, or snapshots without git)
 src/server.mjs        `npm start`: a standalone studio
 public/               the studio UI (index.html, app.js, app.css; export-panel.js/.css, shared with the hosted broker)
 hosted/               the hosted studio: broker (broker.*, callback.*, exports.js), scenes side (scenes.js, sw.js), origins.json,
@@ -337,6 +344,7 @@ tools/export.mjs      export one version: lint, bake, render, encode (local stud
 tools/stage_demo.py   package a static, hostable demo
 tools/stage_hosted.mjs build the hosted studio (GitHub mode) into _site/
 test/mcp-smoke.mjs    end-to-end session test, local mode, using the official MCP client
+test/local-history.mjs  a project with no commits: versions off and init_git, replies, follow-ups, Undo (snapshots and git), pins, hint, hit test
 test/github-mode.mjs  end-to-end github mode: MCP + hosted studio in Chromium + test/fake-github.mjs + test/hosted-server.mjs
 examples/northstar-launch/   sample project
 ```
@@ -345,6 +353,7 @@ examples/northstar-launch/   sample project
 
 - Text edits replace the first text run of an element. Elements with mixed markup need an id on the inner node.
 - Scenes can be deleted, lengthened and shortened from their right edge; trimming a scene's start and reordering scenes aren't supported yet.
+- Undo of Claude's fixes (on a Fixed comment) is in the local studio only, and goes back at most 2 changes per comment.
 - Undo and redo cover this browser's studio edits; in the hosted studio, once edits are committed to the branch they're changed like any other edit.
 - Layout edits are fixed offsets for an element's whole life in a scene, not keyframes. The rotation pivot is the centre of the element's resting box, without its animation.
 - Elements without an id, SVG shapes inside an `<svg>`, and scripted values (3D cameras, counters) can't be edited on the frame.
