@@ -68,6 +68,83 @@
     } catch (x) { port.postMessage({ ok: false, error: String(x.message || x) }); }
   });
 
+  // ---------------------------------------------------------------- the root page's scenes: the same code as src/compositions.js
+  // (this file is a classic script; keep the two in step: test/compositions.mjs checks they agree)
+  const HF = (() => {
+    /** A tag's attributes, lower-cased names; values unquoted. */
+    function attrsOf(tag) {
+      const o = {};
+      const body = String(tag).replace(/^<[a-z][\w-]*/i, "").replace(/\/?>$/, "");
+      for (const m of body.matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) o[m[1].toLowerCase()] = m[2] ?? m[3] ?? m[4] ?? "";
+      return o;
+    }
+    /** Every opening tag in the page's markup (comments, scripts, styles and templates left out), in document order. */
+    function tagsOf(html) {
+      const text = String(html).replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|template|noscript)\b[\s\S]*?<\/\1\s*>/gi, "");
+      return [...text.matchAll(/<([a-z][\w-]*)\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi)].map((m) => ({ name: m[1].toLowerCase(), tag: m[0], attrs: attrsOf(m[0]) }));
+    }
+    const num = (v) => (v != null && v !== "" && isFinite(+v) ? +v : null);
+    const cidOk = (s) => (s && /^[\w-]+$/.test(s) ? s : null);
+    /** A scene file's own composition id (its root's data-composition-id) and length, if it says. */
+    function sceneFileInfo(html) {
+      if (html == null) return { cid: null, dur: null };
+      const root = tagsOf(String(html).replace(/<\/?template\b[^>]*>/gi, "")).find((t) => t.attrs["data-composition-id"] != null);
+      return { cid: cidOk(root && root.attrs["data-composition-id"]), dur: num(root && root.attrs["data-duration"]) };
+    }
+    /** A mount's src as a path relative to the page's folder ("./a.html" -> "a.html"); null for URLs or paths that leave it. */
+    function sceneSrc(src) {
+      const s = String(src || "").trim().replace(/^\.\//, "");
+      if (!s || /^[a-z][\w+.-]*:|^\/|\\/i.test(s) || s.split("/").some((x) => x === ".." || x === ".")) return null;
+      return s;
+    }
+
+    /**
+     * Parse a root page. `read(rel)` returns a file of the same folder as text (or null), used for scenes whose mount has no
+     * composition id or length. Returns null when the page has no main composition, else
+     *   { width, height, duration, scenes: [{ cid, src, start, dur }], rootLayers, clips: [{ id, tag, start, dur, src }] }
+     * Scenes are in document order and may overlap (captions over the whole film, a title over its first seconds).
+     */
+    function parseRoot(html, read = () => null) {
+      const tags = tagsOf(html);
+      const main = tags.find((t) => t.attrs["data-composition-id"] === "main");
+      if (!main) return null;
+      const width = num(main.attrs["data-width"]), height = num(main.attrs["data-height"]), duration = num(main.attrs["data-duration"]);
+      if (!width || !height || duration == null) return null;
+      const scenes = [], seen = new Set();
+      for (const t of tags) {
+        if (t === main || t.attrs["data-composition-src"] == null) continue;
+        const src = sceneSrc(t.attrs["data-composition-src"]); if (!src) continue;
+        const info = t.attrs["data-composition-id"] && t.attrs["data-duration"] != null ? { cid: null, dur: null } : sceneFileInfo(read(src));
+        let cid = cidOk(t.attrs["data-composition-id"]) || info.cid || cidOk(t.attrs.id) || cidOk(src.split("/").pop().replace(/\.html?$/i, "").replace(/[^\w-]+/g, "-")) || "scene";
+        for (let i = 2; seen.has(cid); i++) cid = cid.replace(/-\d+$/, "") + "-" + i;   // the same file mounted twice
+        seen.add(cid);
+        const start = num(t.attrs["data-start"]) ?? 0;
+        const dur = num(t.attrs["data-duration"]) ?? info.dur ?? Math.max(0, +(duration - start).toFixed(3));
+        scenes.push({ cid, src, start, dur });
+      }
+      return { width, height, duration, scenes, rootLayers: rootHasLayers(html), clips: clipsOf(tags, main) };
+    }
+
+    /** Timed elements authored in the root page itself (video, images, titles: anything with data-start), not scene mounts. */
+    function clipsOf(tags, main) {
+      return tags.filter((t) => t !== main && t.attrs["data-start"] != null && t.attrs["data-composition-src"] == null && t.attrs["data-composition-id"] == null)
+        .slice(0, 200).map((t) => ({ id: t.attrs.id || null, tag: t.name, start: num(t.attrs["data-start"]) ?? 0, dur: num(t.attrs["data-duration"]), ...(t.attrs.src ? { src: t.attrs.src } : {}) }));
+    }
+
+    /**
+     * Does a root composition (index.html) draw anything itself, beyond its music, scene mounts and scripts? Projects that
+     * put their photos, captions and main timeline straight in `main` get them as a whole-film scene in the studio.
+     */
+    function rootHasLayers(html) {
+      const body = (String(html).match(/<body[^>]*>([\s\S]*)<\/body>/i) || [, String(html)])[1]
+        .replace(/<!--[\s\S]*?-->/g, "")
+        .replace(/<(script|style|template|audio|noscript)\b[\s\S]*?<\/\1\s*>/gi, "")
+        .replace(/<audio\b[^>]*>/gi, "")
+        .replace(/<([a-z][\w-]*)\b(?:[^>"']|"[^"]*"|'[^']*')*\bdata-composition-src\s*=(?:[^>"']|"[^"]*"|'[^']*')*>\s*<\/\1\s*>/gi, "");
+      return (body.match(/<[a-z][\w-]*\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi) || []).some((t) => attrsOf(t)["data-composition-id"] !== "main");
+    }
+    return { attrsOf, tagsOf, sceneFileInfo, sceneSrc, parseRoot, rootHasLayers };
+  })();
   // ---------------------------------------------------------------- the server's API, from the tree and the broker
   const fetchText = async (p) => { const r = await fetch(p); if (!r.ok) throw new Error(`${p}: ${r.status}`); return r.text(); };
   async function formats() {
@@ -76,13 +153,14 @@
     const out = [];
     for (const b of [...dirs].sort()) {
       if (!H.paths.has(pre + b + "index.html")) continue;
-      const h = await fetchText(b + "index.html");
-      const m = h.match(/data-composition-id="main"[^>]*?data-duration="([\d.]+)"[^>]*?data-width="(\d+)"[^>]*?data-height="(\d+)"/);
-      if (!m) continue;
-      const scenes = [...h.matchAll(/data-composition-id="([\w-]+)" data-composition-src="([^"]+)" data-start="([\d.]+)" data-duration="([\d.]+)"/g)]
-        .map((s) => ({ cid: s[1], src: s[2], start: +s[3], dur: +s[4] }));
-      const w = +m[2], hgt = +m[3];
-      out.push({ id: b ? b.replace(/\/$/, "") : (w >= hgt ? "landscape" : "portrait"), base: b, width: w, height: hgt, duration: +m[1], scenes });
+      const h = await fetchText(b + "index.html"), texts = new Map();
+      for (const t of HF.tagsOf(h)) {                                         // scene files whose mount has no id or length say theirs
+        const src = t.attrs["data-composition-src"] != null && HF.sceneSrc(t.attrs["data-composition-src"]);
+        if (src && !(t.attrs["data-composition-id"] && t.attrs["data-duration"] != null) && !texts.has(src) && H.paths.has(pre + b + src)) { try { texts.set(src, await fetchText(b + src)); } catch {} }
+      }
+      const r = HF.parseRoot(h, (rel) => texts.get(rel) ?? null);
+      if (!r) continue;
+      out.push({ id: b ? b.replace(/\/$/, "") : (r.width >= r.height ? "landscape" : "portrait"), base: b, width: r.width, height: r.height, duration: r.duration, scenes: r.scenes, rootLayers: r.rootLayers, clips: r.clips });
     }
     if (!out.length) throw new Error(`No Hyperframes project at ${H.hello.owner}/${H.hello.name}/${H.hello.project || "(root)"} on ${H.hello.branch} (no index.html with data-composition-id="main").`);
     return out;

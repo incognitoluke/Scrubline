@@ -81,8 +81,10 @@ try {
   const st0 = json(await call("scrubline_status"));
   assert.deepEqual(st0.review_rounds.other_open.map((r) => r.branch), ["scrubline/video-client-cut"]);
   assert.equal(st0.review_rounds.finished_or_old, 2, "scrubline/video-2 (merged) and scrubline/video-spring (two months old) are counted, not listed");
-  open = json(await call("scrubline_open", { repo, open_browser: false }));   // opening again resumes the same round (a new studio link)
+  const link0 = open.studio_link;
+  open = json(await call("scrubline_open", { repo, open_browser: false }));   // opening again resumes the same round, in the same studio
   assert.equal(open.branch.name, "scrubline/video", "opening again resumes the same round");
+  assert.equal(open.studio_link, link0, "…and keeps the studio link, so an open tab keeps working");
   console.log("rounds: resumes scrubline/video ✓ · no numbered round ✓ · status lists the other open round, counts merged and old ones ✓");
   assert.equal(open.mode, "local");
   console.log("open:", open.branch.name, "from", open.branch.from, "·", open.project_in_repo, "·", open.studio_link.replace(/k=.*/, "k=…"));
@@ -335,8 +337,12 @@ try {
   assert.deepEqual(fs.readdirSync(cloned).filter((f) => f !== ".git").sort(), ["video"], "still only the video's folder");
   console.log("clone: owner/name → only video/ checked out (no app/, no .env, no local main) ✓ · checkpoint in the clone ✓");
 
+  // the clone is another repository: the first studio keeps running (its link still works); close stops the clone's
+  assert.deepEqual(c.other_studios.map((x) => x.studio_link), [open.studio_link], "the first studio is still running");
+  assert.equal((await fetch(origin + "/api/project", { headers: { Cookie: ck } })).status, 200, "…and its link still works");
   console.log("close:", (await call("scrubline_close")).content[0].text);
-  assert.ok(await fetch(origin + "/api/project").then(() => false, () => true), "studio is down after close");
+  assert.ok(await fetch(new URL(c.studio_link).origin + "/api/project").then(() => false, () => true), "the clone's studio is down after close");
+  assert.equal((await fetch(origin + "/api/project", { headers: { Cookie: ck } })).status, 200, "the first project's studio is untouched");
   console.log("OK");
 } finally {
   await client.close();

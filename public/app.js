@@ -511,6 +511,11 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     m.el = el; m.label = root.dataset.scrublineLabel || "Whole film";
   }
   function registerMedia(m, el, skip = null) {
+    // timed elements (Hyperframes clips: data-start / data-duration, seconds in the file that declares them), shown only in
+    // their window, as the runtime does; data-hidden ones never. Scene hosts and composition roots are timed by their mounts.
+    m.timed = [...el.querySelectorAll("[data-start]")].filter((n) => n.tagName !== "AUDIO" && !n.hasAttribute("data-composition-id") && !n.hasAttribute("data-composition-src"))
+      .map((n) => ({ el: n, at: +n.dataset.start || 0, dur: n.dataset.duration != null && n.dataset.duration !== "" && isFinite(+n.dataset.duration) ? +n.dataset.duration : Infinity }));
+    el.querySelectorAll("[data-hidden]").forEach((n) => n.setAttribute("data-scrubline-off", ""));
     el.querySelectorAll("video[data-start]").forEach((v) => { v.muted = true; v.preload = "auto"; S.videos.push({ v, m, at: +v.dataset.start, dur: +(v.dataset.duration || 1e9), from: +(v.dataset.mediaStart || 0) }); });
     el.querySelectorAll("audio[data-start]").forEach((a) => {
       if (skip && a.getAttribute("src") === skip.getAttribute("src")) { a.remove(); return; }   // the music: the studio plays it itself
@@ -626,8 +631,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       if (tw) { L.tws.push(tw); if (!S.orig.has(tw)) { S.orig.set(tw, tw.startTime()); S.origDur.set(tw, tw.timeScale()); } }
       L.segs.push([m.start + a, Math.max(d, 0.03)]);
     };
-    if (!tl) return { m, layers: [] };
-    for (const tw of tl.getChildren(true, true, false)) {
+    for (const tw of tl && tl.getChildren ? tl.getChildren(true, true, false) : []) {
       if (window.ScrublineRuntime.ours(tw)) continue;                       // a trim's own fade-out, not the scene's
       const a = tw.startTime(), d = tw.duration() / (tw.timeScale() || 1); let targets = [];
       try { targets = tw.targets(); } catch {}
@@ -644,6 +648,11 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         }
       }
     }
+    // clips with no animation of their own (a video shot, a still, a caption that just appears) are layers too, for their window
+    (m.timed || []).forEach((c, i) => {
+      const key = m.cid + ":" + (c.el.id || "clip-" + i); if (map.has(key)) return;
+      add(key, c.el.id || "(unnamed)", kindOf(c.el), c.at, Math.max(0.03, Math.min(isFinite(c.dur) ? c.dur : Infinity, m.dur - c.at)), c.el, null);
+    });
     const layers = [...map.values()].sort((x, y) => (x.tws[0] ? S.orig.get(x.tws[0]) : x.segs[0][0] - m.start) - (y.tws[0] ? S.orig.get(y.tws[0]) : y.segs[0][0] - m.start));
     for (const L of layers) { L.a = Math.min(...L.segs.map((s) => s[0])); L.b = Math.max(...L.segs.map((s) => s[0] + s[1])); }
     return { m, layers };
@@ -804,17 +813,26 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
 
   // ------------------------------------------------------------ playback
   function beatAt(t) { let lo = 0, hi = S.beats.length - 1, a = 0; while (lo <= hi) { const md = (lo + hi) >> 1; if (S.beats[md] <= t + 1e-4) { a = md; lo = md + 1; } else hi = md - 1; } return a; }
+  /** The scene playing at t: scenes may overlap (captions over the whole film, a title over its first seconds), so the
+   *  most specific one wins (the latest to start, then the shortest); past the end, the last. */
+  const sceneOn = (m, t) => t >= m.start && (t < m.start + m.dur || (t >= S.fmt.duration - 1e-6 && t <= m.start + m.dur + 1e-6));
   function sceneAt(t) {
-    const sc = S.mounts.filter((m) => !m.root);
-    return sc.find((m, i) => t >= m.start && (t < m.start + m.dur || i === sc.length - 1)) || S.mounts.find((m) => m.root);
+    const sc = S.mounts.filter((m) => !m.root), on = sc.filter((m) => sceneOn(m, t));
+    if (on.length) return on.reduce((a, b) => (b.start > a.start + 1e-6 || (Math.abs(b.start - a.start) <= 1e-6 && b.dur < a.dur) ? b : a));
+    const last = sc.length ? sc.reduce((a, b) => (b.start >= a.start ? b : a)) : null;   // after the last scene starts, it stays current
+    return (last && t >= last.start ? last : null) || S.mounts.find((m) => m.root);
   }
   function seek(t) {
     S.cur = clamp(t, 0, S.fmt.duration);
     const now = sceneAt(S.cur);
     for (const m of S.allMounts || S.mounts) if (m.removed) m.el.hidden = true;
     for (const m of S.mounts) {
-      const on = m === now || !!m.root; m.el.hidden = !on;
+      const on = m === now || !!m.root || sceneOn(m, S.cur); m.el.hidden = !on;      // every scene on screen at t (overlays too)
       if (on) { const tl = window.__timelines[m.cid]; if (tl) tl.seek(Math.min(S.cur - m.start, m.dur - 1e-3), false); }
+      if (on) for (const c of m.timed || []) {
+        const local = S.cur - m.start, off = c.el.hasAttribute("data-hidden") || local < c.at - 1e-6 || local >= c.at + c.dur - 1e-6;
+        if (off !== c.el.hasAttribute("data-scrubline-off")) c.el.toggleAttribute("data-scrubline-off", off);
+      }
     }
     for (const xm of S.videos.concat(S.media)) {
       const local = S.cur - xm.m.start - xm.at;
@@ -1107,16 +1125,25 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (!S.allMounts) return;
     if (S.fmt.duration0 == null) S.fmt.duration0 = S.fmt.duration;
     const E = fov("scenes"), keep = [];
-    let t = 0, prevEnd0 = 0;
-    const alive = S.allMounts.filter((m) => !m.root && !(E[m.cid] || {}).removed);
-    const root = S.allMounts.find((m) => m.root);                            // layers authored in the root page: they span the whole film
-    for (const m of S.allMounts) {
-      if (m.root) continue;
-      m.dur0 ??= m.dur; m.start0 ??= m.start;
-      const e = E[m.cid] || {}, gap = Math.max(0, m.start0 - prevEnd0); prevEnd0 = m.start0 + m.dur0;
-      if (e.removed && alive.length) { m.removed = true; m.el.hidden = true; continue; }
-      m.removed = false; m.start = +(t + gap).toFixed(6); m.dur = Math.max(MIN_SCENE, num(e.duration, m.dur0)); t = +(m.start + m.dur).toFixed(6); keep.push(m);
+    const scenes = S.allMounts.filter((m) => !m.root), root = S.allMounts.find((m) => m.root);   // root: layers authored in the root page, the whole film
+    for (const m of scenes) { m.dur0 ??= m.dur; m.start0 ??= m.start; }
+    const alive = scenes.filter((m) => !(E[m.cid] || {}).removed);
+    const delta = new Map();
+    for (const m of scenes) {
+      const e = E[m.cid] || {};
+      m.removed = !!(e.removed && alive.length); m.dur = Math.max(MIN_SCENE, num(e.duration, m.dur0));
+      delta.set(m, m.removed ? -m.dur0 : m.dur - m.dur0);
     }
+    // A scene that overlaps no other is in the film's sequence: a longer, shorter or deleted one moves everything after it
+    // (gaps kept). One that overlaps another (captions over the whole film, a title over a shot) is an overlay: its edits
+    // change its own length only. tools/overrides.py (_scenes) does the same for renders.
+    const seq = scenes.filter((m) => !scenes.some((o) => o !== m && o.start0 < m.start0 + m.dur0 - 1e-6 && m.start0 < o.start0 + o.dur0 - 1e-6));
+    const shift = (t0) => seq.reduce((a, o) => a + (o.start0 + o.dur0 <= t0 + 1e-6 ? delta.get(o) : 0), 0);
+    for (const m of scenes) {
+      if (m.removed) { m.el.hidden = true; continue; }
+      m.start = +(m.start0 + shift(m.start0)).toFixed(6); keep.push(m);
+    }
+    let t = +(S.fmt.duration0 + shift(S.fmt.duration0)).toFixed(6);
     if (root) { root.start = 0; root.dur = t; keep.unshift(root); }
     if (!keep.some((m) => !m.root)) t = S.fmt.duration0;
     S.mounts = keep; S.fmt.duration = t;
@@ -1887,6 +1914,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (action) el.querySelector("button").addEventListener("click", () => { el.remove(); onAction && onAction(); });
     box.appendChild(el); while (box.children.length > 3) box.firstChild.remove();
     setTimeout(() => el.remove(), ms);
+    return el;
   }
   async function copyLink() {
     if (window.scrublineHosted && window.scrublineHosted.share) return window.scrublineHosted.share();
@@ -2293,9 +2321,34 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (window.SCRUBLINE_LIVE) { window.SCRUBLINE_LIVE(onEvent, status); setLive("on"); }
     else {
       const es = new EventSource("/api/events");
-      es.onopen = () => status(true);
-      es.onerror = () => status(false);
-      es.onmessage = (e) => onEvent(JSON.parse(e.data));
+      let gone = null, misses = 0;
+      // the studio stopped or was replaced: say so for good, instead of a tab that silently stops following Claude
+      const ended = (why) => {
+        if (gone) return; gone = why;
+        if (why !== "offline") es.close();
+        const T = { replaced: ["This studio was closed", "Claude opened another project in this repository, so its files changed under this one. Ask Claude for the Scrubline link to open it again."],
+          closed: ["This studio was closed", "Claude ended this Scrubline session. Ask Claude for the Scrubline link to open it again."],
+          ended: ["This studio stopped", "Claude Code stopped, and its studios with it. Ask Claude for the Scrubline link next time."],
+          unauthorized: ["This link isn’t valid any more", "The studio was started again with a new link. Ask Claude for the Scrubline link."],
+          offline: ["This studio isn’t running", "Claude Code may have stopped. This tab picks up again if it comes back; otherwise ask Claude for the Scrubline link."] }[why] || ["This studio stopped", ""];
+        status(false); setLive("off"); const t = $("scrubline-live"); if (t) t.lastElementChild.textContent = why === "offline" ? "Offline" : "Studio closed";
+        S.endedToast = toast({ icon: "i-offline", color: "var(--sl-status-conflict)", title: T[0], text: T[1], ms: 864e5 });
+      };
+      es.onopen = () => {
+        misses = 0; status(true);
+        if (S.restarting) { beforeReload("reload"); location.reload(); return; }   // the same studio, started again: pick it up
+        if (gone === "offline") { gone = null; S.endedToast && S.endedToast.remove(); }
+      };
+      es.onerror = async () => {
+        status(false); if (gone && gone !== "offline") return;
+        try { const r = await fetch("/api/session", { cache: "no-store" }); if (r.status === 401) ended("unauthorized"); else misses = 0; }
+        catch { if (++misses >= 2 && !S.restarting) ended("offline"); }
+      };
+      es.onmessage = (e) => {
+        const ev = JSON.parse(e.data);
+        if (ev.type === "closed") { if (ev.reason === "restarted") S.restarting = true; else ended(ev.reason); return; }
+        onEvent(ev);
+      };
     }
     setInterval(() => { if (S.liveState === "on" && S.lastClaude) setLive("on"); }, 1000);
   }

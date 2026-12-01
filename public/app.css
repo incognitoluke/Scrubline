@@ -522,6 +522,7 @@ html, body, .sl-studio { overflow: clip; }
 #stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; overflow: hidden; }
 .scrubline-mount { position: absolute; inset: 0; }
 .scrubline-mount[hidden] { display: none; }
+.scrubline-mount [data-scrubline-off] { visibility: hidden !important; }   /* a clip outside its data-start window, or data-hidden (as the Hyperframes runtime) */
 .scrubline-pins { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
 .scrubline-pins .sl-pin { pointer-events: auto; cursor: pointer; border: 0; padding: 0; }
 .scrubline-pins .sl-target { z-index: 2; }

@@ -10,6 +10,9 @@ because compositions reference assets relative to the page.
 """
 import json, os, re, shutil, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import overrides  # noqa: E402  (scene_mounts: the root page read as the studio reads it)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 SKIP = {"dist", ".scrubline", "node_modules", ".hyperframes", "renders", ".git"}
@@ -21,14 +24,19 @@ def formats(project):
         if not os.path.exists(f):
             continue
         h = open(f, encoding="utf-8").read()
-        m = re.search(r'data-composition-id="main"[^>]*?data-duration="([\d.]+)"[^>]*?data-width="(\d+)"[^>]*?data-height="(\d+)"', h)
-        if not m:
+        def read(rel, d=os.path.join(project, base)):
+            try:
+                return open(os.path.join(d, rel), encoding="utf-8").read()
+            except OSError:
+                return None
+        _, main, mounts = overrides.scene_mounts(h, read)          # as the studio reads it (src/compositions.js)
+        try:
+            w, hh, dur = int(main["data-width"]), int(main["data-height"]), float(main["data-duration"])
+        except (TypeError, KeyError, ValueError):
             continue
-        w, hh = int(m.group(2)), int(m.group(3))
-        scenes = [{"cid": a, "src": b, "start": float(c), "dur": float(d)} for a, b, c, d in
-                  re.findall(r'data-composition-id="([\w-]+)" data-composition-src="([^"]+)" data-start="([\d.]+)" data-duration="([\d.]+)"', h)]
+        scenes = [{"cid": x["cid"], "src": x["src"], "start": x["start"], "dur": x["dur"]} for x in mounts]
         fid = base.rstrip("/") or ("landscape" if w >= hh else "portrait")
-        out.append({"id": fid, "folder": base, "base": f"f-{fid}/", "res": "", "width": w, "height": hh, "duration": float(m.group(1)), "scenes": scenes})
+        out.append({"id": fid, "folder": base, "base": f"f-{fid}/", "res": "", "width": w, "height": hh, "duration": dur, "scenes": scenes})
     return out
 
 def main():
