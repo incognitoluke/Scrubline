@@ -885,7 +885,8 @@ body.is-scrubbing, body.is-scrubbing * { cursor: ew-resize !important; user-sele
 .scrubline-frame.is-moving, .scrubline-frame.is-moving * { cursor: move !important; }
 
 /* ── Canvas: the selection box, its handles and readouts, drawn over the film (never inside a scene) ── */
-.scrubline-canvas { position: absolute; inset: 0; pointer-events: none; z-index: 3; overflow: visible; }
+.scrubline-canvas { position: absolute; pointer-events: none; z-index: 3; overflow: visible; }
+body.frame-mode .scrubline-canvas, .sl-studio.is-full .scrubline-canvas { display: none; }
 .cv-box { position: absolute; outline: 1.5px solid var(--sl-select); outline-offset: 0; box-sizing: border-box; }
 .cv-box.is-hidden { outline-style: dashed; outline-color: var(--sl-text-tertiary); }
 .cv-ghost { position: absolute; outline: 1px dashed rgba(255,255,255,.55); box-shadow: 0 0 0 1px rgba(0,0,0,.35); pointer-events: none; }
@@ -908,3 +909,18 @@ body.is-scrubbing, body.is-scrubbing * { cursor: ew-resize !important; user-sele
   background: var(--sl-surface-3); color: var(--sl-text-secondary); font: 500 10px/1 var(--sl-font-mono); white-space: nowrap; z-index: 2; }
 .scrubline-hchip button { font: inherit; color: var(--sl-text-primary); text-decoration: underline; background: none; border: 0; padding: 0; cursor: pointer; }
 @media (max-width: 600px) { .cv-h--edge { display: none; } }
+
+/* ── Scenes on the timeline: resize from the right edge, delete, and a chip where a deleted scene was ── */
+
+.sl-scene.is-sel { outline: 2px solid var(--sl-select); outline-offset: -2px; }
+.sl-scene.is-edited { font-style: italic; }
+.scrubline-sdelta { margin-left: 6px; font: 500 10px/1 var(--sl-font-mono); color: var(--sl-status-unsaved); font-style: normal; }
+.scrubline-sh { position: absolute; right: 0; top: 0; bottom: 0; width: 8px; cursor: ew-resize; z-index: 2; touch-action: none; }
+.scrubline-sh::after { content: ""; position: absolute; left: 3px; top: 25%; bottom: 25%; width: 2px; border-radius: 1px; background: var(--sl-text-tertiary); opacity: 0; }
+.sl-scene:hover .scrubline-sh::after, .sl-scene.is-sel .scrubline-sh::after { opacity: 1; }
+.scrubline-sdel { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; padding: 0; border: 0; border-radius: 2px; background: var(--sl-surface-3);
+  color: var(--sl-text-secondary); font: 500 12px/16px var(--sl-font-ui); cursor: pointer; opacity: 0; }
+.sl-scene:hover .scrubline-sdel, .sl-scene.is-sel .scrubline-sdel, .scrubline-sdel:focus-visible { opacity: 1; }
+.scrubline-ghostscene { position: absolute; top: 50%; transform: translate(-50%, -50%); z-index: 3; display: inline-flex; gap: 6px; align-items: center; padding: 0 6px; height: 18px;
+  border: 1px dashed var(--sl-text-tertiary); border-radius: 2px; background: var(--sl-surface-1); color: var(--sl-text-secondary); font: 500 10px/1 var(--sl-font-mono); white-space: nowrap; }
+.scrubline-ghostscene button { font: inherit; color: var(--sl-text-primary); text-decoration: underline; background: none; border: 0; padding: 0; cursor: pointer; }

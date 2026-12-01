@@ -14,7 +14,12 @@ overrides.json:
     "transform": { "landscape": { "<scene>:<element id>": { "x": 0, "y": -48, "scale": 0.85, "rotate": 0 } } },
                                                           move (video px), scale (or scaleX/scaleY) and rotate (degrees) about the
                                                           element's centre, for its whole life in the scene, on a wrapper around it
-    "hidden":    { "landscape": ["<scene>:<element id>"] } }   hidden for the whole scene (layout kept), its sound muted
+    "hidden":    { "landscape": ["<scene>:<element id>"] },   hidden for the whole scene (layout kept), its sound muted
+    "box":       { "landscape": { "<scene>:<element id>": { "width": 1180, "fontScale": 1.15 } } },
+                                                          a text box: width (video px; the text rewraps) and type size (× its own)
+    "scenes":    { "landscape": { "<scene>": { "duration": 5.6, "holdExit": true }, "<scene>": { "removed": true } } } }
+                                                          scene lengths and deleted scenes, rippled on the root page; holdExit keeps
+                                                          the scene's exit animation at its new end
 
 The generators call apply() on every file they write. Elements are matched by id, which the generators keep stable.
 """
@@ -115,6 +120,49 @@ def _css_val(v):
         return None
     return v.replace('"', "&quot;")
 
+def _num(v):
+    return ("%.3f" % v).rstrip("0").rstrip(".") or "0"
+
+def _scenes(html, E):
+    """Scene edits on the root page: drop deleted mounts, rewrite each mount's data-start and data-duration (scenes stay
+    back to back, gaps kept), the film's data-duration, and cut the music (with its fade-out) at the film's new end."""
+    if not E:
+        return html
+    mounts = []
+    for m in re.finditer(r'<div\b[^>]*\bdata-composition-src="[^"]*"[^>]*>\s*</div>', html):
+        tag = m.group(0)
+        cid, st, du = (re.search(r'\b%s="([^"]*)"' % a, tag) for a in ("data-composition-id", "data-start", "data-duration"))
+        if cid and st and du:
+            mounts.append({"m": m, "cid": cid.group(1), "start": float(st.group(1)), "dur": float(du.group(1))})
+    if not mounts:
+        return html
+    alive = [x for x in mounts if not (E.get(x["cid"]) or {}).get("removed")] or mounts
+    t, prev_end0, out, last = 0.0, 0.0, [], 0
+    for x in sorted(mounts, key=lambda x: x["start"]):
+        e = E.get(x["cid"]) or {}
+        gap = max(0.0, x["start"] - prev_end0); prev_end0 = x["start"] + x["dur"]
+        if x not in alive:
+            x["new"] = None; continue
+        x["new"] = (t + gap, max(0.5, float(e.get("duration") or x["dur"])))
+        t = x["new"][0] + x["new"][1]
+    for x in sorted(mounts, key=lambda x: x["m"].start()):
+        out.append(html[last:x["m"].start()])
+        if x["new"]:
+            tag = x["m"].group(0)
+            tag = re.sub(r'\bdata-start="[^"]*"', 'data-start="%s"' % _num(x["new"][0]), tag, count=1)
+            tag = re.sub(r'\bdata-duration="[^"]*"', 'data-duration="%s"' % _num(x["new"][1]), tag, count=1)
+            out.append(tag)
+        last = x["m"].end()
+    out.append(html[last:])
+    html = "".join(out)
+    html = re.sub(r'(<[^>]*\bdata-composition-id="main"[^>]*\bdata-duration=")[^"]*"', lambda mm: mm.group(1) + _num(t) + '"', html, count=1)
+    def music(mm):                                         # the root's music: cut at the film's end; its fade-out follows the cut
+        tag = mm.group(0); d = re.search(r'\bdata-duration="([\d.]+)"', tag)
+        if d and float(d.group(1)) > t:
+            tag = tag.replace(d.group(0), 'data-duration="%s"' % _num(t))
+        return tag
+    return re.sub(r'<audio\b[^>]*>', music, html)
+
 def _esc(s):
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -153,11 +201,14 @@ def apply(html, ov, is_index=False, fmt=None):
         cid = m.group(1)
         fmt = fmt or _fmt_from_html(html)
         pre = cid + ":"
+        sc = _for(ov, "scenes", fmt).get(cid) or {}
         edits = {
             "transform": {k[len(pre):]: v for k, v in _for(ov, "transform", fmt).items() if k.startswith(pre) and isinstance(v, dict)},
+            "box": {k[len(pre):]: v for k, v in _for(ov, "box", fmt).items() if k.startswith(pre) and isinstance(v, dict)},
             "hidden": [k[len(pre):] for k in _for(ov, "hidden", fmt) if k.startswith(pre)],
+            "exitTo": float(sc["duration"]) if sc.get("holdExit") and sc.get("duration") and not sc.get("removed") else None,
         }
-        edits = {k: v for k, v in edits.items() if v}
+        edits = {k: v for k, v in edits.items() if v not in (None, {}, [])}
         for eid in edits.get("hidden", []):        # a hidden video or sound is silent in the mix too
             html = re.sub(r'(<(?:video|audio)\b[^>]*\bid="%s"[^>]*?)(/?>)' % re.escape(eid), lambda mm: mm.group(1) + (' muted' if ' muted' not in mm.group(1) else '') + mm.group(2), html, count=1)
             html = re.sub(r'(<(?:video|audio)\b[^>]*\bid="%s"[^>]*?)\bdata-volume="[^"]*"' % re.escape(eid), r'\1data-volume="0"', html, count=1)
@@ -173,6 +224,8 @@ def apply(html, ov, is_index=False, fmt=None):
             cid = m.group(1)
             id_of = lambda tag: (lambda i: cid + ":" + i.group(1) if i else None)(re.search(r'\bid="([^"]+)"', tag))
             html = _audio(html, id_of, ov)
+    if is_index:
+        html = _scenes(html, _for(ov, "scenes", fmt or _fmt_from_html(html)))
     if is_index and ov["tokens"]:
         css = ":root { %s }" % "; ".join("%s: %s" % (k, v) for k, v in ov["tokens"].items())
         html = html.replace("</style>", "      /* Scrubline studio overrides */\n      %s\n    </style>" % css, 1)

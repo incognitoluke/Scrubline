@@ -7,7 +7,8 @@ Video made as code (HTML, CSS and GSAP timelines, rendered with [Hyperframes](ht
 - **The real film, live.** Scrubline runs the project's actual scenes (fonts, video, 3D, everything), so every frame matches the render. Play, scrub, step by frame or by beat.
 - **Layers.** One track per scene, and under it every animated element, built from that scene's own GSAP timeline.
 - **Retime by dragging.** Drag a layer's bars to move all of its animations; moves snap to quarter-beats.
-- **Edit on the frame.** Move, resize and rotate images, video, SVG, text and whole cards on the picture, with handles, snapping and live readouts; hide what shouldn't be there. Layout edits are per format, so 16:9 and 9:16 stay independent, and the element's own animation still plays from its new place.
+- **Edit on the frame.** Move, resize and rotate images, video, SVG, text and whole cards on the picture, with handles, snapping and live readouts; rewrap text boxes and change their type size; hide what shouldn't be there.
+- **Edit the timeline.** Delete, lengthen and shorten scenes: later scenes ripple, a longer scene holds its last frame or its exit waits for the new end, and the music is cut at the film's new end. Layout edits are per format, so 16:9 and 9:16 stay independent, and the element's own animation still plays from its new place.
 - **An editor's inspector.** Select a layer and edit it in collapsible groups, like effect controls: multi-line text; font (the project's own fonts first), weight, italic, caps, size, tracking, leading, alignment and fill; position X/Y, scale and rotation on top of its animation (or drag it in the picture); start and length. Drag a property's label to scrub its number. Brand colours for the whole film. Comments stay in their own tab.
 - **Comments pinned to a time and a place.** Click the frame, type what should change. Claude reads them, looks at the exact frame, fixes the source and replies.
 - **Live reload.** When Claude (or you) changes project files, the studio follows, keeping the playhead.
@@ -148,6 +149,8 @@ Or register it without the env vars and let Claude start sessions with `scrublin
 | ← → ↑ ↓ on the frame | nudge the selection 1 px (Shift: 10 px) |
 | Delete | hide the selection for the whole scene (Undo in the toast; Restore on its bar) |
 | R | reset the selection's move, size and rotation |
+| Text: side and corner handles | sides set the text box's width (the text rewraps), corners its type size |
+| Drag a scene's right edge | lengthen or shorten it (snaps to ¼ beat; Alt: free); later scenes ripple. Its × deletes it (a chip with Restore stays where it was). Click a scene for its panel: length, Hold before the exit, Delete |
 | Cmd/Ctrl + Z, Shift + Cmd/Ctrl + Z | undo and redo your studio edits |
 | C, or **+ Comment** | comment mode: click where something should change |
 | Double-click a scene | zoom the timeline to it; **Fit** shows the whole film |
@@ -194,6 +197,17 @@ Layout edits are kept **per format** (the format id first, as `scrubline_project
 }
 ```
 
+Text boxes and scenes are per format too:
+
+```json
+{
+  "box":    { "landscape": { "title:title-w1": { "width": 1180, "fontScale": 1.15 } } },
+  "scenes": { "landscape": { "features": { "duration": 5.6 }, "outro": { "removed": true } } }
+}
+```
+
+`box` gives a text element a `width` in video pixels (the text rewraps; `max-width` too) and a `fontScale` (times the font size it has without this edit). If the scene animates the element's width or font size, the studio greys these out and offers scale instead. `scenes` lengthens, shortens (`duration`, seconds) or deletes (`removed: true`) a scene. Scenes sit back to back, so a change ripples: later scenes move and the film's length follows. A longer scene holds its last frame; if it ends with an exit (its last cluster of tweens takes things away), `holdExit: true` keeps that exit at the new end, which the studio turns on by default ("Hold before the exit"), and for a shorter scene that cuts into its exit, offers as "Keep the exit". The music keeps its own timing: it's cut, with its fade-out, at a shorter film's new end, and the studio warns when the film runs longer than the music. The bake rewrites the root page's mounts (`data-start`, `data-duration`), the film's `data-duration` and the music's.
+
 `transform` moves (`x`, `y`, video pixels), scales (`scale`, or `scaleX` and `scaleY`) and rotates (`rotate`, degrees) an element about its centre, as a fixed offset for its whole life in the scene. It's applied on a `<div data-scrubline-wrap>` around the element, not on the element: GSAP writes the CSS `translate`, `rotate` and `scale` properties of the elements it animates, so they can't carry an edit, while the wrapper is never animated, so the element's own animation still plays, from its new place. `hidden` hides items for the whole scene (`visibility: hidden`, so neighbours don't move; their sound is muted). The studio and the bake step run the same code for both: a small runtime at the top of `public/app.js`, which `tools/overrides.py` inlines into the baked scene files.
 
 `duration` (same keys as `timing`) is a layer's new length in seconds, from dragging the ends of its bar: its tweens keep their order and play faster or slower to fit. `audio` holds the film's sound edits, keyed by the music's path (the root `<audio>`) or `scene:audioId`: `gainDb` (−24…+6), `fadeIn` and `fadeOut` (seconds), `muted` (in the film) and `offset` (seconds; the beat grid moves with the music). The bake step writes them to the `<audio>` element's `data-volume`, `data-fade-in`, `data-fade-out` and `data-start`. The lane's M and S buttons and the studio volume are listening aids only and are never saved. Both buckets are only written when used.
@@ -226,7 +240,7 @@ Concurrent edits merge by id; when both sides changed a status, resolved beats f
 | `scrubline_comments` | open (or all) comments: timecode, scene, element, point, text, replies (`claim: true` marks them all "Claude is on it" at once; with units, each is claimed when its unit starts) |
 | `scrubline_frame` | one frame as a PNG, exactly as the studio shows it |
 | `scrubline_reply` | reply on a comment, saying what changed; it becomes **Fixed · check it** for the reviewer to resolve (`status: "open"` to ask a question instead, `resolve: true` to close it) |
-| `scrubline_overrides` / `scrubline_set_override` | read or set the studio's hand edits: text, colour and style, token, timing, length and audio, and per format (`format`) layout (`transform`) and hidden items (`hidden`) |
+| `scrubline_overrides` / `scrubline_set_override` | read or set the studio's hand edits: text, colour and style, token, timing, length and audio, and per format (`format`) layout (`transform`), hidden items (`hidden`), text boxes (`box`) and scenes (`scene`) |
 
 ### REST API
 
@@ -253,7 +267,7 @@ python3 tools/bake.py examples/northstar-launch        # → examples/northstar-
 cd examples/northstar-launch/dist && npx hyperframes render
 ```
 
-The bake applies every edit, each format's layout edits to that format's files. `npm run test:render` checks it: it renders the sample with Hyperframes, with and without a set of edits, and compares each frame with the studio's.
+The bake applies every edit, each format's layout edits to that format's files. `npm run test:render` checks it: it renders the sample with Hyperframes, with and without a set of edits, and compares each frame with the studio's. `npm run test:canvas` checks the studio's canvas and timeline editing (no render).
 
 ## Hosted demo (no server)
 
@@ -292,6 +306,7 @@ examples/northstar-launch/   sample project
 ## Limits (v0.1)
 
 - Text edits replace the first text run of an element. Elements with mixed markup need an id on the inner node.
+- Scenes can be deleted, lengthened and shortened from their right edge; trimming a scene's start and reordering scenes aren't supported yet.
 - Layout edits are fixed offsets for an element's whole life in a scene, not keyframes. The rotation pivot is the centre of the element's resting box, without its animation.
 - Elements without an id, SVG shapes inside an `<svg>`, and scripted values (3D cameras, counters) can't be edited on the frame.
 - A layout edit wraps the element in a `<div>`. A scene whose own CSS or script depends on the element being a direct child of its parent (`.row > .card`, `:first-child`) may need an id on a wrapper of its own.
