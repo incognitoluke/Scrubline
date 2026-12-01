@@ -1,6 +1,6 @@
 {
   "name": "scrubline",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Create, edit and review Hyperframes videos in a GitHub repository with Scrubline.",
   "skills": "./codex/skills/",
   "mcpServers": "./codex/mcp.json",

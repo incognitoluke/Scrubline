@@ -1,6 +1,6 @@
 {
   "name": "scrubline-studio",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "A private, live timeline studio for code-built video (Hyperframes) on a GitHub branch, with a Claude Code plugin so Claude can open sessions, read your comments, grab frames and commit the edits.",
   "type": "module",
@@ -16,7 +16,8 @@
     "build:hosted": "node tools/stage_hosted.mjs",
     "test:render": "node test/render-parity.mjs",
     "test:canvas": "node test/canvas.mjs",
-    "test:reel": "node test/reel.mjs"
+    "test:reel": "node test/reel.mjs",
+    "test:history": "node test/local-history.mjs"
   },
   "optionalDependencies": {
     "playwright": "1.56.1"

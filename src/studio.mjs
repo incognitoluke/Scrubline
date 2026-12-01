@@ -14,6 +14,7 @@ import * as G from "./git.mjs";
 import { nextN, numbered, STATUSES } from "./merge-core.js";
 import { createExports } from "./exports.mjs";
 import { parseRoot, sceneSrc, tagsOf } from "./compositions.js";
+import { createUndo } from "./undo.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const UI = path.join(HERE, "..", "public");
@@ -22,7 +23,8 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", "
   ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml",
   ".ttf": "font/ttf", ".otf": "font/otf", ".woff": "font/woff", ".woff2": "font/woff2", ".mp3": "audio/mpeg", ".wav": "audio/wav",
   ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".glb": "model/gltf-binary", ".gltf": "model/gltf+json" };
-const IGNORED = /(^|\/)(\.git|node_modules|\.hyperframes|renders|dist)(\/|$)/;
+const IGNORED = /(^|\/)(\.git|node_modules|\.hyperframes|renders|dist|\.scrubline\/undo)(\/|$)/;
+const AGENT = /claude|codex/i;                                           // replies by an agent (anything else is a person)
 
 const readJSON = (f, dflt) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return dflt; } };
 const writeJSON = (f, v) => fs.writeFileSync(f, JSON.stringify(v, null, 2) + "\n");
@@ -72,15 +74,19 @@ export function findProjects(root) {
  *   host     interface to listen on (default 127.0.0.1)
  *   port     preferred port (default 4317; falls back to a free one)
  *   token    session secret (default: random). Pass token: false to turn auth off (static demos, tests).
+ *   versionsOff  why there's no version history: "no-git", "no-commits" or "broken" (the Versions tab explains it)
+ *   gitLock  the MCP server's queue for git writes (undo commits go through it)
  */
-export async function createStudio({ project, repo = null, base = null, host = "127.0.0.1", port = 4317, token, log = () => {} } = {}) {
+export async function createStudio({ project, repo = null, base = null, host = "127.0.0.1", port = 4317, token, versionsOff = null, gitLock, log = () => {} } = {}) {
   const PROJECT = path.resolve(project);
   if (!isProject(PROJECT)) throw new Error(`${PROJECT} is not a Hyperframes project (no index.html with data-composition-id="main")`);
   const TOKEN = token === false ? null : token || crypto.randomBytes(18).toString("base64url");
   const OVERRIDES = path.join(PROJECT, "overrides.json");            // applied live by the studio and at build time by the generators
   const COMMENTS = path.join(PROJECT, ".scrubline", "comments.json");
   const WORK = path.join(PROJECT, ".scrubline", "work.json");
-  const session = { repo, base, started: new Date().toISOString() };
+  const session = { repo, base, started: new Date().toISOString(), versionsOff: repo ? null : versionsOff || "no-git" };
+  let undoChain = Promise.resolve();
+  const undo = createUndo({ project: PROJECT, repo, gitLock: gitLock || ((fn) => { const p = undoChain.then(fn, fn); undoChain = p.catch(() => {}); return p; }) });
 
   // ---- project discovery: every folder (root or one level down) whose index.html is a root composition is a "format"
   function formatsFrom(readText, dirs) {
@@ -215,7 +221,7 @@ export async function createStudio({ project, repo = null, base = null, host = "
         if (!buf) return send(res, 404, { error: "not in " + sha });
         res.writeHead(200, { "Content-Type": TYPES[path.extname(rel).toLowerCase()] || "application/octet-stream", "Content-Length": buf.length, "Cache-Control": "no-store" }); return res.end(buf);
       }
-      if (p === "/api/session") return send(res, 200, { project: PROJECT, repo, base: session.base, started: session.started, git: !!repo });
+      if (p === "/api/session") return send(res, 200, { project: PROJECT, repo, base: session.base, started: session.started, git: !!repo, versions: session.versionsOff ? { available: false, why: session.versionsOff } : { available: true } });
       if (p === "/api/git") { if (!repo) return send(res, 200, null); await pollGit(); return send(res, 200, gitState); }
       if (p === "/api/assets") return send(res, 200, assets());
       if (p === "/api/overrides" && req.method === "GET") return send(res, 200, readJSON(OVERRIDES, { text: {}, styles: {}, tokens: {}, timing: {} }));
@@ -227,8 +233,9 @@ export async function createStudio({ project, repo = null, base = null, host = "
       if (p === "/api/comments" && req.method === "POST") {
         const v = await body(req); const list = readJSON(COMMENTS, []);
         const audioT = typeof v.target === "string" && v.target.startsWith("audio:");      // a comment on a sound has no point in the frame
+        const under = Array.isArray(v.under) ? v.under.filter((x) => typeof x === "string" && x && x !== v.target).slice(0, 5).map((x) => x.slice(0, 120)) : [];
         const c = { id: crypto.randomUUID().slice(0, 8), n: nextN(list), t: +v.t, format: v.format, scene: v.scene, x: audioT && v.x == null ? null : v.x, y: audioT && v.y == null ? null : v.y, target: v.target || null,
-                    text: String(v.text || "").slice(0, 4000), author: v.author || "you", status: "open", created: new Date().toISOString(), replies: [] };
+                    ...(under.length ? { under } : {}), text: String(v.text || "").slice(0, 4000), author: v.author || "you", status: "open", created: new Date().toISOString(), replies: [] };
         fs.mkdirSync(path.dirname(COMMENTS), { recursive: true });
         numbered(list); list.push(c); writeJSON(COMMENTS, list); return send(res, 200, c);
       }
@@ -238,6 +245,8 @@ export async function createStudio({ project, repo = null, base = null, host = "
         if (!c) return send(res, 404, { error: "no such comment" });
         if (v.status && !STATUSES.includes(v.status)) return send(res, 400, { error: "status must be " + STATUSES.join(", ") });
         const now = new Date().toISOString();
+        // a person's reply on a fixed comment ("it's still there") reopens it, so the agent sees it again with the open ones
+        if (v.reply && !v.status && c.status === "fixed" && !AGENT.test(v.author || "you")) v.status = "open";
         if (v.status && v.status !== c.status) { c.status = v.status; c.statusAt = now; }
         if (v.status) delete c.claim;                                       // fixed, resolved or reopened: nobody is working on it now
         if (v.claim === null) delete c.claim;
@@ -248,6 +257,25 @@ export async function createStudio({ project, repo = null, base = null, host = "
           (c.replies ||= []).push(r);
         }
         numbered(list); writeJSON(COMMENTS, list); return send(res, 200, c);
+      }
+      // undo Claude's last changes on a comment (src/undo.mjs): what can be undone, then undo 1 or 2 of them
+      if (p === "/api/undo" && req.method === "GET") return send(res, 200, await undo.list());
+      const um = p.match(/^\/api\/comments\/([\w-]+)\/undo$/);
+      if (um && req.method === "POST") {
+        const v = await body(req), steps = v.steps === 2 ? 2 : 1;
+        if (!readJSON(COMMENTS, []).some((x) => x.id === um[1])) return send(res, 404, { error: "no such comment" });
+        try {
+          const r = await undo.undo(um[1], steps, { beforeCommit: async (take) => {
+            const list = readJSON(COMMENTS, []), c = list.find((x) => x.id === um[1]); if (!c) return;
+            const now = new Date().toISOString();
+            (c.replies ||= []).push({ author: typeof v.by === "string" && v.by && !AGENT.test(v.by) ? v.by.slice(0, 60) : "you", at: now,
+              text: `Undid Claude's ${take.length === 1 ? "last change" : `last ${take.length} changes`}: ${take.map((t) => t.label).join("; ")}.`, undo: take.map((t) => t.ref) });
+            if (c.status !== "open") { c.status = "open"; c.statusAt = now; } delete c.claim;
+            numbered(list); writeJSON(COMMENTS, list);
+          } });
+          if (repo) pollGit();
+          return send(res, 200, r);
+        } catch (e) { return send(res, e.status || 500, { error: e.message, ...(e.detail ? { detail: e.detail } : {}) }); }
       }
       if (p === "/api/exports" || p.startsWith("/api/exports/")) {
         const ex = await exportsP; if (!ex) return send(res, 503, { error: `Exports couldn't start on this computer: ${exportsErr || "unknown error"}` });

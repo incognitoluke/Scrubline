@@ -426,6 +426,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     applyPeek();
     S.vol = clamp(+store.get("vol", 0.8), 0, 1); $("scrubline-vol").value = Math.round(S.vol * 100);
     loadAssets(); if (!STATIC) api("git").then((g) => { renderGit(g); afterReload(); }).catch(() => {});
+    if (!STATIC && !HOSTED()) api("session").then((x) => { S.versionsOff = x && x.versions && !x.versions.available ? x.versions.why : null; renderBar(); if (S.leftTab === "versions") renderLeft(); }).catch(() => {});
+    loadUndo();
     if (STATIC) setLive("demo"); else live();
     S.filter = store.get("filter." + S.project.name, "open");
     seek(t); renderTimeline(); renderInspector(); renderComments(); renderBar(); renderSave(); syncCompareBtn(); loadWork();
@@ -911,6 +913,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   const ST = { open: ["sl-status--open", "i-pin", "Open"], wait: ["sl-status--open", "i-clock", "Waiting for Claude"], working: ["sl-status--claude", "i-claude", "Claude is on it"],
     fixed: ["sl-status--claude", "i-claude", "Fixed · check it"], asked: ["sl-status--claude", "i-claude", "Claude asked"], resolved: ["sl-status--resolved", "i-check", "Resolved"] };
   const isOpen = (c) => c.status !== "fixed" && c.status !== "resolved";
+  // a resolved comment's marker stays off the timeline unless the list shows resolved ones (Resolved or All) or it's selected
+  const markShown = (c) => c.status !== "resolved" || S.selComment === c.id || S.filter === "resolved" || S.filter === "all";
   function nOf(c) {        // the display number: comments.json's n; one without (an older file) comes after the rest by age, as merge-core's numbered() does on the next write
     if (Number.isInteger(c.n)) return c.n;
     const max = S.comments.reduce((a, y) => Math.max(a, Number.isInteger(y.n) ? y.n : 0), 0);
@@ -931,7 +935,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       const isMaj = Math.abs(s / maj - Math.round(s / maj)) < 1e-6;
       rh += isMaj ? `<span style="left:${x(s)}px">${+s.toFixed(2)}s</span>` : `<i class="scrubline-tick" style="left:${x(s)}px"></i>`;
     }
-    for (const c of fmtComments().filter((c) => c.t >= S.v0 && c.t <= S.v1 && !audioTarget(c)))
+    for (const c of fmtComments().filter((c) => c.t >= S.v0 && c.t <= S.v1 && !audioTarget(c) && markShown(c)))
       rh += `<button type="button" class="sl-tlmark${c.status === "resolved" ? " sl-tlmark--resolved" : ""}${S.selComment === c.id ? " is-sel" : ""}" data-cid="${esc(c.id)}" style="left:${x(c.t)}px" title="#${nOf(c)} · ${esc(c.text)}" aria-label="Comment ${nOf(c)} at ${fmtT(c.t)}">${nOf(c)}</button>`;
     ruler.innerHTML = rh;
     let lh = `<div class="sl-tl__lbl is-head">Scenes and layers</div><div class="sl-tl__lbl is-scene">${icon("i-layers")}Scenes</div>`, th = `<div class="sl-tlrow is-scene">`;
@@ -962,7 +966,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       } else wave = `<span class="scrubline-lanemsg">${l.err ? esc(l.err) + ` · <button class="sl-link" type="button" data-retry-lane="${esc(l.key)}">Retry</button>` : `Loading audio${l.bytes ? " · " + kb(l.bytes) : ""}`}</span>`;
       const fades = (fi ? `<span class="sl-fade sl-fade--in" style="${pos(a, a + fi)}"></span>` : "") + (fo ? `<span class="sl-fade sl-fade--out" style="${pos(b - fo, b)}"></span>` : "");
       const gain = sel && l.peaks ? `<span class="sl-gain" style="top:${(50 - clamp(+ov.gainDb || 0, -24, 6) * 1.6).toFixed(0)}%"></span>` : "";
-      const am = fmtComments().filter((c) => audioTarget(c) === l.key && c.t >= S.v0 && c.t <= S.v1).map((c) => `<button type="button" class="sl-tlmark${c.status === "resolved" ? " sl-tlmark--resolved" : ""}" data-cid="${esc(c.id)}" style="left:${x(c.t)}px;top:14px" aria-label="Comment ${nOf(c)} on ${esc(l.name)}">${nOf(c)}</button>`).join("");
+      const am = fmtComments().filter((c) => audioTarget(c) === l.key && c.t >= S.v0 && c.t <= S.v1 && markShown(c)).map((c) => `<button type="button" class="sl-tlmark${c.status === "resolved" ? " sl-tlmark--resolved" : ""}" data-cid="${esc(c.id)}" style="left:${x(c.t)}px;top:14px" aria-label="Comment ${nOf(c)} on ${esc(l.name)}">${nOf(c)}</button>`).join("");
       th += `<div class="sl-tlrow sl-tlrow--audio${sel ? " is-sel" : ""}" data-lane="${esc(l.key)}">${wave}${fades}${gain}${am}</div>`;
     }
     for (const L of S.layers.filter((g) => g.m.cid === S.focus || (g.m.root && g.m.cid !== S.focus && g.layers.length))) {
@@ -986,6 +990,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
           if (ph && ph.entrance) bar = bar.replace(/<\/span>$/, shade(ph.entrance, "is-in") + (ph.exit && ph.exit !== ph.entrance ? shade(ph.exit, "is-out") : "") + hold + "</span>");
         }
         if (hid) bar += `<span class="scrubline-hchip" style="left:${Math.max(0, x(ly.a)) + 4}px">Hidden${S.canEdit ? ` <button type="button" data-restore-bar="${esc(ly.key)}">Restore</button>` : ""}</span>`;
+        else if (!L.m.root && L.m.dur > 0 && ly.a >= L.m.start + L.m.dur - 1e-3 && ly.key in (S.overrides.timing || {}))   // moved past its scene's end: it never plays
+          bar += `<span class="scrubline-hchip is-warn" style="left:${clamp(x(L.m.start + L.m.dur) - 180, 0, Math.max(0, trackW() - 180))}px" title="Its animation is moved +${(+S.overrides.timing[ly.key]).toFixed(2)} s, past the end of the scene">Starts after the scene ends${S.canEdit ? ` <button type="button" data-untime-bar="${esc(ly.key)}">Reset</button>` : ""}</span>`;
         th += `<div class="sl-tlrow${sel ? " is-sel" : ""}" data-key="${esc(ly.key)}">${bar}</div>`;
       }
     }
@@ -995,8 +1001,10 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   /** Move (shift from the original start) and/or set the length of a layer; seconds. */
   function setTiming(ly, shift, len) {
     const o = origSpan(ly), len0 = o.b - o.a;
-    const minShift = -(o.a - (S.mounts.find((m) => m.cid === ly.scene)?.start || 0));       // never start before the scene does
-    shift = Math.max(minShift, +shift.toFixed(4));
+    const m = S.mounts.find((x) => x.cid === ly.scene), m0 = m?.start || 0;
+    const minShift = -(o.a - m0);                                                            // never start before the scene does,
+    const maxShift = m && !m.root && m.dur > 0 ? Math.max(minShift, m0 + m.dur - 0.1 - o.a) : Infinity;   // nor after it ends (it would never play)
+    shift = clamp(+shift.toFixed(4), minShift, maxShift);
     S.overrides.timing ||= {}; S.overrides.duration ||= {};
     if (Math.abs(shift) < 1e-4) delete S.overrides.timing[ly.key]; else S.overrides.timing[ly.key] = shift;
     if (len != null) { len = Math.max(0.1, +(+len).toFixed(4)); if (Math.abs(len - len0) < 1e-3) delete S.overrides.duration[ly.key]; else S.overrides.duration[ly.key] = len; }
@@ -1283,6 +1291,16 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   // ---- gestures on the frame: click to select (Alt-click: the next one under it), drag to move, handles to resize and rotate
   const seenEl = (el) => { for (let n = el; n && n !== stage; n = n.parentElement) { const cs = getComputedStyle(n); if (cs.visibility === "hidden" || cs.display === "none" || +cs.opacity < 0.05) return false; } return true; };
   /** Every element with an id under a point, topmost first, in the current scene. */
+  /** Is this element see-through at the point: no fill, no text of its own, not media, and the point inside its border? (A
+   *  decorative frame or an empty box over the picture: what's under it is what the person means.) */
+  function hollowAt(el, cx, cy) {
+    if (/^(IMG|VIDEO|CANVAS|SVG|svg|PICTURE|IFRAME)$/.test(el.tagName) || el instanceof SVGElement) return false;
+    const cs = getComputedStyle(el);
+    if (cs.backgroundImage !== "none" || !/rgba\(.*,\s*0\)$|transparent/.test(cs.backgroundColor)) return false;
+    if ([...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim())) return false;
+    const r = el.getBoundingClientRect(), bl = parseFloat(cs.borderLeftWidth) || 0, br = parseFloat(cs.borderRightWidth) || 0, bt = parseFloat(cs.borderTopWidth) || 0, bb = parseFloat(cs.borderBottomWidth) || 0;
+    return cx > r.left + bl && cx < r.right - br && cy > r.top + bt && cy < r.bottom - bb;
+  }
   function hostsAt(cx, cy, { all = false } = {}) {
     const cur = sceneAt(S.cur), out = [];
     for (const hit of document.elementsFromPoint(cx, cy)) {
@@ -1294,7 +1312,9 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         if (!all) break;
       }
     }
-    return out;
+    // see-through elements go last (a border overlay covers the whole picture, but nobody means it when clicking a face)
+    const solid = out.filter((n) => !hollowAt(n, cx, cy));
+    return solid.length ? [...solid, ...out.filter((n) => !solid.includes(n))] : out;
   }
   /** Is a point (screen) inside the selection's rotated box? */
   function inSel(px, py) {
@@ -1781,7 +1801,9 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (!S.canComment) return toast({ icon: "i-lock", title: "You can watch, but not comment yet", text: S.cantWhy || "Sign in to comment." });
     if (S.playing) pause();
     if (S.full) exitFull();
-    S.draft = { t: +S.cur.toFixed(3), format: S.fmt.id, scene: (sceneAt(S.cur) || {}).cid, x: px == null ? null : Math.round(px), y: py == null ? null : Math.round(py), target: target || null };
+    S.draft = { t: +S.cur.toFixed(3), format: S.fmt.id, scene: (sceneAt(S.cur) || {}).cid, x: px == null ? null : Math.round(px), y: py == null ? null : Math.round(py), target: target || null,
+      ...(px != null && target && (S.draftUnder || []).length ? { under: S.draftUnder } : {}) };
+    S.draftUnder = null;
     const nextN = nextNum(), lk = audioTarget({ target }), lane = lk && S.lanes.find((l) => l.key === lk);
     const tName = lane ? `the sound · ${lane.name}` : target ? `on ${nameOf(target)}` : "";
     $("scrubline-compose-where").innerHTML = `<span class="sl-pinbadge">${nextN}</span>${esc(fmtT(S.draft.t))} · ${esc(sceneName(S.draft.scene))}${tName ? " · " + esc(tName) : ""}${target && !lane ? ` <code class="c-3">${esc(target)}</code>` : ""}`;
@@ -1809,15 +1831,17 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   function setCommenting(on) {
     if (on && !S.canComment) { openCompose(); return; }
     S.commenting = on; frame.classList.toggle("is-commenting", on); $("scrubline-comment-mode").setAttribute("aria-pressed", on);
-    let hint = frame.querySelector(".sl-frame__hint");
-    if (on && !hint) { hint = document.createElement("span"); hint.className = "sl-frame__hint"; hint.innerHTML = `${icon("i-pin")}Click where something should change · <span class="sl-kbd scrubline-kbd-hint">Esc</span> to stop`; frame.appendChild(hint); }
-    if (!on && hint) hint.remove();
+    // the hint sits under the view bar, outside the picture, so it's whole in any aspect ratio (Preview has its own pin button)
+    let hint = $("scrubline-cmhint");
+    if (!hint) { hint = document.createElement("p"); hint.id = "scrubline-cmhint"; hint.className = "scrubline-cmhint"; hint.setAttribute("role", "status"); hint.hidden = true; $("scrubline-view").querySelector(".sl-viewbar").after(hint); }
+    hint.innerHTML = on ? `${icon("i-pin")}<span>Click where something should change · <span class="sl-kbd">Esc</span> to stop</span>` : "";
+    hint.hidden = !on || !!S.full;
     if (S.full) renderFull();
   }
   function renderPins() {
     const box = $("scrubline-pins"); if (!box || !S.fmt || FRAME_MODE) return;
     const near = Math.max(0.35, beatLen());
-    let h = fmtComments().filter((c) => c.x != null && Math.abs(c.t - S.cur) <= near).map((c) => {
+    let h = fmtComments().filter((c) => c.x != null && Math.abs(c.t - S.cur) <= near && (statusOf(c) !== "resolved" || S.selComment === c.id)).map((c) => {
       const s = statusOf(c), cls = (s === "resolved" ? " sl-pin--resolved" : s === "fixed" || s === "asked" ? " sl-pin--claude" : "") + (S.selComment === c.id ? " sl-pin--selected" : "");
       return `<button type="button" class="sl-pin${cls}" data-cid="${esc(c.id)}" style="left:${c.x * S.k}px;top:${c.y * S.k}px" aria-label="Comment ${nOf(c)}, ${esc(ST[s][2].toLowerCase())}, ${fmtT(c.t)}" title="${esc(c.text)}">${nOf(c)}</button>`;
     }).join("");
@@ -1865,9 +1889,13 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     const list = visibleComments();
     h += `<ol>` + list.map((c) => {
       const s = statusOf(c), st = ST[s], sel = S.selComment === c.id;
-      const replies = (c.replies || []).map((r) => { const cl = isClaude(r.author);
-        return `<div class="sl-msg${cl ? " sl-msg--claude" : ""}"><span class="sl-av ${cl ? "sl-av--claude" : avCls(r.author)}">${cl ? "" : esc(initials(r.author))}</span><div class="sl-msg__meta"><b>${esc(cl ? "Claude" : who(r.author))}</b> <time datetime="${esc(r.at)}">${esc(ago(r.at))}</time></div><p class="sl-msg__body">${esc(r.text)}</p>
-          ${Array.isArray(r.change) && r.change.length ? `<div class="sl-msg__change"><span class="sl-eyebrow">What changed</span>${r.change.map((y) => `<span>${esc(y)}</span>`).join("")}</div>` : ""}</div>`; }).join("");
+      // Undo on the newest agent replies of a Fixed comment: the newest takes back its change, the one before goes back 2
+      const undoable = s === "fixed" && S.canEdit && !HOSTED() ? ((S.undo || {})[c.id] || []) : [];
+      const agentIx = (c.replies || []).map((r, i) => (isClaude(r.author) ? i : -1)).filter((i) => i >= 0).reverse();
+      const replies = (c.replies || []).map((r, ri) => { const cl = isClaude(r.author), step = agentIx.indexOf(ri) + 1;
+        const ub = step > 0 && step <= undoable.length ? `<div class="sl-msg__undo"><button class="sl-btn sl-btn--sm sl-btn--quiet" type="button" data-undo="${esc(c.id)}" data-steps="${step}" title="${esc("Takes back: " + undoable.slice(0, step).map((u) => u.label).join("; "))}">${icon("i-reset")}${step === 1 ? "Undo this change" : `Undo last ${step} changes`}</button></div>` : "";
+        return `<div class="sl-msg${cl ? " sl-msg--claude" : ""}"><span class="sl-av ${cl ? "sl-av--claude" : avCls(r.author)}">${cl ? "" : esc(initials(r.author))}</span><div class="sl-msg__meta"><b>${esc(cl ? (/codex/i.test(r.author) ? "Codex" : "Claude") : who(r.author))}</b> <time datetime="${esc(r.at)}">${esc(ago(r.at))}</time></div><p class="sl-msg__body">${esc(r.text)}</p>
+          ${Array.isArray(r.change) && r.change.length ? `<div class="sl-msg__change"><span class="sl-eyebrow">What changed</span>${r.change.map((y) => `<span>${esc(y)}</span>`).join("")}</div>` : ""}${ub}</div>`; }).join("");
       const acts = (sel || s === "fixed" || s === "asked" || s === "resolved") && S.canComment;
       const canCmp = (s === "fixed" || s === "resolved") && compareAvailable() && !!beforeFor(c);
       return `<li class="sl-thread${s === "resolved" ? " is-resolved" : ""}${sel ? " is-selected" : ""}" data-thread="${esc(c.id)}">
@@ -1884,7 +1912,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     const others = S.comments.length - mine.length;
     if (others) h += `<p class="t-caption c-3 scrubline-more">${others} more on other formats.</p>`;
     const box = $("scrubline-com"); box.innerHTML = h;
-    box.querySelectorAll("[data-filter]").forEach((b) => b.addEventListener("click", () => { S.filter = b.dataset.filter; store.set("filter." + S.project.name, S.filter); renderComments(); }));
+    box.querySelectorAll("[data-filter]").forEach((b) => b.addEventListener("click", () => { S.filter = b.dataset.filter; store.set("filter." + S.project.name, S.filter); renderComments(); renderTimeline(); }));
     $("scrubline-mine").addEventListener("click", () => { S.mine = !S.mine; renderComments(); });
     $("scrubline-scenef").addEventListener("change", (e) => { S.sceneFilter = e.target.value; renderComments(); });
     const cl = $("scrubline-copylink"); if (cl) cl.addEventListener("click", copyLink);
@@ -1894,11 +1922,27 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     box.querySelectorAll("[data-reply]").forEach((b) => b.addEventListener("click", () => { S.replying = b.dataset.reply; renderComments(); $("scrubline-reply-text")?.focus(); }));
     box.querySelectorAll("[data-reply-cancel]").forEach((b) => b.addEventListener("click", () => { S.replying = null; renderComments(); }));
     box.querySelectorAll("[data-reply-send]").forEach((b) => b.addEventListener("click", () => sendReply(b.dataset.replySend)));
+    box.querySelectorAll("[data-undo]").forEach((b) => b.addEventListener("click", () => undoFix(b.dataset.undo, +b.dataset.steps)));
     const rt = $("scrubline-reply-text"); if (rt) rt.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) sendReply(S.replying); if (e.key === "Escape") { S.replying = null; renderComments(); } });
     box.querySelectorAll("[data-compare]").forEach((b) => b.addEventListener("click", () => { const c = S.comments.find((y) => y.id === b.dataset.compare), bf = beforeFor(c); if (c && bf) { openThread(c);
       const rep = (c.replies || []).filter((r) => isClaude(r.author)).at(-1), ch = rep && Array.isArray(rep.change) ? rep.change.filter((x) => typeof x === "string") : [];
       startCompare(bf.ref, bf.label, { context: `${isClaude(c.author) ? "Claude" : c.author || "A"}’s comment #${nOf(c)} was on this`, change: ch.join("; ") }); } }));
     if (S.full) renderFull();
+  }
+  /** What Claude changed per comment that the studio can take back (local studio: /api/undo, src/undo.mjs). */
+  async function loadUndo() {
+    if (STATIC || HOSTED() || FRAME_MODE) return;
+    try { S.undo = await api("undo"); } catch { S.undo = {}; }
+    renderComments();
+  }
+  async function undoFix(id, steps) {
+    const c = S.comments.find((y) => y.id === id), list = ((S.undo || {})[id] || []).slice(0, steps); if (!c || !list.length) return;
+    if (!confirm(`Undo ${steps === 1 ? "Claude’s last change" : `Claude’s last ${steps} changes`} on #${nOf(c)}?\n\n${list.map((u) => "· " + u.label).join("\n")}\n\nThe files go back to how they were before, and the comment reopens.`)) return;
+    let r;
+    try { r = await api("comments/" + id + "/undo", { method: "POST", body: JSON.stringify({ steps }) }); }
+    catch (e) { return toast({ icon: "i-alert", title: "Couldn’t undo", text: String(e.message || e), ms: 12000 }); }
+    S.comments = await api("comments"); await loadUndo(); renderTimeline(); renderPins();
+    toast({ icon: "i-reset", title: `Undid ${plural(r.undone.length, "change")} on #${nOf(c)}`, text: "The comment is open again" + (r.commit ? `, and the undo is saved as a version (${r.commit}).` : ".") });
   }
   async function sendReply(id) {
     const t = $("scrubline-reply-text"), text = t && t.value.trim(); if (!text) return;
@@ -1908,6 +1952,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   async function setStatus(id, status, { quiet } = {}) {
     const c = S.comments.find((y) => y.id === id), prev = c && c.status;
     try { await api("comments/" + id, { method: "PATCH", body: JSON.stringify({ status }) }); } catch (e) { toast({ icon: "i-alert", title: "Not saved", text: e.message }); return; }
+    if (status === "resolved" && S.selComment === id) S.selComment = null;  // done with it: its pin leaves the frame (click it in the list to see it again)
     S.comments = await api("comments"); renderComments(); renderTimeline(); renderPins();
     if (!quiet && c && status === "resolved") toast({ icon: "i-check", color: "var(--sl-status-resolved)", title: `Marked #${nOf(c)} resolved`, text: "It moves to Resolved. Reopen any time.", action: "Undo", ms: 10000, onAction: () => setStatus(id, prev === "resolved" ? "open" : prev, { quiet: true }) });
   }
@@ -2015,7 +2060,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   function renderBar() {
     const rs = rounds(S.git), cur = rs.at(-1);
     const btn = $("scrubline-round"); btn.hidden = !S.git; $("scrubline-round-sep").hidden = !S.git;
-    $("scrubline-details-btn").hidden = !S.git; $("scrubline-tab-versions").hidden = !S.git;
+    $("scrubline-details-btn").hidden = !S.git; $("scrubline-tab-versions").hidden = !S.git && !S.versionsOff;
     if (!S.git) return;
     btn.innerHTML = `Review round ${cur ? cur.n : 1}${icon("i-down")}`;
     $("scrubline-round-menu").innerHTML = rs.slice().reverse().map((r) => `<button type="button" role="menuitem" data-round="${r.n}"${r === cur ? ' aria-current="true"' : ""}><span>${esc(r.name)}${r === cur ? " · now" : ""}</span><span class="t-caption">${esc(r.at ? ago(r.at) : "")}</span><span class="t-caption">${esc(r.what)}</span></button>`).join("")
@@ -2087,6 +2132,16 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     const sh = $("scrubline-ashow"); if (sh) sh.addEventListener("click", () => selectLayer(sh.dataset.key));
   }
   function renderVersions(box) {
+    if (!S.git) {                                                            // no version history: why, and the prompt that turns it on
+      const empty = S.versionsOff === "no-commits", broken = S.versionsOff === "broken";
+      const prompt = broken ? "" : `Turn on version history for the Scrubline project “${S.project.name}”: ${empty ? "make its first commit" : "git init and make its first commit"} on its scrubline branch.`;
+      box.innerHTML = `<div class="sl-section scrubline-novers"><p class="t-title-m">No version history</p>
+        <p class="t-body-s c-2">${empty ? "This project’s git repository has no commits yet." : broken ? "This project has a .git folder that git can’t read." : "This project isn’t in a git repository."} Scrubline saves each version as a commit on its own <code>scrubline/</code> branch, so until then there’s no list of versions, no before / after, and no export from the studio. Comments, studio edits and Claude’s fixes still work, and you can undo a fix from its comment.</p>
+        ${prompt ? `<p class="t-body-s c-2">To turn it on, ask Claude:</p><label class="vh" for="scrubline-vprompt">Prompt for Claude</label><textarea id="scrubline-vprompt" readonly rows="5">${esc(prompt)}</textarea>
+        <div class="scrubline-row"><button class="sl-btn sl-btn--sm sl-btn--primary" type="button" id="scrubline-vcopy">${icon("i-copy")}Copy</button><span class="t-caption c-2" id="scrubline-vcopied" role="status"></span></div>` : `<p class="t-body-s c-2">Fix that repository (or remove its .git folder), then ask Claude to open the studio again.</p>`}</div>`;
+      $("scrubline-vcopy")?.addEventListener("click", async () => { const t = $("scrubline-vprompt"); try { await navigator.clipboard.writeText(t.value); $("scrubline-vcopied").textContent = "Copied. Paste it into Claude."; } catch { t.focus(); t.select(); $("scrubline-vcopied").textContent = "Press Ctrl+C (⌘C on a Mac) to copy it."; } });
+      return;
+    }
     const rs = rounds(S.git).slice().reverse(), cur = rs[0];
     if (S.openRound == null && cur) S.openRound = cur.n;
     const prevOf = (r) => rs.find((y) => y.n === r.n - 1 && y.cp);
@@ -2113,7 +2168,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (!g) return;
     const prevHead = S.git && S.git.head && S.git.head.sha;
     S.git = g;
-    if (!prevHead || (g.head && g.head.sha !== prevHead)) schedulePreload();  // a new version: the recent ones shift
+    if (!prevHead || (g.head && g.head.sha !== prevHead)) { schedulePreload(); if (prevHead) loadUndo(); }   // a new version: the recent ones shift
     const claudeC = (g.commits || []).find(byClaude); if (claudeC && (!S.lastClaude || claudeC.date > S.lastClaude)) S.lastClaude = claudeC.date;
     if (S.liveState === "on") setLive("on");
     renderBar(); renderComments(); if (S.leftTab === "versions") renderLeft(); syncCompareBtn();
@@ -2307,7 +2362,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     el.innerHTML = `<div class="scrubline-full-top"><b class="t-body-s-strong">${esc($("scrubline-project").textContent)}</b><span class="t-caption">${cr && S.git ? "Review round " + cr.n + " · " : ""}Preview</span><button class="sl-btn sl-btn--sm" type="button" id="scrubline-full-exit">${icon("i-x")}Exit preview <span class="sl-kbd scrubline-kbd-bare">Esc</span></button></div>
       <div class="scrubline-full-bot">${bubble}<div class="scrubline-full-panel">
         <div class="scrubline-mini" id="scrubline-mini" aria-label="Timeline"><div class="scrubline-mini-sc">${S.mounts.filter((m) => !m.root || S.mounts.length === 1).map((m) => `<span data-cid="${esc(m.cid)}" style="flex:${m.dur}"${m === sceneAt(S.cur) ? ' class="is-current"' : ""}></span>`).join("")}</div>
-          <div class="scrubline-mini-done" style="width:${pct(S.cur)}"></div>${cm.filter((c) => !audioTarget(c)).map((c) => `<button class="sl-tlmark${c.status === "resolved" ? " sl-tlmark--resolved" : ""}" type="button" data-fcid="${esc(c.id)}" style="left:${pct(c.t)}" aria-label="Note ${nOf(c)} at ${esc(where(c))}">${nOf(c)}</button>`).join("")}<span class="sl-playhead" style="left:${pct(S.cur)}"></span></div>
+          <div class="scrubline-mini-done" style="width:${pct(S.cur)}"></div>${cm.filter((c) => !audioTarget(c) && markShown(c)).map((c) => `<button class="sl-tlmark${c.status === "resolved" ? " sl-tlmark--resolved" : ""}" type="button" data-fcid="${esc(c.id)}" style="left:${pct(c.t)}" aria-label="Note ${nOf(c)} at ${esc(where(c))}">${nOf(c)}</button>`).join("")}<span class="sl-playhead" style="left:${pct(S.cur)}"></span></div>
         <div class="scrubline-full-row"><button class="sl-btn sl-btn--quiet sl-btn--icon sl-btn--sm" type="button" id="scrubline-full-fb" aria-label="Back one frame">${icon("i-frame-back")}</button><button class="sl-btn sl-btn--primary sl-play" type="button" id="scrubline-full-play" aria-label="${S.playing ? "Pause" : "Play"} (Space)">${icon(S.playing ? "i-pause" : "i-play", "")}</button><button class="sl-btn sl-btn--quiet sl-btn--icon sl-btn--sm" type="button" id="scrubline-full-ff" aria-label="Forward one frame">${icon("i-frame-fwd")}</button>
           <span class="t-mono" id="scrubline-full-tc">${fmtTC(S.cur)}</span><span class="t-mono c-3">/ ${fmtTC(d)}</span>
           ${S.canComment ? `<form class="scrubline-full-form" id="scrubline-full-form"><label class="vh" for="scrubline-full-note">Add a note</label><input id="scrubline-full-note" class="sl-input" autocomplete="off" value="${esc(draftVal)}" placeholder="${S.draftPin ? "Pinned. What should change here?" : `Add a note at ${fmtT(S.cur)}…`}">
@@ -2396,7 +2451,17 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     xpanel ||= window.ScrublineExportPanel.create(document.body, {
       engine: "local",
       async state({ sha }) {
-        const r = await api("exports"), head = r.head, at = sha || head;
+        let r = null, err = "";
+        try { r = await api("exports"); } catch (e) { err = String(e.message || e); }
+        const head = r ? r.head : null, at = sha || head;
+        // no saved version (no git, or no commit yet), or no export engine here: the studio can't render, so it hands over the prompt
+        const why = !S.git || !head ? (S.versionsOff === "no-commits" ? "No saved versions yet: the project’s repository has no commits, and exports render a committed version." : "No saved versions yet: this project isn’t in a git repository, and exports render a committed version.")
+          : !r ? `This studio can’t render here: ${err || "the export engine didn’t start"}.` : "";
+        const formats = r ? r.formats : (S.project.formats || []).map((f) => ({ id: f.id, width: f.width, height: f.height, duration: f.duration }));
+        if (why) return { formats, exports: r ? r.exports : [], canStart: false, why, pending: null, estimate: () => "", version: { sha: null, short: "", label: "The project as it is now" },
+          chat: { first: true, prompts: (fmt) => { const t = `Export the Scrubline project “${S.project.name}” to MP4 (${fmt === "all" || !fmt ? "all formats" : "the " + fmt + " format"}) with the studio edits baked in.`;
+            return [{ id: "claude", label: "Claude Code", text: t, how: "Claude runs scrubline_export: it renders the video with the studio edits baked in, and gives you the file and a download link.", setup: "Paste it into the Claude Code session that opened this studio." },
+                    { id: "codex", label: "Codex", text: t, how: "Codex runs scrubline_export with the Scrubline plugin.", setup: "Paste it into the Codex session that opened this studio." }]; } } };
         const c = S.git && (S.git.commits || []).find((x) => x.sha === at);
         return { formats: r.formats, exports: r.exports, canStart: true, pending: !sha || sha === head ? { kind: "uncommitted", n: r.uncommitted } : null,
           estimate: (d, n) => `About ${xmmss(n * (d * 2.6 + 8))} on this computer.`, version: { sha: at, short: at ? at.slice(0, 7) : "working", label: v.label || (at === head ? "The latest version" : "This version"), subject: c ? c.subject : "" } };
@@ -2428,7 +2493,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (fresh && S.saveState !== "saving" && stable(fresh) !== stable(S.overrides)) { S.overrides = fresh; hist.top = JSON.stringify(fresh); applyScenes(); applyOverrides(); applyTiming(); renderInspector(); renderTimeline(); repaintAll(); }
     if (f.some((p) => p.endsWith(".scrubline/comments.json"))) {
       const before = new Map(S.comments.map((c) => [c.id, c]));
-      S.comments = await api("comments"); renderComments(); renderTimeline(); renderPins();
+      S.comments = await api("comments"); renderComments(); renderTimeline(); renderPins(); loadUndo();
       const nowFixed = S.comments.filter((c) => c.status === "fixed" && before.get(c.id) && before.get(c.id).status !== "fixed");
       if (nowFixed.length === 1) { const c = nowFixed[0]; toast({ icon: "i-claude", color: "var(--sl-status-claude)", title: `Claude fixed #${nOf(c)}`, text: ((c.replies || []).at(-1) || {}).text || "", action: "Show", ms: 10000, onAction: () => openThread(c) }); }
       else if (nowFixed.length > 1) toast({ icon: "i-claude", color: "var(--sl-status-claude)", title: `Claude fixed ${nowFixed.length} comments`, text: "Check each one, then resolve it.", action: "Show", onAction: () => { S.filter = "fixed"; renderComments(); showTab("com"); } });
@@ -2568,6 +2633,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       const hosts = hostsAt(e.clientX, e.clientY, { all: e.altKey }), host = hosts[0];
       const target = host ? (host.tagName === "CANVAS" ? "3D device" : host.id) : null;
       if (S.commenting) {
+        S.draftUnder = hostsAt(e.clientX, e.clientY, { all: true }).map((n) => n.id).filter((id) => id && id !== target).slice(0, 5);   // the rest stacked there, for Claude
         if (S.full) { S.draftPin = { x: px, y: py, target }; setCommenting(false); renderPins(); renderFull(); const n = $("scrubline-full-note"); if (n) n.focus(); return; }
         setCommenting(false); return openCompose(px, py, target);
       }
@@ -2598,7 +2664,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     };
     const snapT = (t, free) => { if (free || !S.snap) return Math.round(t * FPS) / FPS; const q = beatLen() / 4, b0 = S.beats.length ? S.beats[0] : 0; return b0 + Math.round((t - b0) / q) * q; };
     tracks.addEventListener("pointerdown", (e) => {
-      if (e.target.closest("[data-sdel], [data-srestore], [data-restore-bar]")) return;    // buttons on the track: their click does it
+      if (e.target.closest("[data-sdel], [data-srestore], [data-restore-bar], [data-untime-bar]")) return;    // buttons on the track: their click does it
       const sh = e.target.closest("[data-sh]");
       if (sh && S.canEdit) {                                                  // a scene's right edge: lengthen or shorten it
         const m = S.mounts.find((y) => y.cid === sh.dataset.sh); if (!m) return;
@@ -2705,7 +2771,9 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         $("scrubline-rows").addEventListener("click", (e) => {
       const sd = e.target.closest("[data-sdel]"); if (sd) { e.stopPropagation(); return deleteScene(sd.dataset.sdel); }
       const sr = e.target.closest("[data-srestore]"); if (sr) { e.stopPropagation(); return setScenes({ [sr.dataset.srestore]: { removed: false } }); }
-      const rb = e.target.closest("[data-restore-bar]"); if (rb) { e.stopPropagation(); return setHidden([rb.dataset.restoreBar], false); } const r = e.target.closest("[data-retry-lane]"); if (r) { const l = S.lanes.find((y) => y.key === r.dataset.retryLane); if (l) { ss.del("scrubline.peaks." + l.path); loadPeaks(l); } } });
+      const rb = e.target.closest("[data-restore-bar]"); if (rb) { e.stopPropagation(); return setHidden([rb.dataset.restoreBar], false); }
+      const ub = e.target.closest("[data-untime-bar]"); if (ub) { e.stopPropagation(); const ly = allLayers().find((l) => l.key === ub.dataset.untimeBar);
+        if (ly) { setTiming(ly, 0, (S.overrides.duration || {})[ly.key] ?? null); saveOverrides(); renderInspector(); } return; } const r = e.target.closest("[data-retry-lane]"); if (r) { const l = S.lanes.find((y) => y.key === r.dataset.retryLane); if (l) { ss.del("scrubline.peaks." + l.path); loadPeaks(l); } } });
     new ResizeObserver(() => renderTimeline()).observe(tracks);
     ["mousemove", "pointerdown", "keydown"].forEach((ev) => document.addEventListener(ev, () => { if (S.full) wake(); }, { passive: true }));
     let nudgeGroup = null;

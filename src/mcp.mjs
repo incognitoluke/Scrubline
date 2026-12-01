@@ -22,6 +22,7 @@ import { createServer } from "./mcp-stdio.mjs";
 import { createStudio, findProjects, isProject } from "./studio.mjs";
 import * as G from "./git.mjs";
 import { setEdit } from "./merge-core.js";
+import { snapshotBefore, snapshotAfter, snapshotDrop } from "./undo.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VERSION = JSON.parse(fs.readFileSync(path.join(HERE, "..", "package.json"), "utf8")).version;
@@ -35,16 +36,16 @@ let S = null;   // { studio?, origin, token, url, repo, project, branch, base, m
 // its link never changes within a Claude session. A studio in the same repository on another branch is closed, since the
 // branch switch changed its files under it (its tab says the studio was closed).
 const STUDIOS = new Map();   // project -> { studio, project, repo, base, branch, token, port }
-async function studioFor({ project, repo, base, branch }) {
+async function studioFor({ project, repo, base, branch, versionsOff = null }) {
   const closed = [];
   for (const x of [...STUDIOS.values()]) if (x.project !== project && repo && x.repo === repo && x.branch !== branch) {
     await x.studio.close("replaced"); STUDIOS.delete(x.project); RETIRED.set(x.project, x); closed.push({ project: x.project, studio_link: x.studio.url, was_on: x.branch });
   }
   const had = STUDIOS.get(project) || RETIRED.get(project);
-  if (had && STUDIOS.has(project) && had.repo === repo && had.base === base) { had.branch = branch; return { studio: had.studio, reused: true, closed }; }
+  if (had && STUDIOS.has(project) && had.repo === repo && had.base === base && had.versionsOff === versionsOff) { had.branch = branch; return { studio: had.studio, reused: true, closed }; }
   if (had && STUDIOS.has(project)) await had.studio.close("restarted");
-  const studio = await createStudio({ project, repo, base, token: had?.token, port: had?.port || +(process.env.SCRUBLINE_PORT || 4317), log: (m) => process.stderr.write(m + "\n") });
-  STUDIOS.set(project, { studio, project, repo, base, branch, token: studio.token, port: studio.port }); RETIRED.delete(project);
+  const studio = await createStudio({ project, repo, base, versionsOff, gitLock, token: had?.token, port: had?.port || +(process.env.SCRUBLINE_PORT || 4317), log: (m) => process.stderr.write(m + "\n") });
+  STUDIOS.set(project, { studio, project, repo, base, branch, versionsOff, token: studio.token, port: studio.port }); RETIRED.delete(project);
   return { studio, reused: false, closed };
 }
 const RETIRED = new Map();   // closed studios' secrets and ports, so reopening the project gives the same link back
@@ -53,10 +54,12 @@ const DEFAULT_MODE = /^(github|local)$/.test(process.env.SCRUBLINE_MODE || "") ?
 const STUDIO_URL = (process.env.SCRUBLINE_STUDIO_URL || "https://scrubline.video/").replace(/\/?$/, "/");
 const MERGE_DRIVER = path.join(HERE, "merge-json.mjs");
 const GH = () => S?.mode === "github";
-const COMMENTS_FILE = () => path.relative(S.repo, path.join(S.project, ".scrubline", "comments.json")).split(path.sep).join("/");
-const OVERRIDES_FILE = () => path.relative(S.repo, path.join(S.project, "overrides.json")).split(path.sep).join("/");
+// a project file as a path in the repo (null without a repository: nothing is committed then)
+const inRepo = (...p) => (S?.repo ? path.relative(S.repo, path.join(S.project, ...p)).split(path.sep).join("/") : null);
+const COMMENTS_FILE = () => inRepo(".scrubline", "comments.json");
+const OVERRIDES_FILE = () => inRepo("overrides.json");
 const WORK_RULE_SHORT = "Commit each unit the moment it's done (scrubline_unit_done), pushed at once in github mode; never hold finished work for a final checkpoint.";
-const WORK_FILE = () => path.relative(S.repo, path.join(S.project, ".scrubline", "work.json")).split(path.sep).join("/");
+const WORK_FILE = () => inRepo(".scrubline", "work.json");
 
 // ---- git writes: one at a time. Parallel subagents share one working tree and one index, so every sync, commit and
 // push in this server goes through this queue (no index.lock races, no commit picking up another unit's files).
@@ -89,7 +92,7 @@ async function syncIn(force = false) {
 }
 /** GitHub mode: commit one Scrubline file and push it, so the hosted studio shows it on its next poll. */
 async function publish(file, message) {
-  if (!GH()) return null;
+  if (!GH() || !file) return null;
   const c = await gitLock(() => G.commitPaths(S.repo, [file], message));
   if (c) await requestPush();
   return c;
@@ -129,6 +132,29 @@ async function roundsReport(s, { fetch = false } = {}) {
   const open = others.filter((r) => r.status === "open").map((r) => ({ branch: r.name, last_change: r.last.date, last_commit: r.last.subject, by: r.last.author, ahead_of_base: r.ahead }));
   return { this: s.branch, other_open: open, finished_or_old: others.length - open.length,
     ...(open.length ? { note: `Other open review rounds for this project exist; reviewers' comments may be on ${open.map((r) => r.branch).join(", ")}. Say so to the user; resume one only if they ask (scrubline_open with branch).` } : {}) };
+}
+/** scrubline_open, when the project has no version history: why, what still works, and the one step that turns it on. */
+function versionsNote(kind, why) {
+  return {
+    available: false,
+    why: kind === "no-commits" ? "The project's git repository has no commits yet." : kind === "broken" ? `git can't use the project's repository: ${why}.` : "The project isn't in a git repository.",
+    without_versions: "The studio, comments, studio edits, replies and work units still work (each unit keeps an undo snapshot), but there's no Versions history, no before/after, and no export from the studio.",
+    ...(kind === "broken" ? { fix: "Fix that repository (or remove its .git folder), then call scrubline_open again." }
+      : { ask_the_user: `Ask the user whether to turn on version history: ${kind === "no-commits" ? "Scrubline commits the project's folder as the first version" : "Scrubline runs `git init` in the project folder and commits it as the first version"}, on its own scrubline/<project> branch. If they agree, call scrubline_open again with init_git: true.` }),
+  };
+}
+/** The checks the method asks for after each fix: is each one ready here, and if not, what it needs. Nothing is installed. */
+async function toolChecks(proj, root) {
+  const out = {};
+  if (findPlaywright()) out.frame_preview = "ready (scrubline_frame)";
+  else if (process.env.SCRUBLINE_NO_INSTALL === "1") out.frame_preview = `unavailable: Playwright isn't installed and SCRUBLINE_NO_INSTALL=1. Run \`npm i playwright@${PW_VERSION}\` in ${path.join(HERE, "..")} to turn scrubline_frame on.`;
+  else { out.frame_preview = `Playwright isn't installed yet: Scrubline is installing it in ${RUNTIME} now (once, needs network), so scrubline_frame is ready in a minute or two. If that fails, scrubline_frame says why.`; loadPlaywright().catch(() => {}); }
+  const bin = process.platform === "win32" ? "hyperframes.cmd" : "hyperframes";
+  const local = [proj, root].filter(Boolean).some((d) => fs.existsSync(path.join(d, "node_modules", ".bin", bin)));
+  const onPath = !local && (process.env.PATH || "").split(path.delimiter).some((d) => d && fs.existsSync(path.join(d, bin)));
+  out.lint = local || onPath ? "ready (`npx hyperframes lint` in the project)"
+    : "the hyperframes CLI isn't installed: `npx hyperframes lint` downloads it the first time (needs network; `npx --no-install` fails). To install it once: `npm i -D hyperframes` in the project. If neither works, say in each reply that the fix wasn't linted.";
+  return out;
 }
 function summary(g) {
   if (!g) return null;
@@ -170,8 +196,9 @@ server.tool("scrubline_open", {
     branch: { type: "string", description: "Branch for this session's changes; it must start with scrubline/. Default: scrubline/<project name> (resumed if it exists). Pass another only when the user asks: an existing round they name, or, for a new round, scrubline/<project>-<short purpose> (e.g. scrubline/launch-film-client-cut), else scrubline/<project>-<YYYY-MM-DD>; never -2, -3." },
     mode: { type: "string", enum: ["local", "github"], description: `local = a localhost studio on this computer; github = the hosted studio, backed by the branch on GitHub. Default here: ${DEFAULT_MODE}${CLOUD ? " (this is a cloud session)" : ""}.` },
     open_browser: { type: "boolean", description: "Also open the link in the user's browser (default true; never in github mode)." },
+    init_git: { type: "boolean", description: "Turn on version history for a project with none: `git init` in the project folder if it isn't in a repository, then commit the project's folder as its first version on the session branch. Only when the user agreed (scrubline_open says when it's needed, under versions)." },
   },
-}, async ({ repo, project, branch, mode = DEFAULT_MODE, open_browser = true }) => {
+}, async ({ repo, project, branch, mode = DEFAULT_MODE, open_browser = true, init_git = false }) => {
   if (mode !== "local" && mode !== "github") throw new Error(`mode must be "local" or "github"`);
   if (branch != null) G.checkSessionBranch(branch);                          // only scrubline/* (the rest of the repo is off limits)
   // 1. the repository
@@ -215,23 +242,38 @@ server.tool("scrubline_open", {
     }
   }
   if (!isProject(proj)) throw new Error(`${proj} is not a Hyperframes project (no index.html with data-composition-id="main").`);
+  // the project's own repository: a project folder can have its own .git inside a folder that has none
+  if (!root) root = await G.repoRoot(proj);
+  let firstVersion = null;
+  if (!gh && init_git && (!root || !(await G.hasCommits(root)))) {
+    const session = branch || "scrubline/" + G.slug(path.basename(proj));
+    const r = await G.initVersions(proj, session);
+    root = r.root; firstVersion = { initialized_git: r.initialized, commit: r.commit ? `${r.commit.short} ${r.commit.subject}` : null };
+  }
+  const noCommits = !!root && !(await G.hasCommits(root));
 
   // 3. the branch: always a scrubline/* branch (local or github mode)
   if (mode === "github") {
+    if (noCommits) throw new Error(`GitHub mode needs a repository with commits, and ${root} has none yet. Use mode "local" (with init_git: true, if the user agrees, to make the first version), or push the project to GitHub first.`);
     if (!root) throw new Error(`GitHub mode needs a git repository with a GitHub remote, and ${proj} isn't in one. Use mode "local", or push the project to GitHub first.`);
     remote = G.parseGitHub(await G.git(root, ["config", "--get", "remote.origin.url"], { allowFail: true }));
     if (!remote) throw new Error(`GitHub mode needs the repo's origin to be on GitHub (${root} has ${(await G.git(root, ["config", "--get", "remote.origin.url"], { allowFail: true })) || "no origin"}). Use mode "local".`);
   }
   roundPrefix ||= "scrubline/" + G.slug(path.basename(proj === root ? root : proj));
-  if (root && !br) br = await G.ensureBranch(root, branch || roundPrefix);
+  if (root && !br && !noCommits) br = await G.ensureBranch(root, branch || roundPrefix);
+  const why = !root ? await G.whyNoRepo(proj) : null;
+  if (noCommits) root = null;                                             // nothing to compare or export until the first commit (init_git)
   const scope = root ? path.relative(root, proj).split(path.sep).join("/") || "." : null;   // what Scrubline commits: the project's folder only
+  const versionsOff = root ? null : noCommits ? "no-commits" : why ? "broken" : "no-git";
 
   // 4. the studio: one per project, kept for the whole Claude session, so a link the user has open keeps working
-  const { studio, reused, closed } = await studioFor({ project: proj, repo: root, base: br?.base || null, branch: br?.branch || null });
+  const { studio, reused, closed } = await studioFor({ project: proj, repo: root, base: br?.base || null, branch: br?.branch || null, versionsOff });
   const others = [...STUDIOS.values()].filter((x) => x.studio !== studio).map((x) => ({ project: x.project, studio_link: x.studio.url }));
   S = { studio, origin: studio.origin, token: studio.token, url: studio.url, repo: root, project: proj, branch: br?.branch || null, base: br?.base || null, scope, roundPrefix };
   S.mode = mode;
+  S.versionsOff = versionsOff;
   const rounds = await roundsReport(S);
+  const checks = await toolChecks(proj, root);
   if (mode === "github") {
     await G.installMergeDriver(root, proj, MERGE_DRIVER);
     const inRepo = path.relative(root, proj).split(path.sep).join("/") || ".";
@@ -249,6 +291,7 @@ server.tool("scrubline_open", {
       project: proj, project_in_repo: inRepo,
       branch: { name: br.branch, from: br.base, created: br.created, pushed: true },
       git: summary(g),
+      checks,
       ...(rounds?.other_open.length ? { other_review_rounds: rounds } : {}),
       next: "Edit files in the project on this branch, then scrubline_checkpoint (it pushes in github mode): the hosted studio shows a commit once it's pushed, not before. " +
         "scrubline_comments reads the user's comments (it pulls them from GitHub first).",
@@ -268,8 +311,12 @@ server.tool("scrubline_open", {
     ...(closed.length ? { closed_studios: closed, closed_note: `Tell the user: the studio for ${closed.map((c) => path.basename(c.project)).join(", ")} was closed, because ${closed.length === 1 ? "it shares" : "they share"} this repository's working tree, which is now on ${br?.branch}. Its open tab says so; scrubline_open on it again gives it back (same link).` } : {}),
     repo: root, ...(cloned ? { cloned_to: root, note: "Edit the files under cloned_to (absolute paths). Only the project's folder is checked out there." } : {}),
     project: proj, project_in_repo: root ? path.relative(root, proj) || "." : null,
-    branch: br ? { name: br.branch, from: br.base, created: br.created } : "not a git repo: changes are live in the studio but there's no branch to sync",
+    branch: br ? { name: br.branch, from: br.base, created: br.created, ...(firstVersion ? { first_version: firstVersion } : {}) }
+      : S.versionsOff === "no-commits" ? "this repository has no commits yet: changes are live in the studio, but there are no versions until the first commit"
+      : S.versionsOff === "broken" ? `no usable git repository: ${why}` : "not a git repository: changes are live in the studio, but there are no versions",
     git: summary(g),
+    ...(S.versionsOff ? { versions: versionsNote(S.versionsOff, why) } : {}),
+    checks,
     ...(rounds?.other_open.length ? { other_review_rounds: rounds } : {}),
     next: "Edit files in the project on this branch (the studio reloads live). Then scrubline_comments to see what the user asked for, and scrubline_checkpoint to commit a round of changes.",
   });
@@ -295,7 +342,7 @@ server.tool("scrubline_checkpoint", {
 }, async ({ message, push, thumbnail = true }) => {
   push ??= GH();
   const s = need();
-  if (!s.repo) throw new Error(s.external ? "Checkpoints need a session started with scrubline_open." : "This project isn't in a git repo, so there's nothing to commit to.");
+  if (!s.repo) throw new Error(s.external ? "Checkpoints need a session started with scrubline_open." : s.versionsOff === "no-commits" ? "This project's repository has no commits yet, so there are no versions. Ask the user whether to make the first one, then scrubline_open with init_git: true." : "This project isn't in a git repo, so there's nothing to commit to. Ask the user whether to turn on version history, then scrubline_open with init_git: true.");
   const cur = await G.git(s.repo, ["branch", "--show-current"], { allowFail: true });
   if (s.branch && cur !== s.branch) throw new Error(`The working tree is on ${cur || "a detached HEAD"}, not the session branch ${s.branch}. Switch back (git switch ${s.branch}) or call scrubline_open again.`);
   await syncIn(true);
@@ -347,17 +394,20 @@ function sharedFileClash(units) {
 const unitView = (u) => ({ id: u.id, title: u.title, state: u.state, files: u.files, ...(u.comment_ids?.length ? { comment_ids: u.comment_ids } : {}), ...(u.after?.length ? { after: u.after } : {}), ...(u.commit ? { commit: u.commit } : {}), ...(u.reason ? { reason: u.reason } : {}) });
 /** Commit these project files (plus the plan, plus the comments if they changed) as one commit, then push in github mode. */
 async function commitUnitFiles(s, rels, message) {
+  if (!s.repo) return null;                                               // no repository: the unit's snapshot is its undo (src/undo.mjs)
   const paths = [...new Set([...rels.map((r) => repoPath(s, r)), WORK_FILE(), COMMENTS_FILE()])];
   return G.commitPaths(s.repo, paths, message);
 }
-const needRepo = () => { const s = need(); if (!s.repo || s.external) throw new Error("Work units need a session started with scrubline_open on a git repository."); return s; };
+// Work units need a project, not a repository: without git nothing is committed, and each unit keeps a snapshot for undo.
+const needRepo = () => { const s = need(); if (!s.project || s.external) throw new Error("Work units need a session started with scrubline_open."); return s; };
+const commitIf = (s, paths, message) => (s.repo ? G.commitPaths(s.repo, paths, message) : null);
 const WORK_RULE = "Commit each unit the moment it's done (scrubline_unit_done); never hold finished work for a final checkpoint.";
 
 server.tool("scrubline_plan", {
   title: "Plan the work in units",
   description: "Before editing, split the work into small units and record the plan: one unit per comment (or per scene when building or restyling a whole video). Each unit owns the few files it will change (usually one scene file, plus overrides.json). " +
     "Units that own different files may run at the same time (on subagents where you have them, at most 4 at once); units that share a file must run one after another: give the later one `after: [earlier id]`, or the plan is rejected. " +
-    "The plan is saved in <project>/.scrubline/work.json and committed, so the person watching the studio sees every unit queued. Then for each unit: scrubline_unit_start, edit, run `npx hyperframes lint`, check with scrubline_frame, scrubline_unit_done. " + WORK_RULE,
+    "The plan is saved in <project>/.scrubline/work.json and committed, so the person watching the studio sees every unit queued (without git, units still work: nothing is committed, and each unit keeps a snapshot of its files so the reviewer can undo it from the comment). Then for each unit: scrubline_unit_start, edit, run `npx hyperframes lint`, check with scrubline_frame, scrubline_unit_done. " + WORK_RULE,
   properties: {
     units: { type: "array", description: "The units, in the order to do them.", items: { type: "object", properties: {
       id: { type: "string", description: "Short id, e.g. c-abc123 or scene-title" }, title: { type: "string", description: "What this unit does, in a few words (shown to the reviewer and used in the commit message)" },
@@ -393,7 +443,7 @@ server.tool("scrubline_plan", {
     if (clash) throw new Error(`Units ${clash.a} and ${clash.b} both own ${clash.shared.join(", ")} and could run at the same time. Units that share a file run one after another: give one of them after: ["${clash.a}"].`);
     const w = { version: 1, branch: s.branch, created: append && cur ? cur.created : new Date().toISOString(), units: all };
     writeWork(s, w);
-    const c = await G.commitPaths(s.repo, [WORK_FILE()], `Scrubline: plan ${next.length} unit${next.length === 1 ? "" : "s"}`);
+    const c = await commitIf(s, [WORK_FILE()], `Scrubline: plan ${next.length} unit${next.length === 1 ? "" : "s"}`);
     return { plan: w.units.map(unitView), commit: c ? c.short : null };
   }).then(async (r) => { const pushed = await requestPush(); return text({ ...r, pushed: !!pushed,
     next: "Start every unit whose files no running unit owns (scrubline_unit_start; in parallel on subagents if you have them, at most 4), and finish each with scrubline_unit_done as soon as it's done. " + WORK_RULE }); });
@@ -416,9 +466,10 @@ server.tool("scrubline_unit_start", {
     const busy = w.units.filter((x) => x.state === "working" && x.files.some((f) => u.files.includes(f)));
     if (busy.length) throw new Error(`Unit ${busy[0].id} is working on ${busy[0].files.filter((f) => u.files.includes(f)).join(", ")}; units that share a file run one after another.`);
     Object.assign(u, { state: "working", owner: String(owner || "claude").slice(0, 60), started: new Date().toISOString(), finished: null, reason: undefined });
+    if (!s.repo) u.snapshot = snapshotBefore(s.project, u);                // no git: the files as they were, for the studio's Undo
     for (const c of u.comment_ids || []) await call("comments/" + c, { method: "PATCH", body: JSON.stringify({ claim: { by: u.owner === "claude" ? "claude" : "claude:" + u.owner } }) }).catch(() => null);
     writeWork(s, w);
-    const c = await G.commitPaths(s.repo, [WORK_FILE(), COMMENTS_FILE()], `Scrubline: Claude is working on ${u.title}`);
+    const c = await commitIf(s, [WORK_FILE(), COMMENTS_FILE()], `Scrubline: Claude is working on ${u.title}`);
     return { unit: unitView(u), commit: c ? c.short : null };
   });
   await requestPush();
@@ -448,15 +499,16 @@ server.tool("scrubline_unit_done", {
       else await call("comments/" + c, { method: "PATCH", body: JSON.stringify({ claim: null }) }).catch(() => null);
     }
     Object.assign(u, { state: "done", finished: new Date().toISOString(), reason: undefined });
+    if (!s.repo && u.snapshot) snapshotAfter(s.project, u.snapshot);
     writeWork(s, w);
     const what = String(message || u.title).replace(/\s+/g, " ").trim().slice(0, 120);
     const tag = u.comment_ids?.length ? `fixes comment${u.comment_ids.length === 1 ? "" : "s"} ${u.comment_ids.join(", ")}` : `unit ${u.id}`;
     const c = await commitUnitFiles(s, u.files, `Scrubline: ${what} (${tag})`);
     const left = w.units.filter((x) => x.state === "queued" || x.state === "working");
-    return { unit: unitView(u), commit: c ? `${c.short} ${c.subject}` : "nothing changed in this unit's files", left: left.map((x) => `${x.id} (${x.state})`) };
+    return { unit: unitView(u), commit: c ? `${c.short} ${c.subject}` : !s.repo ? "not committed (no git repository): the studio can still undo it from the comment" : "nothing changed in this unit's files", left: left.map((x) => `${x.id} (${x.state})`) };
   });
   const pushed = await requestPush();
-  if (!GH()) { const g = await s.studio.git(); s.studio.notify({ type: "git", git: { ...g, project: s.scope || "." } }); }
+  if (!GH() && s.repo) { const g = await s.studio.git(); s.studio.notify({ type: "git", git: { ...g, project: s.scope || "." } }); }
   return text({ ...r, pushed: pushed ? `origin/${pushed}` : false });
 });
 
@@ -473,9 +525,10 @@ server.tool("scrubline_unit_failed", {
     const why = String(reason).slice(0, 1000);
     for (const c of u.comment_ids || []) await call("comments/" + c, { method: "PATCH", body: JSON.stringify({ reply: `I couldn't fix this one: ${why}`, author: "claude", status: "open" }) }).catch(() => null);
     Object.assign(u, { state: "failed", finished: new Date().toISOString(), reason: why });
+    if (u.snapshot) { snapshotDrop(s.project, u.snapshot); delete u.snapshot; }
     writeWork(s, w);
-    const c = await G.commitPaths(s.repo, [WORK_FILE(), COMMENTS_FILE()], `Scrubline: couldn't finish ${u.title}`);
-    const dirty = ((await G.git(s.repo, ["status", "--porcelain=v1", "--", ...u.files.map((f) => repoPath(s, f))], { allowFail: true })) || "").split("\n").filter(Boolean).map((l) => l.slice(3));
+    const c = await commitIf(s, [WORK_FILE(), COMMENTS_FILE()], `Scrubline: couldn't finish ${u.title}`);
+    const dirty = !s.repo ? [] : ((await G.git(s.repo, ["status", "--porcelain=v1", "--", ...u.files.map((f) => repoPath(s, f))], { allowFail: true })) || "").split("\n").filter(Boolean).map((l) => l.slice(3));
     return { unit: unitView(u), commit: c ? c.short : null, ...(dirty.length ? { uncommitted: dirty } : {}) };
   });
   await requestPush();
@@ -551,18 +604,23 @@ server.tool("scrubline_project", {
 server.tool("scrubline_comments", {
   title: "Review comments",
   description: "Comments the user pinned to a timecode and a point in the frame (x, y in video pixels), with the scene and the element under the cursor. Default: open comments only. Each one shows \"Claude is on it\" in the studio when the unit that fixes it starts (scrubline_unit_start). Plan one unit per comment (scrubline_plan), fix each in the project's source (generator, styles or overrides), and finish each with scrubline_unit_done, which commits that fix alone, replies, and marks the comment \"Fixed · check it\" for the reviewer to resolve. " + WORK_RULE_SHORT + " A comment's target \"audio:<file or scene:id>\" is about the sound, with no point.",
-  properties: { status: { type: "string", enum: ["open", "fixed", "resolved", "all"], description: "Which comments to return (default open: still to do)" },
+  properties: { status: { type: "string", enum: ["open", "fixed", "resolved", "all"], description: "Which comments to return (default open: still to do, including a fixed comment whose last reply is the reviewer's: a follow-up)" },
     claim: { type: "boolean", description: "Mark all the open comments returned as being worked on (\"Claude is on it\") right away. Default false: with units, each comment is claimed when its unit starts." } },
 }, async ({ status = "open", claim }) => {
   need(); await syncIn(true);
-  const list = (await call("comments")).filter((c) => status === "all" || c.status === status).sort((a, b) => a.t - b.t);
+  // a reviewer's reply after Claude's fix is a follow-up ("it's still there"): the studio reopens the comment, and one that
+  // is still "fixed" (an older studio, or a reply written into the file) is counted as open too, so it's never missed
+  const followUp = (c) => c.status === "fixed" && !/claude|codex/i.test((c.replies || []).at(-1)?.author || "claude");
+  const list = (await call("comments")).filter((c) => status === "all" || (status === "open" ? c.status === "open" || followUp(c) : c.status === status && !(status === "fixed" && followUp(c))))
+    .sort((a, b) => a.t - b.t);
   if (!list.length) return text(status === "open" ? "No open comments." : "No comments.");
   const toClaim = claim ? list.filter((c) => c.status === "open" && !c.claim) : [];
   if (toClaim.length) {
     for (const c of toClaim) await call("comments/" + c.id, { method: "PATCH", body: JSON.stringify({ claim: { by: "claude" } }) });
     await publish(COMMENTS_FILE(), `Scrubline: Claude is reviewing ${toClaim.length} comment${toClaim.length === 1 ? "" : "s"}`).catch(() => null);
   }
-  return text(list.map((c) => ({ id: c.id, n: c.n, at: `${tc(c.t)} (${c.t}s)`, format: c.format, scene: c.scene, element: c.target, point: c.x == null ? null : [c.x, c.y], comment: c.text, status: c.status, replies: c.replies })));
+  return text(list.map((c) => ({ id: c.id, n: c.n, at: `${tc(c.t)} (${c.t}s)`, format: c.format, scene: c.scene, element: c.target, ...(c.under?.length ? { also_under_the_point: c.under } : {}),
+    point: c.x == null ? null : [c.x, c.y], comment: c.text, status: c.status, ...(followUp(c) ? { follow_up: "The reviewer replied after your fix: read the last reply, it's still to do." } : {}), replies: c.replies })));
 });
 
 server.tool("scrubline_reply", {
@@ -578,14 +636,24 @@ server.tool("scrubline_reply", {
   const st = resolve ? "resolved" : status || "fixed";
   const c = await call("comments/" + id, { method: "PATCH", body: JSON.stringify({ reply, author: "claude", status: st, ...(Array.isArray(changes) && changes.length ? { change: changes } : {}) }) });
   const pub = await publish(COMMENTS_FILE(), `Scrubline: reply to comment ${id} (${st})`);
-  return text(pub ? { ...c, pushed: pub.short } : c);
+  return text(pub ? { ...c, pushed: pub.short } : { ...c, saved: true, ...(S.repo ? {} : { committed: false, note: "Reply saved in the project; not committed (no git repository)." }) });
 });
 
+/** Timing shifts that move a layer's animation past the end of its scene (it then never plays): one line each. */
+async function timingWarnings(o) {
+  const shifts = Object.entries(o.timing || {}).filter(([, v]) => +v > 0); if (!shifts.length) return [];
+  const p = await call("project"), out = [];
+  for (const [k, v] of shifts) {
+    const cid = k.split(":")[0], sc = p.formats.flatMap((f) => f.scenes).find((x) => x.cid === cid);
+    if (sc && +v >= sc.dur) out.push(`timing ${k} is +${(+v).toFixed(2)} s, but scene ${cid} is only ${sc.dur.toFixed(2)} s long: that layer's animation starts after the scene ends, so it never plays. Ask the reviewer before keeping it (it may be an accidental drag); clear it with scrubline_set_override kind=timing and no value.`);
+  }
+  return out;
+}
 server.tool("scrubline_overrides", {
   title: "Studio edits",
   description: "The hand edits reviewers made in the studio (overrides.json): text, styles, brand tokens, timing and length, audio, and, per format (the format id first), layout moves/resizes/rotations (transform), text boxes (box), hidden items (hidden), on-screen time (trim) and scene lengths (scenes). They show live in the studio, and tools/overrides.py (bake, generators) applies them to renders. Read them before you change an element: never undo a reviewer's hand edit unless a comment asks. To make one permanent, move it into the scene HTML and delete the override in the same commit.",
   annotations: { readOnlyHint: true },
-}, async () => { need(); await syncIn(); return text(await call("overrides")); });
+}, async () => { need(); await syncIn(); const o = await call("overrides"); const warnings = await timingWarnings(o).catch(() => []); return text(warnings.length ? { ...o, warnings } : o); });
 
 server.tool("scrubline_set_override", {
   title: "Set a studio edit",
@@ -632,7 +700,8 @@ server.tool("scrubline_set_override", {
   else bucket[key] = value;
   await call("overrides", { method: "PUT", body: JSON.stringify(o) });
   await publish(OVERRIDES_FILE(), `Scrubline: ${value == null || value === "" ? "clear" : "set"} ${kind} override ${key}`);
-  return text(o);
+  const warnings = await timingWarnings(o).catch(() => []);
+  return text(warnings.length ? { overrides: o, warnings } : o);
 });
 
 // Playwright is optional: look for it next to Scrubline, in the project, the repo, Scrubline's own runtime folder, then
