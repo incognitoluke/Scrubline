@@ -7,7 +7,7 @@ const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
 const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 export const BUCKETS = ["text", "styles", "tokens", "timing", "duration", "audio"];
 /** Layout and timeline edits, kept per format: { <bucket>: { <format id>: { "scene:id": value } } }; `hidden` holds a list per format. */
-export const FORMAT_BUCKETS = ["transform", "box", "hidden", "trim", "scenes"];
+export const FORMAT_BUCKETS = ["transform", "box", "hidden", "trim", "scenes", "keyframes"];
 const isFB = (b) => FORMAT_BUCKETS.includes(b);
 /** A format bucket's entries for one format, as a map (a hidden list becomes { key: true }). */
 const entries = (o, bucket, fmt) => { const v = obj(obj(o)[bucket])[fmt]; return bucket === "hidden" ? Object.fromEntries((Array.isArray(v) ? v : []).filter((k) => typeof k === "string").map((k) => [k, true])) : obj(v); };

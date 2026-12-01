@@ -224,6 +224,14 @@ How long an item stays on screen is `trim` (per format; `in` and `out` in second
 
 An item's tweens fall into clusters wherever there's a gap of at least 50 ms (`GAP` in the runtime). Its **entrance** is the first cluster and its **exit** the last, when that takes the item away (opacity or autoAlpha toward 0, scale to 0, or off-frame). `in` moves the entrance so it starts there; `out` moves the exit so it ends there, and an item with no exit is hidden from `out` on (`fade: 0.2` fades it). Both are shaded on the item's bar. A tween that animates several items moves for all of them, and the inspector names the others ("Also moves: …"). Retiming (`timing`) and speed (`duration`) still work as before; a trim applies on top.
 
+**Keyframes** (the inspector's **Effect Controls**, like Premiere's) are `keyframes`, per format: for an element, per property, a list of keys in scene seconds. Properties are `position` (`[x, y]` px), `scale`, `rotation` (degrees), `opacity` (0–1), `color` and `backgroundColor` (`#hex`) and `blur` (px); a key's `ease` shapes the way to the next key (`linear`, `hold`, a GSAP ease name such as `power2.out`, or a cubic-bezier `[x1, y1, x2, y2]`):
+
+```json
+{ "keyframes": { "landscape": { "title:title-star": { "opacity": [{ "t": 0, "v": 0, "ease": "power2.out" }, { "t": 0.9, "v": 1 }] } } } }
+```
+
+Until someone edits a property, Effect Controls shows the scene's own keys (two per tween, read from the animation as it plays); an edited property's keys replace the scene's animation of that property only, and its other properties keep playing. The runtime plays them with two tweens of its own at the start and the end of the scene's timeline, so they win however the film is seeked, in the studio and in renders alike (docs/keyframe-editor.md).
+
 `transform` moves (`x`, `y`, video pixels), scales (`scale`, or `scaleX` and `scaleY`) and rotates (`rotate`, degrees) an element about its centre, as a fixed offset for its whole life in the scene. It's applied on a `<div data-scrubline-wrap>` around the element, not on the element: GSAP writes the CSS `translate`, `rotate` and `scale` properties of the elements it animates, so they can't carry an edit, while the wrapper is never animated, so the element's own animation still plays, from its new place. `hidden` hides items for the whole scene (`visibility: hidden`, so neighbours don't move; their sound is muted). The studio and the bake step run the same code for both: a small runtime at the top of `public/app.js`, which `tools/overrides.py` inlines into the baked scene files.
 
 `duration` (same keys as `timing`) is a layer's new length in seconds, from dragging the ends of its bar: its tweens keep their order and play faster or slower to fit. `audio` holds the film's sound edits, keyed by the music's path (the root `<audio>`) or `scene:audioId`: `gainDb` (−24…+6), `fadeIn` and `fadeOut` (seconds), `muted` (in the film) and `offset` (seconds; the beat grid moves with the music). The bake step writes them to the `<audio>` element's `data-volume`, `data-fade-in`, `data-fade-out` and `data-start`. The lane's M and S buttons and the studio volume are listening aids only and are never saved. Both buckets are only written when used.
@@ -261,7 +269,7 @@ Concurrent edits merge by id; when both sides changed a status, resolved beats f
 | `scrubline_comments` | open (or all) comments, follow-ups on fixed ones included: timecode, scene, element (and what else is under the point), point, text, replies (`claim: true` marks them all "Claude is on it" at once; with units, each is claimed when its unit starts) |
 | `scrubline_frame` | one frame as a PNG, exactly as the studio shows it |
 | `scrubline_reply` | reply on a comment, saying what changed; it becomes **Fixed · check it** for the reviewer to resolve (`status: "open"` to ask a question instead, `resolve: true` to close it) |
-| `scrubline_overrides` / `scrubline_set_override` | read or set the studio's hand edits: text, colour and style, token, timing, length and audio, and per format (`format`) layout (`transform`), hidden items (`hidden`), text boxes (`box`), scenes (`scene`) and on-screen time (`trim`) |
+| `scrubline_overrides` / `scrubline_set_override` | read or set the studio's hand edits: text, colour and style, token, timing, length and audio, and per format (`format`) layout (`transform`), hidden items (`hidden`), text boxes (`box`), scenes (`scene`), on-screen time (`trim`) and keyframes (`keyframes`) |
 
 ### REST API
 

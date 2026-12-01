@@ -212,7 +212,7 @@
     for (const c of Object.values(draft.conflicts)) if (draft.resolve[ck(c)] === "theirs") setK(v, c, getK(draft.base, c));
     return v;
   }
-  const LABEL = { text: "text", styles: "style", tokens: "token", timing: "timing", duration: "length", audio: "audio", transform: "layout", box: "text box", hidden: "hidden", trim: "trim", scenes: "scene" };
+  const LABEL = { text: "text", styles: "style", tokens: "token", timing: "timing", duration: "length", audio: "audio", transform: "layout", box: "text box", hidden: "hidden", trim: "trim", scenes: "scene", keyframes: "keyframes" };
   const colourOnly = (v) => v === undefined || (v && typeof v === "object" && Object.keys(v).every((k) => k === "color"));
   const label = (c) => `${c.bucket === "styles" && colourOnly(c.from) && colourOnly(c.to) ? "color" : LABEL[c.bucket] || c.bucket} ${c.format != null ? c.format + " " : ""}${c.key}`;
   const show = (v) => v === undefined ? "(none)" : v === true ? "hidden" : typeof v === "number" ? `${v > 0 ? "+" : ""}${v} s` : typeof v === "string" ? JSON.stringify(v) : v && v.color && Object.keys(v).length === 1 ? v.color : JSON.stringify(v);
@@ -365,6 +365,36 @@
         if (Object.keys(m).length) fo[fmt] = m;
       }
       if (Object.keys(fo).length) out[k] = fo;
+    }
+    if (v.keyframes != null) {                                           // keyframes: { <format>: { "scene:id": { prop: [{ t, v, ease }] } } }
+      const b = v.keyframes; if (typeof b !== "object" || Array.isArray(b)) throw err("Bad overrides.keyframes", 400);
+      const PROPS = ["position", "scale", "rotation", "opacity", "color", "backgroundColor", "blur"], fo = {};
+      const val1 = (p, x) => {
+        if (p === "position") { if (!Array.isArray(x) || x.length !== 2) throw err("Bad position keyframe.", 400); return x.map((n) => num(n, "position", -1e5, 1e5)); }
+        if (p === "color" || p === "backgroundColor") { if (typeof x !== "string" || !/^#[0-9a-fA-F]{3,8}$/.test(x)) throw err("Bad colour keyframe.", 400); return x; }
+        return num(x, p, p === "rotation" ? -36000 : p === "scale" ? 0 : 0, p === "rotation" ? 36000 : p === "opacity" ? 1 : p === "blur" ? 1000 : 1000);
+      };
+      const ease1 = (e) => {
+        if (e === undefined) return undefined;
+        if (Array.isArray(e)) { if (e.length !== 4) throw err("Bad keyframe ease.", 400); return e.map((n) => num(n, "ease", -10, 10)); }
+        if (typeof e !== "string" || !/^[\w.()-]{1,40}$/.test(e)) throw err("Bad keyframe ease.", 400); return e;
+      };
+      for (const [fmt, val] of Object.entries(b)) {
+        str(fmt, 100, "format"); if (!val || typeof val !== "object" || Array.isArray(val)) throw err("Bad keyframes.", 400);
+        const m = {};
+        for (const [key, e] of Object.entries(val)) {
+          str(key, 200, "keyframes key"); if (!e || typeof e !== "object" || Array.isArray(e)) throw err("Bad keyframes edit.", 400);
+          const one = {};
+          for (const [p, keys] of Object.entries(e)) {
+            if (!PROPS.includes(p) || !Array.isArray(keys) || keys.length > 200) throw err("Bad keyframes edit: " + p, 400);
+            const l = keys.map((k) => { if (!k || typeof k !== "object") throw err("Bad keyframe.", 400); const o = { t: num(k.t, "keyframe time", 0, 3600), v: val1(p, k.v) }, ez = ease1(k.ease); if (ez !== undefined) o.ease = ez; return o; });
+            if (l.length) one[p] = l;
+          }
+          if (Object.keys(one).length) m[key] = one;
+        }
+        if (Object.keys(m).length) fo[fmt] = m;
+      }
+      if (Object.keys(fo).length) out.keyframes = fo;
     }
     for (const k of ["duration", "audio"]) if (!Object.keys(out[k]).length) delete out[k];          // newer buckets: only when used
     return out;

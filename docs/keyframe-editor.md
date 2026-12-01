@@ -1,6 +1,6 @@
 # Keyframe editor ("Effect Controls"): design spec
 
-Status: proposal · Owner: studio (`public/app.js`, `public/app.css`) · Mockup: [`keyframe-editor-mockup.html`](keyframe-editor-mockup.html) (open it in a browser; screenshot in `screens/keyframe-editor.png`)
+Status: built (v1; see §12 for what differs from this spec and what's left; screenshot: `screens/effect-controls.png`) · Owner: studio (`public/app.js`, `public/app.css`) · Mockup: [`keyframe-editor-mockup.html`](keyframe-editor-mockup.html) (open it in a browser; screenshot in `screens/keyframe-editor.png`)
 
 ## 1. Why
 
@@ -145,7 +145,7 @@ graph's corner (`Value | Speed`).
 | `K` / `Shift+K` (focus in panel) | Next / previous keyframe on the selected property (all properties if none selected). |
 | `⌥K` | Add/remove a key on the selected property at the playhead. |
 | Scrub a value with stopwatch on | Adds or updates a key at the playhead; the picture updates live. |
-| Drag a layer's Start / Length (main timeline) | Keys move / stretch with it (they are stored in the layer's own time). |
+| Drag a layer's Start / Length (main timeline) | Keys move / stretch with it. |
 | Esc | Deselect keys. |
 
 All gestures are undoable with the studio's existing ⌘Z (one entry per gesture, not per mouse-move). Read-only sessions
@@ -179,8 +179,9 @@ A new per-format key, alongside `transform`, `box`, `hidden`, `trim`, `scenes`:
 }
 ```
 
-- `t` is seconds in **the layer's own time** (0 = the layer's original start), so retiming (`timing`, `duration`) moves
-  and stretches keys without rewriting them.
+- `t` is seconds in **scene time** (from the scene's start), like `trim`. When the layer is moved or stretched in the
+  studio (Start, Length, dragging its bar), its keys are rewritten to follow it (`kfFollow`); a `timing` or `duration`
+  set elsewhere (for example by Claude through MCP) doesn't move them.
 - `v` is the value in the property's display unit's base form: opacity 0–1, scale as a factor, rotation degrees,
   position `[x, y]` px offsets (the same space GSAP's `x`/`y` use), colours `#RRGGBB`/`#RRGGBBAA`.
 - `ease` describes the segment from this key to the next: a name (`linear`, `hold`, or any GSAP core ease such as
@@ -211,30 +212,35 @@ Hyperframes animations are GSAP tweens, so keys are derived, not stored, until s
 
 ## 7. Applying edits (shared runtime)
 
-In the `<scrubline-runtime>` block at the top of `public/app.js` (inlined into baked scenes by `tools/overrides.py`):
+In the `<scrubline-runtime>` block at the top of `public/app.js` (`keyframes(tl, map, gsap)`; `tools/overrides.py` inlines it
+into baked scenes and passes `keyframes` to `ScrublineRuntime.install`):
 
-1. On scene mount, for each keyed property of each element: `tw.kill(el, gsapProps)` on every original tween that
-   animates it (GSAP 3 kills single properties of a tween; the tween's other properties keep playing).
-2. Build one `gsap.timeline({ data: "scrubline" })` per element: for each segment add a
-   `fromTo(el, {prop: v0}, {prop: v1, duration: t1 - t0, ease, immediateRender: false})` at `layerStart + t0`,
-   with the layer's `timing`/`duration` override applied to `t`. Hold segments use `set` at the next key's time.
-   Bezier arrays become a plain ease function (`cubicBezier(x1,y1,x2,y2)`, a ~20-line Newton solver in the runtime:
-   no CustomEase plugin, deterministic, no dependency). Before the first key the first value holds; after the last,
-   the last value holds.
-3. Position and scale/rotation keys go on the **element** (the scene's own animation channel), while the reviewer's static
-   `transform` override stays on the `data-scrubline-wrap` wrapper, so both compose as they do today.
-4. `trim` on an element with keyframes is ignored for the keyed properties (keys supersede it); the studio migrates an
-   existing trim into keys the first time a property is keyed.
-5. Re-applying on every override change remounts the scene from its `<template>` first (existing `reloadScenes` path),
-   so killing tweens is never cumulative.
+1. Nothing of the scene's is killed or rewritten (GSAP can't reliably drop one property of a tween that hasn't rendered
+   yet). Instead two **driver tweens** (`data: "scrubline"`, on a proxy object whose `t` is a getter/setter) span the scene
+   timeline: one is linked first and one last among its children. GSAP renders children first → last going forward and
+   last → first going back, so either way a driver renders after the scene's own tweens, and the values it draws are the
+   ones on screen. Drivers render as part of the timeline, so they work however the timeline is seeked (Hyperframes seeks
+   with events suppressed, so an `onUpdate` would not).
+2. A driver draws each keyed property at the timeline's time: position, scale, rotation and opacity through `gsap.set` (so
+   the element's other transform parts, which GSAP keeps in its cache, stay its own), colours and blur as inline styles.
+   Opacity sets `visibility` like GSAP's `autoAlpha`. Before the first key the first value holds; after the last, the last.
+3. Eases: `linear`, `hold`, any GSAP core ease name (`gsap.parseEase`), or a cubic-bezier array, solved by a small
+   bisection in the runtime (no CustomEase plugin, deterministic).
+4. The keyed elements' own tweens get `lazy: false`: GSAP otherwise defers a tween's first render to the end of the tick,
+   after the drivers, depending on timing (renders weren't frame-identical until this).
+5. Re-installing (every `applyTiming`, which re-sorts the scene's tweens) kills the old drivers; a property no longer keyed
+   gets the value it had before keyframes drew it back, and the scene timeline is re-rendered so its own animation draws it.
+6. The reviewer's static `transform` override stays on the `data-scrubline-wrap` wrapper, so a moved element's keyed
+   position composes with the move, as the scene's own animation does.
 
-`tools/overrides.py` needs no new logic beyond passing `keyframes` through to the inlined runtime; `npm run test:render`
-must show studio and render pixels match on a project with keyed opacity, scale, position and colour.
+`npm run test:render` checks studio and render pixels match with keyed opacity, position (a bezier ease and a Hold) and
+colour, and that two renders are frame-identical.
 
 ## 8. Claude / MCP
 
-- `scrubline_overrides` returns `keyframes` with the rest; `scrubline_set_override` accepts
-  `{ "key": "keyframes", "format": "landscape", "element": "title:title-star", "property": "opacity", "value": [...] }`.
+- `scrubline_overrides` returns `keyframes` with the rest; `scrubline_set_override` takes `kind: "keyframes"`, `key:
+  "title:title-star"`, `format` and `value` as JSON of properties, e.g. `{"opacity":[{"t":0,"v":0},{"t":0.4,"v":1}]}`
+  (a property set to `null` is cleared; no value clears them all).
 - Making it permanent (the existing rule): Claude moves the keys into the scene's GSAP code (as tweens or a `keyframes`
   array) and deletes the override in the same commit.
 - Comments pinned while a key is selected record `{ property, t }`, so a note like "fade this out slower" points at a
@@ -279,3 +285,26 @@ must show studio and render pixels match on a project with keyed opacity, scale,
 Tests: extend `npm run test:canvas` (derive keys from the sample project's title: expect an Opacity key pair at the
 entrance; drag one; expect `overrides.json`), `npm run test:render` (pixels match with keys), `npm run test:github`
 (merge of two people's key edits on different properties).
+
+## 12. What was built, and what differs
+
+Built: the Effect Controls group (property rows with stopwatch, scrubbable values, keyframe navigator, reset; group
+twirls, *fx* badges and summary keys; ruler, playhead, scene/film time, zoom and Alt+scroll), keys read from the scene's
+own tweens, glyphs by interpolation and colour by property, drag with snapping (playhead, other keys, the layer's ends,
+whole frames; Shift toggles), Shift/⌘-click selection, Delete, ←/→ nudge, ↑/↓ value, K / Shift+K / Alt+K, double-click to
+go to, the right-click menu (interpolation, ease strength, go to, delete), the value graph (drag a key up or down; bezier
+handles on bezier segments), clip keyframes on the main timeline's selected bar, the `keyframes` override (studio,
+bake, broker validation, merge driver, MCP), undo, Apply to all formats (all but position), stale-edit cleanup.
+
+Differs from the spec above:
+- **On screen In/Out stay** in the Timing group: `trim` is kept for existing edits and still works; Effect Controls is
+  its own group under Timing.
+- The group is **closed by default**. Opening it widens the right panel to 640 px (the panel's own splitter resizes it,
+  480–1000 px, remembered). The width follows the group being open on the Edit tab, not the selection, so the picture
+  doesn't resize as you click between elements.
+- Keys are in **scene time** (§5), and follow their layer when it's moved in the studio.
+- New keys take the interpolation of the key before them (Linear when there's none), as Premiere's do.
+- Colour rows show for text (and Fill for elements with a background) or when already animated.
+
+Not built yet: Anchor point and Crop rows, non-uniform scale, the Speed graph, Alt-drag to duplicate, copy/paste of keys,
+marquee selection, the narrow-window dock in the timeline area, and comments pinned to a keyframe.
