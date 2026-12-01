@@ -144,6 +144,7 @@
 .i-clock{--i:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'><circle cx='12' cy='12' r='8'/><path d='M12 7.5V12l3 2'/></svg>")}
 .i-unlock{--i:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6'><rect x='5' y='11' width='14' height='9'/><path d='M8 11V8a4 4 0 0 1 7.6-1.7'/></svg>")}
 .i-lock{--i:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6'><rect x='5' y='11' width='14' height='9'/><path d='M8 11V8a4 4 0 0 1 8 0v3'/></svg>")}
+.i-eye-off{--i:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'><path d='M4 4l16 16M9.9 5.8A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a16 16 0 0 1-2.8 3.6M6.3 7.6A16.4 16.4 0 0 0 2.5 12S6 18.5 12 18.5c1.6 0 3-.4 4.2-1'/><path d='M9.9 9.9a3 3 0 0 0 4.2 4.2'/></svg>")}
 .i-eye{--i:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6'><path d='M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z'/><circle cx='12' cy='12' r='3'/></svg>")}
 .i-claude{--i:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'><path d='M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9'/></svg>")}
 .i-alert{--i:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><path d='M12 3.5l9.5 16.5h-19z'/><path d='M12 10v4.5M12 17.2v.3'/></svg>")}
@@ -940,6 +941,17 @@ body.frame-mode .scrubline-canvas, .sl-studio.is-full .scrubline-canvas { displa
 .scrubline-hold { position: absolute; top: 3px; bottom: 3px; background: var(--sl-surface-1); opacity: .55; pointer-events: none; }
 .cv-box.is-also { outline: 1.5px dashed var(--sl-select); }
 .scrubline-frame { touch-action: none; }
+
+/* ── The eye on a layer: hide it in this studio only ── */
+.scrubline-lrow { position: relative; }
+.scrubline-eye { position: absolute; left: 6px; top: 50%; transform: translateY(-50%); z-index: 1; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px;
+  padding: 0; border: 0; border-radius: var(--sl-radius-2); background: none; color: var(--sl-text-tertiary); cursor: pointer; opacity: .55; }
+.scrubline-lrow:hover .scrubline-eye, .scrubline-eye:focus-visible { opacity: 1; }
+.scrubline-eye:hover { background: var(--sl-surface-3); color: var(--sl-text-primary); }
+.scrubline-lrow.is-peeked .scrubline-eye { opacity: 1; color: var(--sl-text-primary); }
+.scrubline-lrow.is-peeked .sl-tl__lbl > :not(code) { opacity: .45; }
+.sl-tl.is-lbl-off .scrubline-eye { display: none; }
+.sl-tbar.is-peeked { opacity: .3; }
 /* "Record a draft" (hosted): only the picture is on screen while the broker records this tab */
 .sl-studio.is-recording .scrubline-full, .sl-studio.is-recording #scrubline-canvas, .sl-studio.is-recording .sl-pin, .sl-studio.is-recording .scrubline-workstrip,
 .sl-studio.is-recording .scrubline-toasts { visibility: hidden !important; }

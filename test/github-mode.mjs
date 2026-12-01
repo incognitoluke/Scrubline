@@ -1378,7 +1378,8 @@ try {
       let xvfb = null, display = process.env.DISPLAY;
       if (!display && fs.existsSync("/usr/bin/Xvfb")) { const { spawn } = await import("node:child_process"); display = ":" + (90 + Math.floor(Math.random() * 9)); xvfb = spawn("Xvfb", [display, "-screen", "0", "1600x1000x24", "-nolisten", "tcp"], { stdio: "ignore" }); await sleep(800); }
       if (display) {
-        const hb = await chromium.launch({ headless: false, args: ["--auto-accept-this-tab-capture", "--autoplay-policy=no-user-gesture-required"], env: { ...process.env, DISPLAY: display } });
+        const hbOpts = { headless: false, args: ["--auto-accept-this-tab-capture", "--autoplay-policy=no-user-gesture-required"], env: { ...process.env, DISPLAY: display } };
+        const hb = await chromium.launch(hbOpts).catch(() => chromium.launch({ ...hbOpts, executablePath: "/opt/pw-browsers/chromium" }));   // as at the top: a preinstalled Chromium
         try {
           const cd = await hb.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
           await cd.addInitScript((b) => { if (location.origin === b) try { localStorage.setItem("scrubline.auth", JSON.stringify({ kind: "pat", access: "github_pat_draft" })); } catch {} }, srv.broker);

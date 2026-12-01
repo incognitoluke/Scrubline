@@ -422,6 +422,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     const t = qs.has("t") ? +qs.get("t") : +(ss.get("scrubline.t") || 0);
     if (FRAME_MODE) { seek(t); requestAnimationFrame(() => requestAnimationFrame(() => { window.__scrublineReady = true; })); return; }
     try { S.mute = JSON.parse(sessionStorage.getItem("scrubline.lanes") || "{}") || {}; } catch { S.mute = {}; }
+    try { S.peek = JSON.parse(sessionStorage.getItem("scrubline.peek." + S.fmt.id) || "[]") || []; } catch { S.peek = []; }
+    applyPeek();
     S.vol = clamp(+store.get("vol", 0.8), 0, 1); $("scrubline-vol").value = Math.round(S.vol * 100);
     loadAssets(); if (!STATIC) api("git").then((g) => { renderGit(g); afterReload(); }).catch(() => {});
     if (STATIC) setLive("demo"); else live();
@@ -574,7 +576,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       for (const l of S.lanes) if (l.media && l.media.m === m) loadPeaks(l);
     }
     applyOverrides(); S.layers = S.mounts.map(buildLayers); applyTiming();
-    S.cur = -1; seek(t);
+    applyPeek(); S.cur = -1; seek(t);
     renderTimeline(); renderInspector(); renderPins();
     S.sceneReloads = (S.sceneReloads || 0) + ms.length;
     window.scrubline && (window.scrubline.sceneReloads = S.sceneReloads);
@@ -778,6 +780,21 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     try { ac = new AudioContext(); const src = ac.createMediaElementSource(audio); gainNode = ac.createGain(); src.connect(gainNode).connect(ac.destination); }
     catch { ac = null; gainNode = null; }
   }
+  // ---- the eye on a layer: hide it in this studio only, to see what's behind it (like M and S on a sound: never saved, never rendered)
+  function applyPeek() {
+    let st = document.getElementById("scrubline-peek");
+    if (!st) { st = document.createElement("style"); st.id = "scrubline-peek"; document.head.appendChild(st); }
+    const els = FRAME_MODE ? [] : (S.peek || []).map((k) => { const i = k.indexOf(":"), m = S.mounts.find((x) => x.cid === k.slice(0, i)); return m && m.el ? m.el.querySelector("#" + CSS.escape(k.slice(i + 1))) : null; }).filter(Boolean);
+    // never in a recorded draft (the studio is .is-recording then): the eye is for looking, not for the film
+    st.textContent = els.length ? els.map((el) => ".sl-studio:not(.is-recording) #" + CSS.escape(el.id)).join(",") + "{visibility:hidden!important}" : "";
+    S.peekEls = els;
+  }
+  function togglePeek(key) {
+    const l = new Set(S.peek || []); if (l.has(key)) l.delete(key); else l.add(key);
+    S.peek = [...l]; try { sessionStorage.setItem("scrubline.peek." + S.fmt.id, JSON.stringify(S.peek)); } catch {}
+    applyPeek(); renderTimeline(); if (typeof drawSel === "function") drawSel();
+    const t = S.cur; S.cur = -1; seek(t);
+  }
   const laneMuted = (key) => { const solo = Object.entries(S.mute || {}).filter(([, v]) => v === "s").map(([k]) => k); return solo.length ? !solo.includes(key) : (S.mute || {})[key] === "m"; };
   function applyGain() {
     if (!S.fmt) return;
@@ -836,7 +853,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     }
     for (const xm of S.videos.concat(S.media)) {
       const local = S.cur - xm.m.start - xm.at;
-      if (local < 0 || local > xm.dur || xm.m.el.hidden || (S.hiddenEls || []).some((h) => h.contains(xm.v))) { if (!xm.v.paused) xm.v.pause(); continue; }
+      if (local < 0 || local > xm.dur || xm.m.el.hidden || (S.hiddenEls || []).concat(S.peekEls || []).some((h) => h.contains(xm.v))) { if (!xm.v.paused) xm.v.pause(); continue; }
       const want = xm.from + local;
       if (S.playing) { if (xm.v.paused) xm.v.play().catch(() => {}); if (Math.abs(xm.v.currentTime - want) > 0.25) xm.v.currentTime = want; }
       else { if (!xm.v.paused) xm.v.pause(); if (Math.abs(xm.v.currentTime - want) > 0.02) xm.v.currentTime = want; }
@@ -955,10 +972,11 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         const hid = isHidden(ly.key);
         const edited = !!ly.el && (ly.el.id in T || ly.el.id in (S.overrides.styles || {}) || ly.key in (S.overrides.timing || {}) || ly.key in (S.overrides.duration || {}) || ly.key in fov("transform") || ly.key in fov("box") || ly.key in fov("trim") || hid || [...ly.el.querySelectorAll("[id]")].some((c) => c.id in T));
         const sel = S.sel === ly.key, k = KIND[ly.kind] || KIND.shape;
-        lh += `<button type="button" data-key="${esc(ly.key)}" class="sl-tl__lbl is-sub${sel ? " is-sel" : ""}" title="${esc(ly.name)} · ${esc(ly.id)}"><span class="sl-i sm ${k[0]}" aria-hidden="true" style="color:${k[1]}"></span><span class="scrubline-lname">${esc(ly.name)}</span>${edited ? `<span class="sl-dot sl-dot--hollow" style="color:var(--sl-status-unsaved)" title="Edited"></span>` : ""}<code>${esc(ly.id)}</code></button>`;
+        const peeked = (S.peek || []).includes(ly.key);
+        lh += `<div class="scrubline-lrow${peeked ? " is-peeked" : ""}">${ly.el ? `<button type="button" class="scrubline-eye" data-peek="${esc(ly.key)}" aria-pressed="${peeked}" aria-label="${peeked ? "Show" : "Hide"} ${esc(ly.name)} in the studio" title="${peeked ? "Show" : "Hide"} in the studio only (not saved, not in the film)">${icon(peeked ? "i-eye-off" : "i-eye")}</button>` : ""}<button type="button" data-key="${esc(ly.key)}" class="sl-tl__lbl is-sub${sel ? " is-sel" : ""}" title="${esc(ly.name)} · ${esc(ly.id)}"><span class="sl-i sm ${k[0]}" aria-hidden="true" style="color:${k[1]}"></span><span class="scrubline-lname">${esc(ly.name)}</span>${edited ? `<span class="sl-dot sl-dot--hollow" style="color:var(--sl-status-unsaved)" title="Edited"></span>` : ""}<code>${esc(ly.id)}</code></button></div>`;
         const grab = isRetimable(ly) && S.canEdit, moved = isRetimable(ly) && S.touched.has(ly.key) && (ly.key in (S.overrides.timing || {}) || ly.key in (S.overrides.duration || {}));
         const onEnd = grab ? onScreenEnd(ly) : ly.b;                           // an item with no exit stays on screen after its animation: the bar runs on, lighter
-        let bar = `<span class="sl-tbar sl-tbar--${ly.kind}${sel ? " is-sel" : ""}${moved ? " is-moved" : ""}${grab ? " is-grab" : ""}${hid ? " is-hidden" : ""}${(S.multi || []).includes(ly.key) ? " is-multi" : ""}" data-key="${esc(ly.key)}" style="${pos(ly.a, onEnd)}"${grab ? ` tabindex="0" role="slider" aria-label="${esc(ly.name)}, ${esc(ly.id)}" aria-valuemin="0" aria-valuemax="${S.fmt.duration}" aria-valuenow="${ly.a.toFixed(2)}" aria-valuetext="starts ${ly.a.toFixed(2)} seconds, length ${(ly.b - ly.a).toFixed(2)} seconds"` : isRetimable(ly) ? "" : ` title="Driven by script: ask Claude to change it"`}>`
+        let bar = `<span class="sl-tbar sl-tbar--${ly.kind}${sel ? " is-sel" : ""}${moved ? " is-moved" : ""}${grab ? " is-grab" : ""}${hid ? " is-hidden" : ""}${(S.multi || []).includes(ly.key) ? " is-multi" : ""}${peeked ? " is-peeked" : ""}" data-key="${esc(ly.key)}" style="${pos(ly.a, onEnd)}"${grab ? ` tabindex="0" role="slider" aria-label="${esc(ly.name)}, ${esc(ly.id)}" aria-valuemin="0" aria-valuemax="${S.fmt.duration}" aria-valuenow="${ly.a.toFixed(2)}" aria-valuetext="starts ${ly.a.toFixed(2)} seconds, length ${(ly.b - ly.a).toFixed(2)} seconds"` : isRetimable(ly) ? "" : ` title="Driven by script: ask Claude to change it"`}>`
           + (grab ? `<span class="sl-rbar__h sl-rbar__h--l" data-h="l" aria-hidden="true"></span><span class="sl-rbar__h sl-rbar__h--r" data-h="r" aria-hidden="true"></span>` : "") + `</span>`;
         if (moved) { const o = origSpan(ly); bar = `<span class="sl-tbar is-ghost" style="${pos(o.a, o.b)}"></span>` + bar; }
         if (grab && !hid) {                                                    // the entrance and the exit a trim moves, shaded on the bar
@@ -2667,6 +2685,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       S.v0 = m.start; S.v1 = m.start + m.dur; S.focus = m.cid; S.pinnedFocus = true; renderTimeline();
     });
     $("scrubline-tl-labels").addEventListener("click", (e) => {
+      const pk = e.target.closest("[data-peek]");
+      if (pk) { e.stopPropagation(); return togglePeek(pk.dataset.peek); }
       const ms = e.target.closest("[data-ms]");
       if (ms) { e.stopPropagation(); const k = ms.dataset.lane, v = ms.dataset.ms; if (S.mute[k] === v) delete S.mute[k]; else S.mute[k] = v; try { sessionStorage.setItem("scrubline.lanes", JSON.stringify(S.mute)); } catch {} applyGain(); renderTimeline(); return; }
       const ln = e.target.closest("[data-lane]"); if (ln) return selectLane(ln.dataset.lane);

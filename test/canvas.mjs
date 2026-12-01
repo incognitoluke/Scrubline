@@ -203,6 +203,18 @@ try {
   assert.deepEqual((await film()).scenes, [["title", 0, 2.4], ["features", 2.4, 4], ["outro", 6.4, 3]], "9:16 has the copied scene length");
   assert.ok(await S(() => !document.querySelector("[data-scrubline-wrap] > #title-w1")), "and not the 16:9 move");
   console.log("formats: Apply to all formats copies the timeline edits to 9:16 ✓ · the 16:9 layout edit stays in 16:9 ✓");
+  // ---------------------------------------------------------------- the eye on a layer: hidden in this studio only, never saved or rendered
+  await open("?t=1.9");
+  const vis = (id) => S((id) => getComputedStyle(document.getElementById(id)).visibility, id);
+  const before = JSON.stringify(ov());
+  await page.click('[data-peek="title:title-glow"]');
+  assert.equal(await vis("title-glow"), "hidden"); assert.equal(await S(() => window.scrubline.state.sel), null, "the eye doesn't select the layer");
+  await page.waitForTimeout(400); assert.equal(JSON.stringify(ov()), before, "nothing saved");
+  const fp = await browser.newPage(); await fp.goto(`${studio.origin}/studio/?frame=1&t=1.9`); await fp.waitForFunction(() => window.__scrublineReady === true);
+  assert.equal(await fp.evaluate(() => getComputedStyle(document.getElementById("title-glow")).visibility), "visible", "frames (scrubline_frame, exports) still show it"); await fp.close();
+  await page.reload(); await page.waitForFunction(() => window.scrubline?.state?.layers?.length > 0); assert.equal(await vis("title-glow"), "hidden", "kept for this tab");
+  await page.click('[data-peek="title:title-glow"]'); assert.equal(await vis("title-glow"), "visible");
+  console.log("eye: a layer hides in the studio only (not saved, not in frames or exports), kept for the tab, shown again ✓");
   assert.deepEqual(errors, []);
   console.log("OK");
 } finally {
