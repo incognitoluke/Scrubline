@@ -173,12 +173,28 @@ try {
   await S(() => window.scrubline.seek(1.9)); await page.click('#scrubline-tl-labels [data-key="title:title-star"]');
   await page.click('.sl-tbar[data-key="title:title-w0"]', { modifiers: ["Shift"] });
   await until("2 selected", () => S(() => /2 items selected/.test(document.getElementById("scrubline-insp").textContent)));
+  const trimsBefore = ov().trim.landscape;
+  assert.ok(trimsBefore["title:title-eb"] && trimsBefore["outro:outro-word"], "the earlier trims are saved");
   await page.locator("#scrubline-frame").focus(); await page.keyboard.press("Delete");
   await until("both hidden", () => (ov().hidden || {}).landscape?.length === 2);
   assert.deepEqual(ov().hidden.landscape, ["title:title-star", "title:title-w0"]);
   await page.keyboard.press("Escape"); await page.keyboard.press("Control+z");
   await until("undone", () => !(ov().hidden || {}).landscape);
-  console.log("multi-select: Shift-click adds a bar; Delete hides both, Cmd/Ctrl+Z brings them back ✓");
+  await new Promise((r) => setTimeout(r, 400));                             // let a late save land, if there were one
+  assert.deepEqual(ov().trim?.landscape, trimsBefore, "one Cmd/Ctrl+Z undoes only the Delete: the earlier trims stay");
+  await page.keyboard.press("Control+Shift+z");
+  await until("redone", () => (ov().hidden || {}).landscape?.length === 2);
+  await page.locator("#scrubline-frame").focus(); await page.keyboard.press("Control+z");
+  await until("undone again", () => !(ov().hidden || {}).landscape);
+  // typing in one field is one step, however many keystrokes; a click elsewhere ends it
+  await page.click('#scrubline-tl-labels [data-key="title:title-eb"]');
+  const txt = page.locator('[data-text-id="title-eb"]'); await txt.click(); await txt.press("End"); await txt.pressSequentially("abc", { delay: 30 });
+  await until("typed", () => /abc$/.test((ov().text || {})["title-eb"] || ""));
+  await page.locator("#scrubline-frame").focus(); await page.keyboard.press("Control+z");
+  await until("typing undone in one step", () => !(ov().text || {})["title-eb"]);
+  assert.deepEqual(ov().trim?.landscape, trimsBefore, "undoing the typing leaves the trims alone");
+  await page.keyboard.press("Escape");
+  console.log("multi-select: Shift-click adds a bar; Delete hides both, one Cmd/Ctrl+Z brings back only them (the trims stay) ✓ · redo ✓ · typing in a field is one step ✓");
   await page.click('#scrubline-tl-labels [data-key="title:title-w1"]'); await S(() => window.scrubline.seek(1.9)); const w1 = await center("title-w1");
   await until("w1 selected", () => S(() => window.scrubline.state.sel === "title:title-w1"));
   await S(({ x, y }) => {                                                    // two fingers: spread to 1.5× and twist 30°
