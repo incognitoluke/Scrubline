@@ -37,6 +37,7 @@ copy("hosted/landing.js", "landing.js"); copy("hosted/landing.css", "landing.css
 // the Scrubline commit this site was built from (so the runner uses the same tools/export.mjs)
 copy("public/export-panel.js", "export-panel.js"); copy("public/export-panel.css", "export-panel.css"); copy("hosted/exports.js", "exports.js");
 put("scrubline-render.yml", read("hosted", "scrubline-render.yml").replace("__SCRUBLINE_REF__", process.env.SCRUBLINE_REF || process.env.VERCEL_GIT_COMMIT_SHA || "main"));
+for (const f of ["favicon.ico", "favicon.svg", "apple-touch-icon.png"]) copy("public/brand/" + f, f); // the tab icon (public/brand/logo-500.png is the logo)
 for (const f of fs.readdirSync(path.join(ROOT, "hosted", "art"))) copy("hosted/art/" + f, "art/" + f);
 put("auth/callback.html", read("hosted", "callback.html")); copy("hosted/callback.js", "auth/callback.js");
 // self-hosted fonts (both origins' CSP allow font-src 'self' only): broker.css and app.css load them from fonts/ beside themselves
