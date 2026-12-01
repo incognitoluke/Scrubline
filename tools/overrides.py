@@ -17,6 +17,9 @@ overrides.json:
     "hidden":    { "landscape": ["<scene>:<element id>"] },   hidden for the whole scene (layout kept), its sound muted
     "box":       { "landscape": { "<scene>:<element id>": { "width": 1180, "fontScale": 1.15 } } },
                                                           a text box: width (video px; the text rewraps) and type size (× its own)
+    "trim":      { "landscape": { "<scene>:<element id>": { "in": 0.4, "out": 2.6, "fade": 0.2 } } },
+                                                          on-screen time: the entrance starts at in, the exit ends at out (scene s);
+                                                          with no exit, hidden from out (fade: optional seconds)
     "scenes":    { "landscape": { "<scene>": { "duration": 5.6, "holdExit": true }, "<scene>": { "removed": true } } } }
                                                           scene lengths and deleted scenes, rippled on the root page; holdExit keeps
                                                           the scene's exit animation at its new end
@@ -206,6 +209,7 @@ def apply(html, ov, is_index=False, fmt=None):
             "transform": {k[len(pre):]: v for k, v in _for(ov, "transform", fmt).items() if k.startswith(pre) and isinstance(v, dict)},
             "box": {k[len(pre):]: v for k, v in _for(ov, "box", fmt).items() if k.startswith(pre) and isinstance(v, dict)},
             "hidden": [k[len(pre):] for k in _for(ov, "hidden", fmt) if k.startswith(pre)],
+            "trim": {k[len(pre):]: v for k, v in _for(ov, "trim", fmt).items() if k.startswith(pre) and isinstance(v, dict)},
             "exitTo": float(sc["duration"]) if sc.get("holdExit") and sc.get("duration") and not sc.get("removed") else None,
         }
         edits = {k: v for k, v in edits.items() if v not in (None, {}, [])}

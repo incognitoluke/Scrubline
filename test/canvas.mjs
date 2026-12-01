@@ -138,6 +138,70 @@ try {
   await page.fill('[data-num="s-len"]', "5"); await page.press('[data-num="s-len"]', "Enter");
   await until("music warning", () => S(() => /longer than the music/.test(document.getElementById("scrubline-toasts").textContent)));
   console.log("scenes: a warning when the film runs longer than the music ✓");
+  writeOv({}); await open("?t=0.1");
+
+  // ---------------------------------------------------------------- trim: the entrance and exit move with the edges
+  // "NORTHSTAR" (outro-word) enters 0.6–1.2 s and, in this copy, exits 2.6–3.0 s with the URL (one tween for both)
+  const word = (t) => S((t) => { window.scrubline.seek(t); const el = document.getElementById("outro-word"), w = el.parentElement.hasAttribute("data-scrubline-wrap") ? +getComputedStyle(el.parentElement).opacity : 1; return +getComputedStyle(el).opacity * w; }, t);
+  await S(() => window.scrubline.seek(8)); await page.click('#scrubline-tl-labels [data-key="outro:outro-word"]');
+  await until("on-screen rows", () => S(() => !!document.querySelector('[data-num="tr-in"]')));
+  assert.match(await page.textContent("#scrubline-insp"), /Entrance 0\.60–1\.20 s · exit 2\.60–3\.00 s/);
+  assert.match(await page.textContent("#scrubline-insp"), /Also moves: “northstar\.example”/, "the shared exit tween is named");
+  assert.equal(await S(() => document.querySelectorAll('.sl-tbar[data-key="outro:outro-word"] .scrubline-ph').length), 2, "entrance and exit shaded on the bar");
+  await page.fill('[data-num="tr-in"]', "0.2"); await page.press('[data-num="tr-in"]', "Enter");
+  await page.fill('[data-num="tr-out"]', "2.2"); await page.press('[data-num="tr-out"]', "Enter");
+  await until("saved", () => (ov().trim || {}).landscape?.["outro:outro-word"]?.out === 2.2);
+  assert.ok(await word(7.2 + 0.15) < 0.05 && await word(7.2 + 0.85) > 0.95, "the entrance starts at in (0.2 s)");
+  assert.ok(await word(7.2 + 1.75) > 0.95 && await word(7.2 + 2.21) < 0.05, "the exit ends at out (2.2 s)");
+  // an item with no exit: dragging the right end of its bar hides it from there
+  const ebOp = (t) => S((t) => { window.scrubline.seek(t); const el = document.getElementById("title-eb"), w = el.parentElement.hasAttribute("data-scrubline-wrap") ? +getComputedStyle(el.parentElement).opacity : 1; return +getComputedStyle(el).opacity * w; }, t);
+  assert.ok(await ebOp(2.3) > 0.95, "on screen to the scene's end");
+  await S(() => window.scrubline.seek(1.0));
+  await page.click('#scrubline-tl-labels [data-key="title:title-eb"]');
+  const b2 = await S(() => { const b = document.querySelector('.sl-tbar[data-key="title:title-eb"]').getBoundingClientRect(); return { x: b.right - 2, y: b.top + b.height / 2 }; });
+  const pps = await S(() => { const s = window.scrubline.state; return document.querySelector(".sl-tlrow").getBoundingClientRect().width / (s.v1 - s.v0); });
+  await drag(b2, -pps * 1.0, 0, 10);
+  await until("saved", () => (ov().trim || {}).landscape?.["title:title-eb"]?.out != null);
+  const out = ov().trim.landscape["title:title-eb"].out;
+  assert.ok(out > 1.2 && out < 1.6, "the right end set out: " + out);
+  assert.ok(await ebOp(out - 0.05) > 0.95 && await ebOp(out + 0.02) < 0.05, `no exit: hidden from out (${out} s)`);
+  const d3 = bake()("compositions/03-outro.html"); assert.match(d3, /"trim": \{"outro-word": \{"in": 0\.2, "out": 2\.2\}\}/);
+  console.log(`trim: in/out move the entrance (0.6 → 0.2 s) and the exit (to end at 2.2 s) ✓ · shaded on the bar, "Also moves" names the URL ✓ · no exit: hidden from out (${out} s, from the bar's end) ✓ · baked ✓`);
+
+  // ---------------------------------------------------------------- several at once; a pinch and a twist; Apply to all formats
+  await S(() => window.scrubline.seek(1.9)); await page.click('#scrubline-tl-labels [data-key="title:title-star"]');
+  await page.click('.sl-tbar[data-key="title:title-w0"]', { modifiers: ["Shift"] });
+  await until("2 selected", () => S(() => /2 items selected/.test(document.getElementById("scrubline-insp").textContent)));
+  await page.locator("#scrubline-frame").focus(); await page.keyboard.press("Delete");
+  await until("both hidden", () => (ov().hidden || {}).landscape?.length === 2);
+  assert.deepEqual(ov().hidden.landscape, ["title:title-star", "title:title-w0"]);
+  await page.keyboard.press("Escape"); await page.keyboard.press("Control+z");
+  await until("undone", () => !(ov().hidden || {}).landscape);
+  console.log("multi-select: Shift-click adds a bar; Delete hides both, Cmd/Ctrl+Z brings them back ✓");
+  await page.click('#scrubline-tl-labels [data-key="title:title-w1"]'); await S(() => window.scrubline.seek(1.9)); const w1 = await center("title-w1");
+  await until("w1 selected", () => S(() => window.scrubline.state.sel === "title:title-w1"));
+  await S(({ x, y }) => {                                                    // two fingers: spread to 1.5× and twist 30°
+    const f = document.getElementById("scrubline-frame"), ev = (type, id, px, py) => f.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: "touch", isPrimary: id === 11, clientX: px, clientY: py, bubbles: true, cancelable: true, button: 0, buttons: 1 }));
+    ev("pointerdown", 11, x - 40, y); ev("pointerdown", 12, x + 40, y);
+    const a = Math.PI / 6; ev("pointermove", 12, x + 60 * Math.cos(a), y + 60 * Math.sin(a)); ev("pointermove", 11, x - 60 * Math.cos(a), y - 60 * Math.sin(a));
+    ev("pointerup", 12, x + 60 * Math.cos(a), y + 60 * Math.sin(a)); ev("pointerup", 11, x - 60 * Math.cos(a), y - 60 * Math.sin(a));
+  }, w1);
+  await until("pinched", () => !!(ov().transform || {}).landscape?.["title:title-w1"]);
+  await until("pinch saved", () => (ov().box || {}).landscape?.["title:title-w1"]);
+  const pz = ov().transform.landscape["title:title-w1"], pb = ov().box.landscape["title:title-w1"];
+  assert.ok(Math.abs(pz.rotate - 30) < 1 && Math.abs(pb.fontScale - 1.5) < 0.02, "pinch to scale (text: its type), twist to rotate: " + JSON.stringify([pz, pb]));
+  console.log(`touch: a pinch scales the type (×${pb.fontScale}) and a twist rotates (${pz.rotate}°) ✓`);
+  await page.click('.sl-scene[data-cid="features"]'); await until("panel", () => S(() => !!document.querySelector('[data-num="s-len"]')));
+  await page.fill('[data-num="s-len"]', "4"); await page.press('[data-num="s-len"]', "Enter");
+  await until("apply button", () => S(() => !!document.querySelector("[data-apply-all]")));
+  await page.click("[data-apply-all]");
+  await until("copied", () => (ov().scenes || {}).vertical?.features?.duration === 4);
+  const o3 = ov();
+  assert.deepEqual(o3.trim.vertical, o3.trim.landscape, "on-screen times copied"); assert.ok(!(o3.transform || {}).vertical, "layout edits stay per format");
+  await open("?format=vertical&t=0.1");
+  assert.deepEqual((await film()).scenes, [["title", 0, 2.4], ["features", 2.4, 4], ["outro", 6.4, 3]], "9:16 has the copied scene length");
+  assert.ok(await S(() => !document.querySelector("[data-scrubline-wrap] > #title-w1")), "and not the 16:9 move");
+  console.log("formats: Apply to all formats copies the timeline edits to 9:16 ✓ · the 16:9 layout edit stays in 16:9 ✓");
   assert.deepEqual(errors, []);
   console.log("OK");
 } finally {

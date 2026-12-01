@@ -924,3 +924,15 @@ body.frame-mode .scrubline-canvas, .sl-studio.is-full .scrubline-canvas { displa
 .scrubline-ghostscene { position: absolute; top: 50%; transform: translate(-50%, -50%); z-index: 3; display: inline-flex; gap: 6px; align-items: center; padding: 0 6px; height: 18px;
   border: 1px dashed var(--sl-text-tertiary); border-radius: 2px; background: var(--sl-surface-1); color: var(--sl-text-secondary); font: 500 10px/1 var(--sl-font-mono); white-space: nowrap; }
 .scrubline-ghostscene button { font: inherit; color: var(--sl-text-primary); text-decoration: underline; background: none; border: 0; padding: 0; cursor: pointer; }
+
+/* ── Items: the entrance and exit a trim moves, shaded on the bar; the inspector's On screen rows ── */
+.scrubline-ph { position: absolute; top: 0; bottom: 0; pointer-events: none; }
+.scrubline-ph.is-in { background: linear-gradient(90deg, rgba(255,255,255,.38), rgba(255,255,255,.08)); }
+.scrubline-ph.is-out { background: linear-gradient(90deg, rgba(0,0,0,.05), rgba(0,0,0,.35)); }
+
+.scrubline-sub { display: grid; gap: 6px; padding-top: 6px; border-top: 1px dashed var(--sl-line-hair); }
+.scrubline-also { color: var(--sl-status-claude); }
+.sl-tbar.is-multi { outline: 2px solid var(--sl-select); outline-offset: 1px; }
+.scrubline-hold { position: absolute; top: 3px; bottom: 3px; background: var(--sl-surface-1); opacity: .55; pointer-events: none; }
+.cv-box.is-also { outline: 1.5px dashed var(--sl-select); }
+.scrubline-frame { touch-action: none; }
