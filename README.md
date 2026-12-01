@@ -137,6 +137,7 @@ Or register it without the env vars and let Claude start sessions with `scrublin
 | ← / → | one frame (1/30 s) |
 | Shift + ← / → | one beat (from the project's beat map) |
 | Drag a layer's bar | move it in time (snaps to ¼ beat, the playhead, its scene's edges and other items; Alt: free). Drag an end to change how long it's on screen (its entrance and exit, shaded on the bar, move with the ends); Alt-drag an end to speed its animation up or down |
+| The eye on a layer | hide it in the studio only, to see what's behind it (like M and S on a sound: kept for this tab, never saved, never in frames or exports) |
 | Shift-click bars or items | select several: Delete hides them all, a drag moves them all, Esc clears |
 | Two fingers on the frame | pinch to scale the selection (text: its type size), twist to rotate it; edge handles hide below 600 px wide |
 | J / K | previous / next comment |
