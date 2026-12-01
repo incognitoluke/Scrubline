@@ -56,7 +56,9 @@ In a cloud session (Claude Code on the web, or any remote machine), step 2 also 
 
 From there, ask for changes, or leave comments on the frame (press C, then click) and run `/scrubline:review`. Claude plans the work as small units, one per comment (or one per scene for a new video), works on units that touch different files in parallel, and commits each one the moment it's done, with a reply on its comment. So you watch the video change one fix at a time: a **Claude is working** strip over the picture shows each unit queued, working, done or failed ("3 of 7 fixed"), each comment says "Claude is on it" while its unit runs, and the changed scene is swapped in where you are, without reloading the page. Any MCP client gets the same method from the server's instructions, skills or not ([Work in units](docs/github-mode.md#work-in-units)). The studio follows all of it live: edits reload the picture, and commits show up in **Versions** (review rounds) and the **Details** drawer. When you're happy, ask Claude to push the branch and open a pull request, or, in the hosted studio, press **Approve and close this round** (see [Review rounds](#review-rounds)).
 
-The plugin has no npm dependencies. Node 20+ and `git` are all it needs. To grab frames (`scrubline_frame`), Claude also needs Playwright with Chromium: run `npm i playwright && npx playwright install chromium` in this folder or in your project.
+The plugin has no npm dependencies. Node 20+ and `git` are all it needs. To grab frames (`scrubline_frame`), Claude also needs Playwright: if it isn't next to Scrubline or in your project, the first `scrubline_frame` installs it once into `~/.scrubline/runtime` and uses the Chrome or Edge you already have (it downloads Chromium only when there's neither). Set `SCRUBLINE_NO_INSTALL=1` to turn that off and install it yourself (`npm i playwright && npx playwright install chromium` in this folder or in your project).
+
+Each project opened in a Claude session gets its own studio and keeps its link for the whole session: opening a second project leaves the first studio running, and opening a project again gives the same link back. Only a project in the same repository on another branch is closed (the branch switch changed its files); an open tab says when its studio was closed.
 
 ### What Scrubline touches
 
@@ -137,6 +139,7 @@ Or register it without the env vars and let Claude start sessions with `scrublin
 | ← / → | one frame (1/30 s) |
 | Shift + ← / → | one beat (from the project's beat map) |
 | Drag a layer's bar | move it in time (snaps to ¼ beat, the playhead, its scene's edges and other items; Alt: free). Drag an end to change how long it's on screen (its entrance and exit, shaded on the bar, move with the ends); Alt-drag an end to speed its animation up or down |
+| The eye on a layer | hide it in the studio only, to see what's behind it (like M and S on a sound: kept for this tab, never saved, never in frames or exports) |
 | Shift-click bars or items | select several: Delete hides them all, a drag moves them all, Esc clears |
 | Two fingers on the frame | pinch to scale the selection (text: its type size), twist to rotate it; edge handles hide below 600 px wide |
 | J / K | previous / next comment |
@@ -262,7 +265,9 @@ All endpoints need the session secret (cookie, `Authorization: Bearer`, or `X-Sc
 
 ## What a project needs
 
-1. A root `index.html` with `data-composition-id="main"`, `data-width`, `data-height` and `data-duration`, plus one mount per scene with `data-composition-src`, `data-start` and `data-duration` (standard Hyperframes).
+1. A root `index.html` with `data-composition-id="main"`, `data-width`, `data-height` and `data-duration`, plus one mount per scene with `data-composition-src` (standard Hyperframes). Attributes can come in any order, one per line or not. A mount without `data-composition-id` takes its scene file's; without `data-start` it starts at 0; without `data-duration` it lasts as long as its file says, else to the end of the film.
+   Scenes may overlap: captions over the whole film, a title or a CTA card over a shot. They play together. Editing the length of an overlay, or deleting it, changes only that scene. A scene that overlaps no other is part of the sequence, so changing it moves everything after it.
+   Shots, stills and titles can also sit straight in `index.html` with `data-start` / `data-duration`. The studio shows them as a **Whole film** scene, each timed element as a layer, on screen only in its window (as the Hyperframes runtime does). For a timeline you can review scene by scene, and work Claude can do in parallel, give each scene or overlay its own file in `compositions/`.
 2. Each scene file is a `<template>` whose script registers a paused GSAP timeline on `window.__timelines[<scene id>]`. Registering after an async load, such as a 3D model, is fine.
 3. **Stable ids** on everything you want as a layer. Layers, edits, comments and retiming are all keyed by id.
 4. Optional: a beat map at `beats/<audio file name>.json` (`{ "beatTimes": [...] }`) for beat stepping and snapping.
@@ -281,7 +286,7 @@ More formats: any first-level folder with its own root `index.html` (for example
 - **File name:** `<project>-<format>-<round or version>-<short sha>.mp4`, for example `northstar-launch-landscape-client-cut-e104870.mp4`.
 - **Linked footage** (a `media.json` listing originals that aren't in the repo) uses the preview copies, and the export is labelled **Draft quality: linked footage used preview copies**. Missing footage fails with a message; it never fails silently.
 - **Who:** anyone who can read the repository can download what's been exported; starting an export needs write access.
-- **Needs:** Node 22+ (the Hyperframes CLI), ffmpeg and ffprobe, and Chrome (`npx hyperframes browser ensure`). The GitHub Actions workflow installs all three.
+- **Needs:** Node 22+ (the Hyperframes CLI), ffmpeg and ffprobe, Python 3 (for the bake), and Chrome (`npx hyperframes browser ensure`). The GitHub Actions workflow installs all of them. A local export checks first and names what's missing, with the install command for your system (on Windows, `winget install Gyan.FFmpeg` and `winget install Python.Python.3.12`). Copies that aren't on `PATH` can be named with `SCRUBLINE_FFMPEG`, `SCRUBLINE_FFPROBE` and `SCRUBLINE_PYTHON`.
 
 Where it renders:
 
@@ -349,7 +354,7 @@ examples/northstar-launch/   sample project
 - One person at a time; the last write wins. Comments are a JSON file in the project, so they're versioned with it.
 - The studio follows the working tree, so it shows whatever branch is checked out. Don't switch branches in that checkout during a session; use a separate clone or worktree for other work.
 - Local mode's studio runs where Claude Code runs. Cloud sessions use GitHub mode instead, which only shows pushed commits and needs a GitHub sign-in to comment.
-- `scrubline_frame` needs Playwright, and Chromium with WebGL for 3D scenes.
+- `scrubline_frame` needs Playwright (installed on first use unless `SCRUBLINE_NO_INSTALL=1`), and a Chromium-based browser with WebGL for 3D scenes.
 - Some static hosts refuse `.glb` 3D models or block `data:` URLs. Serve models in a format your host allows.
 
 ## Roadmap

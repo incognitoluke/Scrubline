@@ -46,16 +46,46 @@ export function formatsIn(dir) {
   return out;
 }
 
+// The tools, found the same way on every OS. SCRUBLINE_FFMPEG / SCRUBLINE_FFPROBE / SCRUBLINE_PYTHON point at copies
+// that aren't on PATH (a portable ffmpeg, say).
+const WIN = process.platform === "win32";
+const FFMPEG = process.env.SCRUBLINE_FFMPEG || "ffmpeg", FFPROBE = process.env.SCRUBLINE_FFPROBE || "ffprobe";
+/** npx as [command, leading args]: on Windows, npm's own npx-cli.js run by this node (npx.cmd can't be spawned without a shell). */
+export function npxCommand() {
+  if (!WIN) return ["npx", []];
+  const cli = path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npx-cli.js");
+  return fs.existsSync(cli) ? [process.execPath, [cli]] : ["npx.cmd", []];
+}
+/** Python 3 as [command, leading args], or null: SCRUBLINE_PYTHON, then py -3 (Windows), python3, python. */
+export async function findPython() {
+  const tries = process.env.SCRUBLINE_PYTHON ? [[process.env.SCRUBLINE_PYTHON, []]] : WIN ? [["py", ["-3"]], ["python", []], ["python3", []]] : [["python3", []], ["python", []]];
+  for (const [cmd, pre] of tries) { const r = await run(cmd, [...pre, "--version"]); if (r.code === 0 && /Python 3\./.test(r.tail.join(" "))) return [cmd, pre]; }
+  return null;
+}
+/** What's missing to export on this computer: [] when ffmpeg, ffprobe and Python 3 are all there. */
+export async function missingTools() {
+  const miss = [];
+  for (const [name, cmd] of [["ffmpeg", FFMPEG], ["ffprobe", FFPROBE]]) if ((await run(cmd, ["-version"])).code !== 0) miss.push(name);
+  if (!(await findPython())) miss.push("python3");
+  return miss;
+}
+const HOW = WIN ? { ffmpeg: "winget install Gyan.FFmpeg (gives ffmpeg and ffprobe)", ffprobe: "winget install Gyan.FFmpeg", python3: "winget install Python.Python.3.12" }
+  : process.platform === "darwin" ? { ffmpeg: "brew install ffmpeg", ffprobe: "brew install ffmpeg", python3: "brew install python" }
+  : { ffmpeg: "sudo apt-get install ffmpeg", ffprobe: "sudo apt-get install ffmpeg", python3: "sudo apt-get install python3" };
+export const installHint = (miss) => [...new Set(miss.map((m) => HOW[m]))].join("; ") + ". Then open a new terminal (or restart Claude Code) so they're on PATH, or set SCRUBLINE_FFMPEG / SCRUBLINE_FFPROBE / SCRUBLINE_PYTHON to where they are.";
+
 function run(cmd, argv, { cwd, onLine, env, collect = false } = {}) {
   return new Promise((ok) => {
-    const p = spawn(cmd, argv, { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    const shell = WIN && /\.(cmd|bat)$/i.test(cmd);                       // only when there's no npx-cli.js: quote every argument
+    const p = spawn(shell ? `"${cmd}"` : cmd, shell ? argv.map((a) => `"${String(a).replace(/"/g, '""')}"`) : argv, { cwd, shell, windowsHide: true, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
     const tail = [], all = [];
     if (collect) p.stdout.on("data", (b) => all.push(b));
     const feed = (buf) => { for (const l of buf.toString("utf8").split(/\r?\n|\r/)) { if (!l.trim()) continue; tail.push(l); if (tail.length > 60) tail.shift(); onLine && onLine(l); } };
     p.stdout.on("data", feed); p.stderr.on("data", feed);
-    p.on("error", (e) => ok({ code: -1, tail: [...tail, String(e.message || e)] }));
-    p.on("close", (code) => ok({ code, tail, out: Buffer.concat(all).toString("utf8") }));
-    process.on("SIGTERM", () => { try { p.kill("SIGTERM"); } catch {} });
+    const term = () => { try { p.kill("SIGTERM"); } catch {} };
+    process.on("SIGTERM", term);
+    p.on("error", (e) => { process.off("SIGTERM", term); ok({ code: -1, tail: [...tail, String(e.message || e)] }); });
+    p.on("close", (code) => { process.off("SIGTERM", term); ok({ code, tail, out: Buffer.concat(all).toString("utf8") }); });
   });
 }
 const fail = (kind, message, tail) => { emit({ stage: "error", kind, message, log: (tail || []).slice(-40).join("\n") }); process.exit(2); };
@@ -82,7 +112,7 @@ function linkedFootage(project, dist) {
 
 /** What ffprobe says about the file: size, frame rate, duration, codecs, and whether moov comes before mdat (faststart). */
 export async function probe(file) {
-  const r = await run("ffprobe", ["-v", "error", "-print_format", "json", "-show_streams", "-show_format", file], { collect: true });
+  const r = await run(FFPROBE, ["-v", "error", "-print_format", "json", "-show_streams", "-show_format", file], { collect: true });
   const j = JSON.parse(r.out || "{}");
   const v = (j.streams || []).find((s) => s.codec_type === "video") || {}, a = (j.streams || []).find((s) => s.codec_type === "audio") || {};
   const head = Buffer.alloc(1 << 16); const fd = fs.openSync(file, "r"); fs.readSync(fd, head, 0, head.length, 0); fs.closeSync(fd);
@@ -96,7 +126,7 @@ async function main() {
   const project = path.resolve(args.project || ".");
   const slug = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
   const work = path.resolve(args.work || fs.mkdtempSync(path.join(os.tmpdir(), "scrubline-export-")));
-  const npx = process.platform === "win32" ? "npx.cmd" : "npx";
+  const [npx, npxPre] = npxCommand();
   const fmts = formatsIn(project);
   const fm = (args.format ? fmts.find((f) => f.id === args.format || f.base === args.format + "/") : fmts[0]);
   if (!fm) fail("setup", args.format ? `This project has no format "${args.format}" (it has ${fmts.map((f) => f.id).join(", ") || "none"}).` : "No Hyperframes project here (no index.html with data-composition-id=\"main\").");
@@ -106,15 +136,20 @@ async function main() {
   const t0 = Date.now(), frames = Math.round(fm.duration * fm.fps);
   emit({ stage: "start", format: fm.id, width: fm.width, height: fm.height, fps: fm.fps, duration: fm.duration, frames, settings: SETTINGS });
 
+  // 0. the tools: say what's missing and how to get it, before anything runs
+  const miss = await missingTools();
+  if (miss.length) fail("setup", `Exporting needs ${miss.join(", ")} on this computer, and ${miss.length === 1 ? "it isn't" : "they aren't"} installed (or not on PATH). Install: ${installHint(miss)}`, []);
+  const python = await findPython();
+
   // 1. lint: readable errors instead of a failed render
   emit({ stage: "lint" });
-  const lint = await run(npx, ["--yes", HF, "lint"], { cwd: path.join(project, fm.base) });
+  const lint = await run(npx, [...npxPre, "--yes", HF, "lint"], { cwd: path.join(project, fm.base) });
   if (lint.code !== 0) fail("lint", "The project has errors Hyperframes found before rendering. Fix them (or ask Claude to), then export again.", lint.tail);
 
   // 2. bake the studio edits into a render-ready copy (never in the repo)
   emit({ stage: "bake" });
   const dist = path.join(work, "dist");
-  const bake = await run("python3", [path.join(HERE, "bake.py"), project, dist]);
+  const bake = await run(python[0], [...python[1], path.join(HERE, "bake.py"), project, dist]);
   if (bake.code !== 0) fail("bake", "Baking the studio edits into the film failed.", bake.tail);
   const linked = linkedFootage(project, dist);
   if (linked.draft) { emit({ stage: "draft", used: linked.used, message: "Draft quality: linked footage used preview copies" }); if (!args.out) out = path.join(path.dirname(out), named(true)); }
@@ -125,7 +160,7 @@ async function main() {
   const rargs = ["--yes", HF, "render", "-o", master, "--quality", "delivery", "--crf", "10", "--fps", String(fm.fps)];
   if (fm.base) rargs.push("-c", fm.base + "index.html");
   let last = 0;
-  const rend = await run(npx, rargs, { cwd: dist, onLine: (l) => {
+  const rend = await run(npx, [...npxPre, ...rargs], { cwd: dist, onLine: (l) => {
     const m = l.match(/^@hf-progress (\{.*\})/); if (!m) return;
     let p; try { p = JSON.parse(m[1]); } catch { return; }
     if (["capture", "encode", "render"].includes(p.code) && p.total && Date.now() - last > 250) { last = Date.now(); emit({ stage: "render", done: Math.min(p.done, frames), total: frames, pct: Math.round(100 * Math.min(p.done, frames) / frames) }); }
@@ -137,7 +172,7 @@ async function main() {
   emit({ stage: "encode", pct: 0 });
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const tmp = out + ".part.mp4";
-  const enc = await run("ffmpeg", ["-y", "-hide_banner", "-nostats", "-progress", "pipe:1", "-i", master, "-map", "0:v:0", "-map", "0:a?",
+  const enc = await run(FFMPEG, ["-y", "-hide_banner", "-nostats", "-progress", "pipe:1", "-i", master, "-map", "0:v:0", "-map", "0:a?",
     "-c:v", "libx264", "-profile:v", SETTINGS.profile, "-pix_fmt", SETTINGS.pix, "-preset", SETTINGS.preset, "-crf", String(SETTINGS.crf), "-r", String(fm.fps),
     "-c:a", "aac", "-b:a", SETTINGS.audioBitrate, "-movflags", "+faststart", tmp], { onLine: (l) => {
       const m = l.match(/^out_time_us=(\d+)/); if (m && fm.duration && Date.now() - last > 250) { last = Date.now(); emit({ stage: "encode", pct: Math.min(99, Math.round(+m[1] / 1e4 / fm.duration)) }); }

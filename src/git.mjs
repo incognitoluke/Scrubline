@@ -161,6 +161,10 @@ export async function push(root) {
 
 /** Commit only these paths (other changes stay uncommitted). Returns the new commit, or null if they didn't change. */
 export async function commitPaths(root, paths, message) {
+  // a path that is neither on disk nor in the index (comments.json before anyone has commented) would fail the pathspec
+  const tracked = new Set(((await git(root, ["ls-files", "-z", "--", ...paths], { allowFail: true })) || "").split("\0").filter(Boolean));
+  paths = paths.filter((p) => fs.existsSync(path.join(root, p)) || tracked.has(p) || [...tracked].some((t) => t.startsWith(p.replace(/\/$/, "") + "/")));
+  if (!paths.length) return null;
   await git(root, ["add", "-A", "--", ...paths]);
   const staged = await git(root, ["diff", "--cached", "--quiet", "--", ...paths], { allowFail: true });
   if (staged !== null) return null;

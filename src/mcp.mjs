@@ -14,6 +14,7 @@
 // No dependencies (Playwright is optional, for scrubline_frame).
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -27,8 +28,26 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(HERE, "..", "package.json")
 const text = (v) => ({ content: [{ type: "text", text: typeof v === "string" ? v : JSON.stringify(v, null, 2) }] });
 const tc = (t) => { const m = Math.floor(t / 60); return `${String(m).padStart(2, "0")}:${(t - m * 60).toFixed(2).padStart(5, "0")}`; };
 
-// ---- the session: one studio per Claude session. External mode drives a studio started with `npm start`.
+// ---- the session: the project Claude is working on (S), with one studio per project opened. External mode drives a studio started with `npm start`.
 let S = null;   // { studio?, origin, token, url, repo, project, branch, base, mode }
+// Every studio this server started, by project folder. Opening another project leaves the others running (a tab the user has
+// open on one keeps working); opening one again reuses its studio, or restarts it on the same port with the same secret, so
+// its link never changes within a Claude session. A studio in the same repository on another branch is closed, since the
+// branch switch changed its files under it (its tab says the studio was closed).
+const STUDIOS = new Map();   // project -> { studio, project, repo, base, branch, token, port }
+async function studioFor({ project, repo, base, branch }) {
+  const closed = [];
+  for (const x of [...STUDIOS.values()]) if (x.project !== project && repo && x.repo === repo && x.branch !== branch) {
+    await x.studio.close("replaced"); STUDIOS.delete(x.project); RETIRED.set(x.project, x); closed.push({ project: x.project, studio_link: x.studio.url, was_on: x.branch });
+  }
+  const had = STUDIOS.get(project) || RETIRED.get(project);
+  if (had && STUDIOS.has(project) && had.repo === repo && had.base === base) { had.branch = branch; return { studio: had.studio, reused: true, closed }; }
+  if (had && STUDIOS.has(project)) await had.studio.close("restarted");
+  const studio = await createStudio({ project, repo, base, token: had?.token, port: had?.port || +(process.env.SCRUBLINE_PORT || 4317), log: (m) => process.stderr.write(m + "\n") });
+  STUDIOS.set(project, { studio, project, repo, base, branch, token: studio.token, port: studio.port }); RETIRED.delete(project);
+  return { studio, reused: false, closed };
+}
+const RETIRED = new Map();   // closed studios' secrets and ports, so reopening the project gives the same link back
 const CLOUD = process.env.CLAUDE_CODE_REMOTE === "true";
 const DEFAULT_MODE = /^(github|local)$/.test(process.env.SCRUBLINE_MODE || "") ? process.env.SCRUBLINE_MODE : CLOUD ? "github" : "local";
 const STUDIO_URL = (process.env.SCRUBLINE_STUDIO_URL || "https://scrubline.video/").replace(/\/?$/, "/");
@@ -74,6 +93,15 @@ async function publish(file, message) {
   const c = await gitLock(() => G.commitPaths(S.repo, [file], message));
   if (c) await requestPush();
   return c;
+}
+/** For scrubline_open: what the studio will show (scenes per format), and a note when everything is inline in index.html. */
+async function structureNote(studio) {
+  try {
+    const r = await fetch(studio.origin + "/api/project", { headers: studio.token ? { Authorization: "Bearer " + studio.token } : {} }); if (!r.ok) return {};
+    const p = await r.json();
+    const scenes = Object.fromEntries(p.formats.map((f) => [f.id, [...(f.rootLayers ? ["main (index.html)"] : []), ...f.scenes.map((s) => s.cid)]]));
+    return { scenes, ...(p.formats.some((f) => f.rootLayers && !f.scenes.length) ? { structure_note: INLINE_NOTE } : {}) };
+  } catch { return {}; }
 }
 const hostedLink = (gh, branch, projectInRepo) =>
   `${STUDIO_URL}?repo=${encodeURIComponent(gh.owner + "/" + gh.name)}&branch=${encodeURIComponent(branch)}${projectInRepo && projectInRepo !== "." ? "&project=" + encodeURIComponent(projectInRepo) : ""}`;
@@ -198,9 +226,9 @@ server.tool("scrubline_open", {
   if (root && !br) br = await G.ensureBranch(root, branch || roundPrefix);
   const scope = root ? path.relative(root, proj).split(path.sep).join("/") || "." : null;   // what Scrubline commits: the project's folder only
 
-  // 4. the studio (replacing any earlier one)
-  if (S?.studio) await S.studio.close();
-  const studio = await createStudio({ project: proj, repo: root, base: br?.base || null, port: +(process.env.SCRUBLINE_PORT || 4317), log: (m) => process.stderr.write(m + "\n") });
+  // 4. the studio: one per project, kept for the whole Claude session, so a link the user has open keeps working
+  const { studio, reused, closed } = await studioFor({ project: proj, repo: root, base: br?.base || null, branch: br?.branch || null });
+  const others = [...STUDIOS.values()].filter((x) => x.studio !== studio).map((x) => ({ project: x.project, studio_link: x.studio.url }));
   S = { studio, origin: studio.origin, token: studio.token, url: studio.url, repo: root, project: proj, branch: br?.branch || null, base: br?.base || null, scope, roundPrefix };
   S.mode = mode;
   const rounds = await roundsReport(S);
@@ -234,6 +262,10 @@ server.tool("scrubline_open", {
     tell_the_user: `Your Scrubline studio is ready: ${studio.url}  (private: it only opens on this computer, and the link is the key, so don't share it)` +
       (CLOUD ? ". Note: this is a cloud session, so a localhost link won't open on your computer; mode \"github\" gives a link that does." : ""),
     opened_in_browser: !!opened,
+    ...(await structureNote(studio)),
+    ...(reused ? { same_link: "This project's studio was already running: the link is the same as before, and open tabs keep working." } : {}),
+    ...(others.length ? { other_studios: others, other_studios_note: "Studios for the other projects opened in this session are still running at their own links (tell the user, if they ask, that those links still work)." } : {}),
+    ...(closed.length ? { closed_studios: closed, closed_note: `Tell the user: the studio for ${closed.map((c) => path.basename(c.project)).join(", ")} was closed, because ${closed.length === 1 ? "it shares" : "they share"} this repository's working tree, which is now on ${br?.branch}. Its open tab says so; scrubline_open on it again gives it back (same link).` } : {}),
     repo: root, ...(cloned ? { cloned_to: root, note: "Edit the files under cloned_to (absolute paths). Only the project's folder is checked out there." } : {}),
     project: proj, project_in_repo: root ? path.relative(root, proj) || "." : null,
     branch: br ? { name: br.branch, from: br.base, created: br.created } : "not a git repo: changes are live in the studio but there's no branch to sync",
@@ -276,7 +308,7 @@ server.tool("scrubline_checkpoint", {
   if (push) pushed = GH() ? await requestPush() : await gitLock(() => G.push(s.repo));
   const unfinished = (readWork(s)?.units || []).filter((u) => u.state === "queued" || u.state === "working");
   const g = await s.studio.git();
-  s.studio.notify({ type: "git", git: { ...g, project: path.relative(s.repo, s.project) || "." } });
+  s.studio.notify({ type: "git", git: { ...g, project: s.scope || "." } });
   return text({ commit: commit || "nothing to commit", pushed: pushed ? `origin/${pushed}` : false, git: summary(g), ...(thumb ? { thumbnail: thumb } : {}),
     ...(unfinished.length ? { units_still_open: unfinished.map((u) => `${u.id} (${u.state})`), units_note: "These planned units aren't done: finish each with scrubline_unit_done (or scrubline_unit_failed). A checkpoint is for leftovers only, not a substitute for committing each unit." } : {}),
     ...(outside.length ? { outside_project: outside, note: `Not committed: ${outside.length} change${outside.length === 1 ? "" : "s"} outside ${s.scope}/. Scrubline only commits the video project.` } : {}) });
@@ -424,7 +456,7 @@ server.tool("scrubline_unit_done", {
     return { unit: unitView(u), commit: c ? `${c.short} ${c.subject}` : "nothing changed in this unit's files", left: left.map((x) => `${x.id} (${x.state})`) };
   });
   const pushed = await requestPush();
-  if (!GH()) { const g = await s.studio.git(); s.studio.notify({ type: "git", git: { ...g, project: path.relative(s.repo, s.project) || "." } }); }
+  if (!GH()) { const g = await s.studio.git(); s.studio.notify({ type: "git", git: { ...g, project: s.scope || "." } }); }
   return text({ ...r, pushed: pushed ? `origin/${pushed}` : false });
 });
 
@@ -492,13 +524,15 @@ server.tool("scrubline_export", {
 
 server.tool("scrubline_close", {
   title: "End the session",
-  description: "Stop the studio (the link stops working). The branch and its commits stay as they are.",
+  description: "Stop the current project's studio (its link stops working, and an open tab says so); studios of other projects opened in this session keep running. The branch and its commits stay as they are.",
 }, async () => {
   if (!S || S.external) return text("No session started by this server.");
-  await S.studio.close(); const b = S.branch; S = null;
+  await S.studio.close("closed"); const x = STUDIOS.get(S.project); if (x) { STUDIOS.delete(S.project); RETIRED.set(S.project, x); } const b = S.branch; S = null;
   return text(`Studio stopped.${b ? ` The work is on branch ${b}.` : ""}`);
 });
 
+const INLINE_NOTE = "Everything in this video is authored in index.html, so the studio shows it as one scene (\"Whole film\"), with each timed clip (data-start) as a layer, and every unit shares that one file, so units can't run in parallel. " +
+  "For a timeline the reviewer can work scene by scene, put each scene or overlay (captions, titles, a CTA card) in its own compositions/<name>.html (everything inside <template>) and mount it from index.html with data-composition-src, data-start and data-duration.";
 server.tool("scrubline_project", {
   title: "Project and scenes",
   description: "The video project open in Scrubline: each format (e.g. 16:9, 9:16) with its size, length and scenes (id, start, duration, source file). Use it to map a timecode to the scene file to edit. Times are the source's: reviewers' scene edits (deleted, longer or shorter scenes, which ripple the later ones) are in scrubline_overrides under scenes, per format, and the studio and the render apply them.",
@@ -506,9 +540,12 @@ server.tool("scrubline_project", {
 }, async () => {
   need(); await syncIn();
   const p = await call("project");
+  const clipView = (c) => ({ id: c.id, tag: c.tag, start: c.start, end: c.dur == null ? null : +(c.start + c.dur).toFixed(3), ...(c.src ? { src: c.src } : {}) });
   return text({ name: p.name, path: S.project ?? null, studio: S.url, formats: p.formats.map((f) => ({ id: f.id, size: `${f.width}x${f.height}`, duration: f.duration,
-    scenes: [...(f.rootLayers ? [{ id: "main", start: 0, end: f.duration, file: f.base + "index.html", note: "layers authored in the root composition, on screen under every scene for the whole film" }] : []),
-      ...f.scenes.map((s) => ({ id: s.cid, start: s.start, end: +(s.start + s.dur).toFixed(3), file: f.base + s.src }))] })) });
+    scenes: [...(f.rootLayers ? [{ id: "main", start: 0, end: f.duration, file: f.base + "index.html", note: "layers authored in the root composition, on screen under every scene for the whole film",
+        ...(f.clips?.length ? { clips: f.clips.map(clipView) } : {}) }] : []),
+      ...f.scenes.map((s) => ({ id: s.cid, start: s.start, end: +(s.start + s.dur).toFixed(3), file: f.base + s.src }))],
+    ...(f.rootLayers && !f.scenes.length ? { note: INLINE_NOTE } : {}) })) });
 });
 
 server.tool("scrubline_comments", {
@@ -598,18 +635,58 @@ server.tool("scrubline_set_override", {
   return text(o);
 });
 
-// Playwright is optional: look for it next to Scrubline, in the project, the repo, then globally (NODE_PATH).
-function loadPlaywright() {
-  const bases = [path.join(HERE, ".."), S?.project, S?.repo, process.cwd()].filter(Boolean);
+// Playwright is optional: look for it next to Scrubline, in the project, the repo, Scrubline's own runtime folder, then
+// globally (NODE_PATH). The plugin runs from a checkout without `npm install`, so the first scrubline_frame installs it
+// into ~/.scrubline/runtime (the version package.json lists; SCRUBLINE_NO_INSTALL=1 turns that off), and the browser is
+// the Chrome or Edge already on the computer before a Chromium download.
+const RUNTIME = path.join(process.env.SCRUBLINE_HOME || path.join(os.homedir(), ".scrubline"), "runtime");
+const PW_VERSION = JSON.parse(fs.readFileSync(path.join(HERE, "..", "package.json"), "utf8")).optionalDependencies?.playwright || "latest";
+function findPlaywright() {
+  const bases = [path.join(HERE, ".."), S?.project, S?.repo, RUNTIME, process.cwd()].filter(Boolean);
   for (const b of bases) { try { return createRequire(path.join(b, "noop.js"))("playwright"); } catch {} }
   try { return createRequire(import.meta.url)("playwright"); } catch {}
-  throw new Error("scrubline_frame needs Playwright: run `npm i playwright && npx playwright install chromium` in the Scrubline folder or the project (or set NODE_PATH to a global install).");
+  return null;
+}
+/** npm (or npx) run by this node, without a shell: npm.cmd can't be spawned directly on Windows. */
+function npmRun(tool, args, cwd) {
+  const cli = path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", tool + "-cli.js");
+  const [cmd, pre] = fs.existsSync(cli) ? [process.execPath, [cli]] : [process.platform === "win32" ? tool + ".cmd" : tool, []];
+  return new Promise((ok, bad) => {
+    const p = spawn(cmd, [...pre, ...args], { cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, shell: process.platform === "win32" && cmd.endsWith(".cmd") });
+    let out = ""; p.stdout.on("data", (b) => (out += b)); p.stderr.on("data", (b) => (out += b));
+    p.on("error", bad); p.on("close", (c) => (c ? bad(new Error(`${tool} ${args.join(" ")} failed:\n${out.trim().split("\n").slice(-8).join("\n")}`)) : ok(out)));
+  });
+}
+const NO_PW = "scrubline_frame needs Playwright (a headless browser driver).";
+let installing = null, installedNote = null;
+async function loadPlaywright() {
+  const pw = findPlaywright(); if (pw) return pw;
+  if (process.env.SCRUBLINE_NO_INSTALL === "1") throw new Error(`${NO_PW} Install it with \`npm i playwright@${PW_VERSION}\` in ${path.join(HERE, "..")} (or in the project), or unset SCRUBLINE_NO_INSTALL to let Scrubline install it in ${RUNTIME}.`);
+  installing ||= (async () => {
+    fs.mkdirSync(RUNTIME, { recursive: true });
+    if (!fs.existsSync(path.join(RUNTIME, "package.json"))) fs.writeFileSync(path.join(RUNTIME, "package.json"), JSON.stringify({ name: "scrubline-runtime", private: true }, null, 2) + "\n");
+    await npmRun("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error", `playwright@${PW_VERSION}`], RUNTIME);
+    installedNote = `Installed Playwright ${PW_VERSION} in ${RUNTIME} (once).`;
+  })().finally(() => { installing = null; });
+  try { await installing; } catch (e) { throw new Error(`${NO_PW} Scrubline tried to install it in ${RUNTIME} and couldn't: ${e.message}\nInstall it by hand: \`npm i playwright@${PW_VERSION}\` in ${path.join(HERE, "..")}.`); }
+  const again = findPlaywright(); if (again) return again;
+  throw new Error(`${NO_PW} It was installed in ${RUNTIME} but couldn't be loaded.`);
 }
 let browser = null;
 async function launch() {
-  const { chromium } = loadPlaywright();
-  if (!browser) { try { browser = await chromium.launch(); } catch (e) { browser = await chromium.launch({ executablePath: process.env.SCRUBLINE_CHROMIUM || "/opt/pw-browsers/chromium" }).catch(() => { throw e; }); } }
-  return browser;
+  const { chromium } = await loadPlaywright();
+  if (browser) return browser;
+  // Playwright's own Chromium, a Chromium named by SCRUBLINE_CHROMIUM (or the cloud container's), then Chrome or Edge
+  const tries = [{}, ...[process.env.SCRUBLINE_CHROMIUM, "/opt/pw-browsers/chromium"].filter((p) => p && fs.existsSync(p)).map((executablePath) => ({ executablePath })), { channel: "chrome" }, { channel: "msedge" }];
+  let first = null;
+  for (const o of tries) { try { browser = await chromium.launch(o); return browser; } catch (e) { first ||= e; } }
+  if (process.env.SCRUBLINE_NO_INSTALL !== "1") {                          // no browser at all: Playwright's Chromium, once
+    try {
+      const at = [path.join(HERE, ".."), S?.project, S?.repo, RUNTIME].filter(Boolean).map((b) => { try { return createRequire(path.join(b, "noop.js")).resolve("playwright/package.json"); } catch { return null; } }).find(Boolean);
+      const cli = path.join(path.dirname(at), "cli.js");
+      await new Promise((ok, bad) => { const p = spawn(process.execPath, [cli, "install", "chromium"], { stdio: "ignore", windowsHide: true }); p.on("error", bad); p.on("close", (c) => (c ? bad(new Error("playwright install chromium: exit " + c)) : ok())); }); browser = await chromium.launch(); installedNote = (installedNote ? installedNote + " " : "") + "Downloaded Playwright's Chromium (once)."; return browser; } catch {}
+  }
+  throw new Error(`scrubline_frame couldn't start a browser: ${String(first?.message || first).split("\n")[0]}. Install Chrome or Edge, or run \`npx playwright install chromium\`, or set SCRUBLINE_CHROMIUM to a Chromium executable.`);
 }
 
 // Thumbnail: one frame from the first five seconds of the first format (five sixths of the way in, where an opening
@@ -668,10 +745,11 @@ server.tool("scrubline_frame", {
     await page.waitForFunction(() => window.__scrublineReady === true, null, { timeout: 90000 });
     await page.waitForTimeout(150);
     const png = await page.locator("#scrubline-frame").screenshot({ type: "png" });
-    return { content: [{ type: "image", data: png.toString("base64"), mimeType: "image/png" }, { type: "text", text: `${f.id} at ${tc(t)} (${t}s)` }] };
+    const note = installedNote; installedNote = null;
+    return { content: [{ type: "image", data: png.toString("base64"), mimeType: "image/png" }, { type: "text", text: `${f.id} at ${tc(t)} (${t}s)${note ? "\n" + note : ""}` }] };
   } finally { await ctx.close(); }
 });
 
-const bye = async () => { try { await S?.studio?.close(); await browser?.close(); } catch {} process.exit(0); };
+const bye = async () => { try { for (const x of STUDIOS.values()) await x.studio.close("ended"); await browser?.close(); } catch {} process.exit(0); };
 process.on("SIGINT", bye); process.on("SIGTERM", bye);
 server.start();

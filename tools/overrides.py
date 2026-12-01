@@ -126,39 +126,104 @@ def _css_val(v):
 def _num(v):
     return ("%.3f" % v).rstrip("0").rstrip(".") or "0"
 
-def _scenes(html, E):
-    """Scene edits on the root page: drop deleted mounts, rewrite each mount's data-start and data-duration (scenes stay
-    back to back, gaps kept), the film's data-duration, and cut the music (with its fade-out) at the film's new end."""
+_TAG = r'<([a-zA-Z][\w-]*)\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*>'
+
+def _attrs(tag):
+    """A tag's attributes (lower-cased names), as src/compositions.js attrsOf."""
+    body = re.sub(r'^<[a-zA-Z][\w-]*', '', tag)
+    body = re.sub(r'/?>$', '', body)
+    return {k.lower(): (a if a is not None else b if b is not None else c if c is not None else "")
+            for k, a, b, c in re.findall(r'([^\s"\'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'=<>`]+)))?', body)}
+
+def _number(v):
+    try:
+        f = float(v)
+        return f if f == f and f not in (float("inf"), float("-inf")) else None
+    except (TypeError, ValueError):
+        return None
+
+def _set_attr(tag, name, val):
+    if re.search(r'\s%s\s*=' % re.escape(name), tag):
+        return re.sub(r'(\s%s\s*=\s*)(?:"[^"]*"|\'[^\']*\'|[^\s>]+)' % re.escape(name), lambda mm: mm.group(1) + '"%s"' % val, tag, count=1)
+    return re.sub(r'\s*(/?>)$', lambda mm: ' %s="%s"%s' % (name, val, mm.group(1)), tag, count=1)
+
+def scene_mounts(html, read=None):
+    """The scene mounts on a root page, as the studio reads them (src/compositions.js parseRoot): any attribute order or
+    layout; a mount without data-composition-id takes its scene file's, without data-start starts at 0, without
+    data-duration lasts its file's data-duration or the rest of the film. read(rel) returns a scene file's text, or None.
+    Each: { "span": (start, end) in html, "tag", "cid", "src", "start", "dur" }. Returns (main tag span, its attrs, mounts)."""
+    text = re.sub(r'<!--[\s\S]*?-->', lambda mm: " " * len(mm.group(0)), html)
+    text = re.sub(r'<(script|style|template|noscript)\b[\s\S]*?</\1\s*>', lambda mm: " " * len(mm.group(0)), text, flags=re.I)
+    tags = [(mm.span(), mm.group(0), _attrs(mm.group(0))) for mm in re.finditer(_TAG, text)]
+    main = next((t for t in tags if t[2].get("data-composition-id") == "main"), None)
+    if not main:
+        return None, None, []
+    film = _number(main[2].get("data-duration")) or 0.0
+    out, seen = [], set()
+    for span, _, at in tags:
+        if at is main[2] or "data-composition-src" not in at:
+            continue
+        src = at["data-composition-src"].strip()
+        src = src[2:] if src.startswith("./") else src
+        if not src or re.match(r'^[a-zA-Z][\w+.-]*:|^/', src) or "\\" in src or any(x in ("..", ".") for x in src.split("/")):
+            continue
+        fcid, fdur = None, None
+        if not (at.get("data-composition-id") and "data-duration" in at) and read:
+            body = read(src)
+            if body:
+                body = re.sub(r'</?template\b[^>]*>', '', body)
+                r = next((_attrs(mm.group(0)) for mm in re.finditer(_TAG, body) if "data-composition-id" in _attrs(mm.group(0))), None)
+                if r:
+                    fcid = r["data-composition-id"] if re.match(r'^[\w-]+$', r["data-composition-id"] or "") else None
+                    fdur = _number(r.get("data-duration"))
+        ok = lambda v: v if v and re.match(r'^[\w-]+$', v) else None
+        cid = ok(at.get("data-composition-id")) or fcid or ok(at.get("id")) or ok(re.sub(r'[^\w-]+', "-", re.sub(r'\.html?$', "", src.split("/")[-1], flags=re.I))) or "scene"
+        i = 2
+        while cid in seen:
+            cid = re.sub(r'-\d+$', "", cid) + "-%d" % i; i += 1
+        seen.add(cid)
+        start = _number(at.get("data-start"))
+        start = 0.0 if start is None else start
+        dur = _number(at.get("data-duration"))
+        dur = dur if dur is not None else fdur if fdur is not None else max(0.0, round(film - start, 3))
+        out.append({"span": span, "tag": html[span[0]:span[1]], "cid": cid, "src": src, "start": start, "dur": dur})
+    return main[0], main[2], out
+
+def _scenes(html, E, read=None):
+    """Scene edits on the root page: drop deleted mounts, rewrite each mount's data-start and data-duration, the film's
+    data-duration, and cut the music (with its fade-out) at the film's new end. As the studio (applyScenes in
+    public/app.js): a scene that overlaps no other is in the sequence, so a longer, shorter or deleted one moves everything
+    after it (gaps kept); one that overlaps another (captions over the whole film) is an overlay, and its edits change its
+    own length only."""
     if not E:
         return html
-    mounts = []
-    for m in re.finditer(r'<div\b[^>]*\bdata-composition-src="[^"]*"[^>]*>\s*</div>', html):
-        tag = m.group(0)
-        cid, st, du = (re.search(r'\b%s="([^"]*)"' % a, tag) for a in ("data-composition-id", "data-start", "data-duration"))
-        if cid and st and du:
-            mounts.append({"m": m, "cid": cid.group(1), "start": float(st.group(1)), "dur": float(du.group(1))})
+    main_span, main_at, mounts = scene_mounts(html, read)
     if not mounts:
         return html
-    alive = [x for x in mounts if not (E.get(x["cid"]) or {}).get("removed")] or mounts
-    t, prev_end0, out, last = 0.0, 0.0, [], 0
-    for x in sorted(mounts, key=lambda x: x["start"]):
+    alive = [x for x in mounts if not (E.get(x["cid"]) or {}).get("removed")]
+    eps = 1e-6
+    for x in mounts:
         e = E.get(x["cid"]) or {}
-        gap = max(0.0, x["start"] - prev_end0); prev_end0 = x["start"] + x["dur"]
-        if x not in alive:
-            x["new"] = None; continue
-        x["new"] = (t + gap, max(0.5, float(e.get("duration") or x["dur"])))
-        t = x["new"][0] + x["new"][1]
-    for x in sorted(mounts, key=lambda x: x["m"].start()):
-        out.append(html[last:x["m"].start()])
-        if x["new"]:
-            tag = x["m"].group(0)
-            tag = re.sub(r'\bdata-start="[^"]*"', 'data-start="%s"' % _num(x["new"][0]), tag, count=1)
-            tag = re.sub(r'\bdata-duration="[^"]*"', 'data-duration="%s"' % _num(x["new"][1]), tag, count=1)
-            out.append(tag)
-        last = x["m"].end()
+        x["removed"] = bool(e.get("removed")) and bool(alive)
+        x["new_dur"] = max(0.5, float(e.get("duration") or x["dur"]))
+        x["delta"] = -x["dur"] if x["removed"] else x["new_dur"] - x["dur"]
+    seq = [x for x in mounts if not any(o is not x and o["start"] < x["start"] + x["dur"] - eps and x["start"] < o["start"] + o["dur"] - eps for o in mounts)]
+    shift = lambda t0: sum(o["delta"] for o in seq if o["start"] + o["dur"] <= t0 + eps)
+    film0 = _number(main_at.get("data-duration")) or 0.0
+    t = film0 + shift(film0)
+    out, last = [], 0
+    for x in sorted(mounts, key=lambda x: x["span"][0]):
+        out.append(html[last:x["span"][0]])
+        if not x["removed"]:
+            tag = _set_attr(x["tag"], "data-start", _num(x["start"] + shift(x["start"])))
+            out.append(_set_attr(tag, "data-duration", _num(x["new_dur"])))
+        else:                                              # a deleted mount: the whole element (it's empty)
+            rest = re.match(r'\s*</[a-zA-Z][\w-]*\s*>', html[x["span"][1]:])
+            x["span"] = (x["span"][0], x["span"][1] + (rest.end() if rest else 0))
+        last = x["span"][1]
     out.append(html[last:])
     html = "".join(out)
-    html = re.sub(r'(<[^>]*\bdata-composition-id="main"[^>]*\bdata-duration=")[^"]*"', lambda mm: mm.group(1) + _num(t) + '"', html, count=1)
+    html = re.sub(_TAG, lambda m2: _set_attr(m2.group(0), "data-duration", _num(t)) if _attrs(m2.group(0)).get("data-composition-id") == "main" else m2.group(0), html)
     def music(mm):                                         # the root's music: cut at the film's end; its fade-out follows the cut
         tag = mm.group(0); d = re.search(r'\bdata-duration="([\d.]+)"', tag)
         if d and float(d.group(1)) > t:
@@ -169,8 +234,9 @@ def _scenes(html, E):
 def _esc(s):
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
-def apply(html, ov, is_index=False, fmt=None):
-    """Apply overrides to one composition file. fmt: its format id (format_of()); default: from its size."""
+def apply(html, ov, is_index=False, fmt=None, base_dir=None):
+    """Apply overrides to one composition file. fmt: its format id (format_of()); default: from its size. base_dir: the
+    file's folder, so a scene mount without an id can be read from its file (as the studio does)."""
     for eid, txt in ov["text"].items():
         # <tag ... id="eid" ...>TEXT<br>MORE  -> replace the leading text (and <br>s) after the opening tag
         new = "<br>".join(_esc(line) for line in str(txt).split("\n"))
@@ -229,7 +295,14 @@ def apply(html, ov, is_index=False, fmt=None):
             id_of = lambda tag: (lambda i: cid + ":" + i.group(1) if i else None)(re.search(r'\bid="([^"]+)"', tag))
             html = _audio(html, id_of, ov)
     if is_index:
-        html = _scenes(html, _for(ov, "scenes", fmt or _fmt_from_html(html)))
+        read = None
+        if base_dir:
+            def read(rel):
+                try:
+                    return open(os.path.join(base_dir, rel), encoding="utf-8").read()
+                except OSError:
+                    return None
+        html = _scenes(html, _for(ov, "scenes", fmt or _fmt_from_html(html)), read)
     if is_index and ov["tokens"]:
         css = ":root { %s }" % "; ".join("%s: %s" % (k, v) for k, v in ov["tokens"].items())
         html = html.replace("</style>", "      /* Scrubline studio overrides */\n      %s\n    </style>" % css, 1)

@@ -422,6 +422,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     const t = qs.has("t") ? +qs.get("t") : +(ss.get("scrubline.t") || 0);
     if (FRAME_MODE) { seek(t); requestAnimationFrame(() => requestAnimationFrame(() => { window.__scrublineReady = true; })); return; }
     try { S.mute = JSON.parse(sessionStorage.getItem("scrubline.lanes") || "{}") || {}; } catch { S.mute = {}; }
+    try { S.peek = JSON.parse(sessionStorage.getItem("scrubline.peek." + S.fmt.id) || "[]") || []; } catch { S.peek = []; }
+    applyPeek();
     S.vol = clamp(+store.get("vol", 0.8), 0, 1); $("scrubline-vol").value = Math.round(S.vol * 100);
     loadAssets(); if (!STATIC) api("git").then((g) => { renderGit(g); afterReload(); }).catch(() => {});
     if (STATIC) setLive("demo"); else live();
@@ -511,6 +513,11 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     m.el = el; m.label = root.dataset.scrublineLabel || "Whole film";
   }
   function registerMedia(m, el, skip = null) {
+    // timed elements (Hyperframes clips: data-start / data-duration, seconds in the file that declares them), shown only in
+    // their window, as the runtime does; data-hidden ones never. Scene hosts and composition roots are timed by their mounts.
+    m.timed = [...el.querySelectorAll("[data-start]")].filter((n) => n.tagName !== "AUDIO" && !n.hasAttribute("data-composition-id") && !n.hasAttribute("data-composition-src"))
+      .map((n) => ({ el: n, at: +n.dataset.start || 0, dur: n.dataset.duration != null && n.dataset.duration !== "" && isFinite(+n.dataset.duration) ? +n.dataset.duration : Infinity }));
+    el.querySelectorAll("[data-hidden]").forEach((n) => n.setAttribute("data-scrubline-off", ""));
     el.querySelectorAll("video[data-start]").forEach((v) => { v.muted = true; v.preload = "auto"; S.videos.push({ v, m, at: +v.dataset.start, dur: +(v.dataset.duration || 1e9), from: +(v.dataset.mediaStart || 0) }); });
     el.querySelectorAll("audio[data-start]").forEach((a) => {
       if (skip && a.getAttribute("src") === skip.getAttribute("src")) { a.remove(); return; }   // the music: the studio plays it itself
@@ -569,7 +576,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       for (const l of S.lanes) if (l.media && l.media.m === m) loadPeaks(l);
     }
     applyOverrides(); S.layers = S.mounts.map(buildLayers); applyTiming();
-    S.cur = -1; seek(t);
+    applyPeek(); S.cur = -1; seek(t);
     renderTimeline(); renderInspector(); renderPins();
     S.sceneReloads = (S.sceneReloads || 0) + ms.length;
     window.scrubline && (window.scrubline.sceneReloads = S.sceneReloads);
@@ -626,8 +633,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       if (tw) { L.tws.push(tw); if (!S.orig.has(tw)) { S.orig.set(tw, tw.startTime()); S.origDur.set(tw, tw.timeScale()); } }
       L.segs.push([m.start + a, Math.max(d, 0.03)]);
     };
-    if (!tl) return { m, layers: [] };
-    for (const tw of tl.getChildren(true, true, false)) {
+    for (const tw of tl && tl.getChildren ? tl.getChildren(true, true, false) : []) {
       if (window.ScrublineRuntime.ours(tw)) continue;                       // a trim's own fade-out, not the scene's
       const a = tw.startTime(), d = tw.duration() / (tw.timeScale() || 1); let targets = [];
       try { targets = tw.targets(); } catch {}
@@ -644,6 +650,11 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         }
       }
     }
+    // clips with no animation of their own (a video shot, a still, a caption that just appears) are layers too, for their window
+    (m.timed || []).forEach((c, i) => {
+      const key = m.cid + ":" + (c.el.id || "clip-" + i); if (map.has(key)) return;
+      add(key, c.el.id || "(unnamed)", kindOf(c.el), c.at, Math.max(0.03, Math.min(isFinite(c.dur) ? c.dur : Infinity, m.dur - c.at)), c.el, null);
+    });
     const layers = [...map.values()].sort((x, y) => (x.tws[0] ? S.orig.get(x.tws[0]) : x.segs[0][0] - m.start) - (y.tws[0] ? S.orig.get(y.tws[0]) : y.segs[0][0] - m.start));
     for (const L of layers) { L.a = Math.min(...L.segs.map((s) => s[0])); L.b = Math.max(...L.segs.map((s) => s[0] + s[1])); }
     return { m, layers };
@@ -769,6 +780,21 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     try { ac = new AudioContext(); const src = ac.createMediaElementSource(audio); gainNode = ac.createGain(); src.connect(gainNode).connect(ac.destination); }
     catch { ac = null; gainNode = null; }
   }
+  // ---- the eye on a layer: hide it in this studio only, to see what's behind it (like M and S on a sound: never saved, never rendered)
+  function applyPeek() {
+    let st = document.getElementById("scrubline-peek");
+    if (!st) { st = document.createElement("style"); st.id = "scrubline-peek"; document.head.appendChild(st); }
+    const els = FRAME_MODE ? [] : (S.peek || []).map((k) => { const i = k.indexOf(":"), m = S.mounts.find((x) => x.cid === k.slice(0, i)); return m && m.el ? m.el.querySelector("#" + CSS.escape(k.slice(i + 1))) : null; }).filter(Boolean);
+    // never in a recorded draft (the studio is .is-recording then): the eye is for looking, not for the film
+    st.textContent = els.length ? els.map((el) => ".sl-studio:not(.is-recording) #" + CSS.escape(el.id)).join(",") + "{visibility:hidden!important}" : "";
+    S.peekEls = els;
+  }
+  function togglePeek(key) {
+    const l = new Set(S.peek || []); if (l.has(key)) l.delete(key); else l.add(key);
+    S.peek = [...l]; try { sessionStorage.setItem("scrubline.peek." + S.fmt.id, JSON.stringify(S.peek)); } catch {}
+    applyPeek(); renderTimeline(); if (typeof drawSel === "function") drawSel();
+    const t = S.cur; S.cur = -1; seek(t);
+  }
   const laneMuted = (key) => { const solo = Object.entries(S.mute || {}).filter(([, v]) => v === "s").map(([k]) => k); return solo.length ? !solo.includes(key) : (S.mute || {})[key] === "m"; };
   function applyGain() {
     if (!S.fmt) return;
@@ -804,21 +830,30 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
 
   // ------------------------------------------------------------ playback
   function beatAt(t) { let lo = 0, hi = S.beats.length - 1, a = 0; while (lo <= hi) { const md = (lo + hi) >> 1; if (S.beats[md] <= t + 1e-4) { a = md; lo = md + 1; } else hi = md - 1; } return a; }
+  /** The scene playing at t: scenes may overlap (captions over the whole film, a title over its first seconds), so the
+   *  most specific one wins (the latest to start, then the shortest); past the end, the last. */
+  const sceneOn = (m, t) => t >= m.start && (t < m.start + m.dur || (t >= S.fmt.duration - 1e-6 && t <= m.start + m.dur + 1e-6));
   function sceneAt(t) {
-    const sc = S.mounts.filter((m) => !m.root);
-    return sc.find((m, i) => t >= m.start && (t < m.start + m.dur || i === sc.length - 1)) || S.mounts.find((m) => m.root);
+    const sc = S.mounts.filter((m) => !m.root), on = sc.filter((m) => sceneOn(m, t));
+    if (on.length) return on.reduce((a, b) => (b.start > a.start + 1e-6 || (Math.abs(b.start - a.start) <= 1e-6 && b.dur < a.dur) ? b : a));
+    const last = sc.length ? sc.reduce((a, b) => (b.start >= a.start ? b : a)) : null;   // after the last scene starts, it stays current
+    return (last && t >= last.start ? last : null) || S.mounts.find((m) => m.root);
   }
   function seek(t) {
     S.cur = clamp(t, 0, S.fmt.duration);
     const now = sceneAt(S.cur);
     for (const m of S.allMounts || S.mounts) if (m.removed) m.el.hidden = true;
     for (const m of S.mounts) {
-      const on = m === now || !!m.root; m.el.hidden = !on;
+      const on = m === now || !!m.root || sceneOn(m, S.cur); m.el.hidden = !on;      // every scene on screen at t (overlays too)
       if (on) { const tl = window.__timelines[m.cid]; if (tl) tl.seek(Math.min(S.cur - m.start, m.dur - 1e-3), false); }
+      if (on) for (const c of m.timed || []) {
+        const local = S.cur - m.start, off = c.el.hasAttribute("data-hidden") || local < c.at - 1e-6 || local >= c.at + c.dur - 1e-6;
+        if (off !== c.el.hasAttribute("data-scrubline-off")) c.el.toggleAttribute("data-scrubline-off", off);
+      }
     }
     for (const xm of S.videos.concat(S.media)) {
       const local = S.cur - xm.m.start - xm.at;
-      if (local < 0 || local > xm.dur || xm.m.el.hidden || (S.hiddenEls || []).some((h) => h.contains(xm.v))) { if (!xm.v.paused) xm.v.pause(); continue; }
+      if (local < 0 || local > xm.dur || xm.m.el.hidden || (S.hiddenEls || []).concat(S.peekEls || []).some((h) => h.contains(xm.v))) { if (!xm.v.paused) xm.v.pause(); continue; }
       const want = xm.from + local;
       if (S.playing) { if (xm.v.paused) xm.v.play().catch(() => {}); if (Math.abs(xm.v.currentTime - want) > 0.25) xm.v.currentTime = want; }
       else { if (!xm.v.paused) xm.v.pause(); if (Math.abs(xm.v.currentTime - want) > 0.02) xm.v.currentTime = want; }
@@ -937,10 +972,11 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         const hid = isHidden(ly.key);
         const edited = !!ly.el && (ly.el.id in T || ly.el.id in (S.overrides.styles || {}) || ly.key in (S.overrides.timing || {}) || ly.key in (S.overrides.duration || {}) || ly.key in fov("transform") || ly.key in fov("box") || ly.key in fov("trim") || hid || [...ly.el.querySelectorAll("[id]")].some((c) => c.id in T));
         const sel = S.sel === ly.key, k = KIND[ly.kind] || KIND.shape;
-        lh += `<button type="button" data-key="${esc(ly.key)}" class="sl-tl__lbl is-sub${sel ? " is-sel" : ""}" title="${esc(ly.name)} · ${esc(ly.id)}"><span class="sl-i sm ${k[0]}" aria-hidden="true" style="color:${k[1]}"></span><span class="scrubline-lname">${esc(ly.name)}</span>${edited ? `<span class="sl-dot sl-dot--hollow" style="color:var(--sl-status-unsaved)" title="Edited"></span>` : ""}<code>${esc(ly.id)}</code></button>`;
+        const peeked = (S.peek || []).includes(ly.key);
+        lh += `<div class="scrubline-lrow${peeked ? " is-peeked" : ""}">${ly.el ? `<button type="button" class="scrubline-eye" data-peek="${esc(ly.key)}" aria-pressed="${peeked}" aria-label="${peeked ? "Show" : "Hide"} ${esc(ly.name)} in the studio" title="${peeked ? "Show" : "Hide"} in the studio only (not saved, not in the film)">${icon(peeked ? "i-eye-off" : "i-eye")}</button>` : ""}<button type="button" data-key="${esc(ly.key)}" class="sl-tl__lbl is-sub${sel ? " is-sel" : ""}" title="${esc(ly.name)} · ${esc(ly.id)}"><span class="sl-i sm ${k[0]}" aria-hidden="true" style="color:${k[1]}"></span><span class="scrubline-lname">${esc(ly.name)}</span>${edited ? `<span class="sl-dot sl-dot--hollow" style="color:var(--sl-status-unsaved)" title="Edited"></span>` : ""}<code>${esc(ly.id)}</code></button></div>`;
         const grab = isRetimable(ly) && S.canEdit, moved = isRetimable(ly) && S.touched.has(ly.key) && (ly.key in (S.overrides.timing || {}) || ly.key in (S.overrides.duration || {}));
         const onEnd = grab ? onScreenEnd(ly) : ly.b;                           // an item with no exit stays on screen after its animation: the bar runs on, lighter
-        let bar = `<span class="sl-tbar sl-tbar--${ly.kind}${sel ? " is-sel" : ""}${moved ? " is-moved" : ""}${grab ? " is-grab" : ""}${hid ? " is-hidden" : ""}${(S.multi || []).includes(ly.key) ? " is-multi" : ""}" data-key="${esc(ly.key)}" style="${pos(ly.a, onEnd)}"${grab ? ` tabindex="0" role="slider" aria-label="${esc(ly.name)}, ${esc(ly.id)}" aria-valuemin="0" aria-valuemax="${S.fmt.duration}" aria-valuenow="${ly.a.toFixed(2)}" aria-valuetext="starts ${ly.a.toFixed(2)} seconds, length ${(ly.b - ly.a).toFixed(2)} seconds"` : isRetimable(ly) ? "" : ` title="Driven by script: ask Claude to change it"`}>`
+        let bar = `<span class="sl-tbar sl-tbar--${ly.kind}${sel ? " is-sel" : ""}${moved ? " is-moved" : ""}${grab ? " is-grab" : ""}${hid ? " is-hidden" : ""}${(S.multi || []).includes(ly.key) ? " is-multi" : ""}${peeked ? " is-peeked" : ""}" data-key="${esc(ly.key)}" style="${pos(ly.a, onEnd)}"${grab ? ` tabindex="0" role="slider" aria-label="${esc(ly.name)}, ${esc(ly.id)}" aria-valuemin="0" aria-valuemax="${S.fmt.duration}" aria-valuenow="${ly.a.toFixed(2)}" aria-valuetext="starts ${ly.a.toFixed(2)} seconds, length ${(ly.b - ly.a).toFixed(2)} seconds"` : isRetimable(ly) ? "" : ` title="Driven by script: ask Claude to change it"`}>`
           + (grab ? `<span class="sl-rbar__h sl-rbar__h--l" data-h="l" aria-hidden="true"></span><span class="sl-rbar__h sl-rbar__h--r" data-h="r" aria-hidden="true"></span>` : "") + `</span>`;
         if (moved) { const o = origSpan(ly); bar = `<span class="sl-tbar is-ghost" style="${pos(o.a, o.b)}"></span>` + bar; }
         if (grab && !hid) {                                                    // the entrance and the exit a trim moves, shaded on the bar
@@ -1107,16 +1143,25 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (!S.allMounts) return;
     if (S.fmt.duration0 == null) S.fmt.duration0 = S.fmt.duration;
     const E = fov("scenes"), keep = [];
-    let t = 0, prevEnd0 = 0;
-    const alive = S.allMounts.filter((m) => !m.root && !(E[m.cid] || {}).removed);
-    const root = S.allMounts.find((m) => m.root);                            // layers authored in the root page: they span the whole film
-    for (const m of S.allMounts) {
-      if (m.root) continue;
-      m.dur0 ??= m.dur; m.start0 ??= m.start;
-      const e = E[m.cid] || {}, gap = Math.max(0, m.start0 - prevEnd0); prevEnd0 = m.start0 + m.dur0;
-      if (e.removed && alive.length) { m.removed = true; m.el.hidden = true; continue; }
-      m.removed = false; m.start = +(t + gap).toFixed(6); m.dur = Math.max(MIN_SCENE, num(e.duration, m.dur0)); t = +(m.start + m.dur).toFixed(6); keep.push(m);
+    const scenes = S.allMounts.filter((m) => !m.root), root = S.allMounts.find((m) => m.root);   // root: layers authored in the root page, the whole film
+    for (const m of scenes) { m.dur0 ??= m.dur; m.start0 ??= m.start; }
+    const alive = scenes.filter((m) => !(E[m.cid] || {}).removed);
+    const delta = new Map();
+    for (const m of scenes) {
+      const e = E[m.cid] || {};
+      m.removed = !!(e.removed && alive.length); m.dur = Math.max(MIN_SCENE, num(e.duration, m.dur0));
+      delta.set(m, m.removed ? -m.dur0 : m.dur - m.dur0);
     }
+    // A scene that overlaps no other is in the film's sequence: a longer, shorter or deleted one moves everything after it
+    // (gaps kept). One that overlaps another (captions over the whole film, a title over a shot) is an overlay: its edits
+    // change its own length only. tools/overrides.py (_scenes) does the same for renders.
+    const seq = scenes.filter((m) => !scenes.some((o) => o !== m && o.start0 < m.start0 + m.dur0 - 1e-6 && m.start0 < o.start0 + o.dur0 - 1e-6));
+    const shift = (t0) => seq.reduce((a, o) => a + (o.start0 + o.dur0 <= t0 + 1e-6 ? delta.get(o) : 0), 0);
+    for (const m of scenes) {
+      if (m.removed) { m.el.hidden = true; continue; }
+      m.start = +(m.start0 + shift(m.start0)).toFixed(6); keep.push(m);
+    }
+    let t = +(S.fmt.duration0 + shift(S.fmt.duration0)).toFixed(6);
     if (root) { root.start = 0; root.dur = t; keep.unshift(root); }
     if (!keep.some((m) => !m.root)) t = S.fmt.duration0;
     S.mounts = keep; S.fmt.duration = t;
@@ -1887,6 +1932,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (action) el.querySelector("button").addEventListener("click", () => { el.remove(); onAction && onAction(); });
     box.appendChild(el); while (box.children.length > 3) box.firstChild.remove();
     setTimeout(() => el.remove(), ms);
+    return el;
   }
   async function copyLink() {
     if (window.scrublineHosted && window.scrublineHosted.share) return window.scrublineHosted.share();
@@ -2293,9 +2339,34 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (window.SCRUBLINE_LIVE) { window.SCRUBLINE_LIVE(onEvent, status); setLive("on"); }
     else {
       const es = new EventSource("/api/events");
-      es.onopen = () => status(true);
-      es.onerror = () => status(false);
-      es.onmessage = (e) => onEvent(JSON.parse(e.data));
+      let gone = null, misses = 0;
+      // the studio stopped or was replaced: say so for good, instead of a tab that silently stops following Claude
+      const ended = (why) => {
+        if (gone) return; gone = why;
+        if (why !== "offline") es.close();
+        const T = { replaced: ["This studio was closed", "Claude opened another project in this repository, so its files changed under this one. Ask Claude for the Scrubline link to open it again."],
+          closed: ["This studio was closed", "Claude ended this Scrubline session. Ask Claude for the Scrubline link to open it again."],
+          ended: ["This studio stopped", "Claude Code stopped, and its studios with it. Ask Claude for the Scrubline link next time."],
+          unauthorized: ["This link isn’t valid any more", "The studio was started again with a new link. Ask Claude for the Scrubline link."],
+          offline: ["This studio isn’t running", "Claude Code may have stopped. This tab picks up again if it comes back; otherwise ask Claude for the Scrubline link."] }[why] || ["This studio stopped", ""];
+        status(false); setLive("off"); const t = $("scrubline-live"); if (t) t.lastElementChild.textContent = why === "offline" ? "Offline" : "Studio closed";
+        S.endedToast = toast({ icon: "i-offline", color: "var(--sl-status-conflict)", title: T[0], text: T[1], ms: 864e5 });
+      };
+      es.onopen = () => {
+        misses = 0; status(true);
+        if (S.restarting) { beforeReload("reload"); location.reload(); return; }   // the same studio, started again: pick it up
+        if (gone === "offline") { gone = null; S.endedToast && S.endedToast.remove(); }
+      };
+      es.onerror = async () => {
+        status(false); if (gone && gone !== "offline") return;
+        try { const r = await fetch("/api/session", { cache: "no-store" }); if (r.status === 401) ended("unauthorized"); else misses = 0; }
+        catch { if (++misses >= 2 && !S.restarting) ended("offline"); }
+      };
+      es.onmessage = (e) => {
+        const ev = JSON.parse(e.data);
+        if (ev.type === "closed") { if (ev.reason === "restarted") S.restarting = true; else ended(ev.reason); return; }
+        onEvent(ev);
+      };
     }
     setInterval(() => { if (S.liveState === "on" && S.lastClaude) setLive("on"); }, 1000);
   }
@@ -2614,6 +2685,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       S.v0 = m.start; S.v1 = m.start + m.dur; S.focus = m.cid; S.pinnedFocus = true; renderTimeline();
     });
     $("scrubline-tl-labels").addEventListener("click", (e) => {
+      const pk = e.target.closest("[data-peek]");
+      if (pk) { e.stopPropagation(); return togglePeek(pk.dataset.peek); }
       const ms = e.target.closest("[data-ms]");
       if (ms) { e.stopPropagation(); const k = ms.dataset.lane, v = ms.dataset.ms; if (S.mute[k] === v) delete S.mute[k]; else S.mute[k] = v; try { sessionStorage.setItem("scrubline.lanes", JSON.stringify(S.mute)); } catch {} applyGain(); renderTimeline(); return; }
       const ln = e.target.closest("[data-lane]"); if (ln) return selectLane(ln.dataset.lane);

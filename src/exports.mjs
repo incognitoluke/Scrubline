@@ -8,11 +8,13 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const EXPORT_JS = path.join(HERE, "..", "tools", "export.mjs");
 const KEEP = 20, MAX_AGE = 14 * 864e5;
+// Windows: its own bsdtar (System32), not a GNU tar from Git for Windows on PATH, which reads "C:\…" as a remote host
+const TAR = process.platform === "win32" && fs.existsSync(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe")) ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "tar";
 export const STAGES = ["queued", "saving", "lint", "bake", "render", "encode", "ready"];
 
 const git = (cwd, args, opts = {}) => new Promise((ok) => execFile("git", args, { cwd, maxBuffer: 64 << 20, encoding: opts.buffer ? "buffer" : "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (e, out) => ok(e ? null : out)));
@@ -23,7 +25,7 @@ const slug = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").re
  * Each job: { id, sha, short, format, round, name, state, stage, done, total, pct, eta, started, finished, bytes, probe, draft, error, log, by }
  */
 export async function createExports({ project, repo = null, broadcast = () => {}, log = () => {}, settingsKey }) {
-  const { SETTINGS_KEY } = await import(EXPORT_JS);
+  const { SETTINGS_KEY } = await import(pathToFileURL(EXPORT_JS).href);   // a file URL: a bare "C:\\…" path is not one on Windows
   const key = settingsKey || SETTINGS_KEY;
   const projName = slug(path.basename(project));
   const rel = repo ? path.relative(repo, project).split(path.sep).join("/") : "";
@@ -58,7 +60,7 @@ export async function createExports({ project, repo = null, broadcast = () => {}
     if (!repo) { fs.cpSync(project, dest, { recursive: true, filter: (p) => !/(^|[\\/])(\.git|node_modules|dist|renders)([\\/]|$)/.test(path.relative(project, p)) }); return; }
     const tar = await git(repo, ["archive", "--format=tar", sha, rel && rel !== "." ? rel : "."], { buffer: true });
     if (!tar) throw new Error(`git archive failed for ${sha.slice(0, 7)}.`);
-    await new Promise((ok, bad) => { const t = spawn("tar", ["-x", "-C", dest, ...(rel && rel !== "." ? ["--strip-components", String(rel.split("/").length)] : [])]); t.on("error", bad); t.on("close", (c) => (c ? bad(new Error("tar " + c)) : ok())); t.stdin.end(tar); });
+    await new Promise((ok, bad) => { const t = spawn(TAR, ["-x", "-C", dest, ...(rel && rel !== "." ? ["--strip-components", String(rel.split("/").length)] : [])]); t.on("error", bad); t.on("close", (c) => (c ? bad(new Error("tar " + c)) : ok())); t.stdin.end(tar); });
   }
 
   async function start({ sha, format, round, by } = {}) {

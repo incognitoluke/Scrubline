@@ -33,7 +33,7 @@ def main():
                 html = open(a, encoding="utf-8").read()
                 if "data-composition-id" in html:
                     is_root = 'data-composition-id="main"' in html
-                    html = overrides.apply(html, ov, is_index=is_root, fmt=overrides.format_of(src, a)); n += 1
+                    html = overrides.apply(html, ov, is_index=is_root, fmt=overrides.format_of(src, a), base_dir=root); n += 1
                 open(b, "w", encoding="utf-8").write(html)
             else:
                 shutil.copy2(a, b)
