@@ -732,7 +732,7 @@
     alert: '<path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17.2v.3"/>', sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
     moon: '<path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z"/>', code: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/>',
     link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
-    download: '<path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/>' };
+    download: '<path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/>', refresh: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v4h-4"/>' };
   const svg = (n) => `<svg class="b-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ""}</svg>`;
 
   // ---------------------------------------------------------------- theme: the studio's dark / light, on both origins
@@ -805,11 +805,11 @@
     const el = $("b-live"); if (!el) return;
     const rf = $("b-refresh");
     if (G.mode !== "studio") {
-      rf.textContent = "Refresh";
+      rf.innerHTML = svg("refresh"); rf.classList.add("b-icon"); rf.setAttribute("aria-label", "Refresh");
       if (rateLow()) { el.className = "b-live off"; el.textContent = `GitHub rate limit: ${rate.remaining} left until ${clock(rate.reset)}. Lists may be out of date.${G.login ? "" : " Sign in for a higher limit."}`; return; }
       el.className = "b-live anon"; el.textContent = ""; return;
     }
-    rf.textContent = "Check now"; rf.hidden = !!G.login && !rateLow();
+    rf.textContent = "Check now"; rf.classList.remove("b-icon"); rf.removeAttribute("aria-label"); rf.hidden = !!G.login && !rateLow();
     const set = (cls, text, title) => { el.className = "b-live " + cls; el.textContent = text; el.title = title || ""; };
     if (rateLow()) set("off", `Updates paused until ${clock(rate.reset)}`, `GitHub's limit: ${rate.remaining} requests left until ${clock(rate.reset)}.`);
     else if (offline() || (!live && G.login)) set("off", "Offline", "GitHub can't be reached right now.");

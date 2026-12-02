@@ -36,7 +36,7 @@ const toBare = { GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: `url.${bare}.insteadOf
 
 const client = new Client({ name: "scrubline-smoke", version: "0.0.1" });
 await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(here, "..", "src", "mcp.mjs")],
-  env: { ...process.env, CLAUDE_CODE_REMOTE: "", SCRUBLINE_MODE: "local", SCRUBLINE_PORT: "4391", SCRUBLINE_HOME: tmp, ...toBare }, stderr: "inherit" }));
+  env: { ...process.env, CLAUDE_CODE_REMOTE: "", SCRUBLINE_MODE: "local", SCRUBLINE_PORT: "4391", SCRUBLINE_AUTO_THUMB: "0", SCRUBLINE_HOME: tmp, ...toBare }, stderr: "inherit" }));
 const call = async (name, args = {}) => {
   const r = await client.callTool({ name, arguments: args });
   if (r.isError) throw new Error(`${name}: ${r.content[0].text}`);
