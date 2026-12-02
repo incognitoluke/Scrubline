@@ -297,8 +297,11 @@ handles on bezier segments), clip keyframes on the main timeline's selected bar,
 bake, broker validation, merge driver, MCP), undo, Apply to all formats (all but position), stale-edit cleanup.
 
 Differs from the spec above:
-- **On screen In/Out stay** in the Timing group: `trim` is kept for existing edits and still works; Effect Controls is
-  its own group under Timing.
+- **The Timing group is gone** (as §2 asks): its Start and Length are one row, **Time (s)** (start, length), at the top
+  of Effect Controls, as a clip's span heads Premiere's panel. The On screen In/Out fields are gone: the ends of the
+  layer's bar set `trim`, and keyframes do the rest. A `trim` already saved still plays, is shaded on the bar and is
+  named under Time with its own Reset (and the 0.2 s fade-out option when the layer has no exit). An item that has no
+  Effect Controls (not in a mounted scene) keeps a one-row Timing group.
 - The group is **closed by default**. Opening it widens the right panel to 640 px (the panel's own splitter resizes it,
   480–1000 px, remembered). The width follows the group being open on the Edit tab, not the selection, so the picture
   doesn't resize as you click between elements.

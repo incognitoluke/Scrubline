@@ -972,6 +972,9 @@ body.frame-mode .scrubline-canvas, .sl-studio.is-full .scrubline-canvas { displa
 /* ── Effect Controls: keyframes per property (docs/keyframe-editor.md). The glyph's shape is the interpolation out of the
    key, its colour the property; hollow-ish = the scene's own key, solid = edited, burgundy ring = selected. ── */
 .scrubline-ec { --ec-row: 28px; --ec-props: 268px; min-width: 0; }
+/* the clip's span (Start · Length) heads Effect Controls */
+.scrubline-ec__clip { padding: 0 0 10px; margin-bottom: 10px; border-bottom: 1px solid var(--sl-line-hair); }
+.scrubline-trimnote { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .scrubline-ec__sub { margin: 0 0 6px; font-size: 11px; overflow-wrap: anywhere; }
 .scrubline-ec__grid { display: grid; grid-template-columns: var(--ec-props) minmax(120px, 1fr); border: 1px solid var(--sl-line-hair); border-radius: var(--sl-radius-4); overflow: hidden; outline: none; }
 .scrubline-ec__props { background: var(--sl-surface-2); border-right: 1px solid var(--sl-line-hair); min-width: 0; }

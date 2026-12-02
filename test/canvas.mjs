@@ -145,13 +145,13 @@ try {
   // "NORTHSTAR" (outro-word) enters 0.6–1.2 s and, in this copy, exits 2.6–3.0 s with the URL (one tween for both)
   const word = (t) => S((t) => { window.scrubline.seek(t); const el = document.getElementById("outro-word"), w = el.parentElement.hasAttribute("data-scrubline-wrap") ? +getComputedStyle(el.parentElement).opacity : 1; return +getComputedStyle(el).opacity * w; }, t);
   await S(() => window.scrubline.seek(8)); await page.click('#scrubline-tl-labels [data-key="outro:outro-word"]');
-  await until("on-screen rows", () => S(() => !!document.querySelector('[data-num="tr-in"]')));
-  assert.match(await page.textContent("#scrubline-insp"), /Entrance 0\.60–1\.20 s · exit 2\.60–3\.00 s/);
-  assert.match(await page.textContent("#scrubline-insp"), /Also moves: “northstar\.example”/, "the shared exit tween is named");
+  await until("timing row", () => S(() => !!document.querySelector('[data-num="t-start"]')));
   assert.equal(await S(() => document.querySelectorAll('.sl-tbar[data-key="outro:outro-word"] .scrubline-ph').length), 2, "entrance and exit shaded on the bar");
-  await page.fill('[data-num="tr-in"]', "0.2"); await page.press('[data-num="tr-in"]', "Enter");
-  await page.fill('[data-num="tr-out"]', "2.2"); await page.press('[data-num="tr-out"]', "Enter");
-  await until("saved", () => (ov().trim || {}).landscape?.["outro:outro-word"]?.out === 2.2);
+  assert.ok(await S(() => !document.querySelector('[data-num="tr-in"], [data-num="tr-out"]') && !/Entrance \d/.test(document.getElementById("scrubline-insp").textContent)), "no On screen fields: the bar's ends and keyframes do that now");
+  // an on-screen time saved earlier (or by Claude) still plays and is named in the inspector
+  writeOv({ trim: { landscape: { "outro:outro-word": { in: 0.2, out: 2.2 } } } }); await open("?t=8&format=landscape");
+  await page.click('#scrubline-tl-labels [data-key="outro:outro-word"]');
+  await until("trim note", () => S(() => /On screen from 0\.20 s until 2\.20 s/.test(document.getElementById("scrubline-insp").textContent)));
   assert.ok(await word(7.2 + 0.15) < 0.05 && await word(7.2 + 0.85) > 0.95, "the entrance starts at in (0.2 s)");
   assert.ok(await word(7.2 + 1.75) > 0.95 && await word(7.2 + 2.21) < 0.05, "the exit ends at out (2.2 s)");
   // an item with no exit: dragging the right end of its bar hides it from there
@@ -167,7 +167,7 @@ try {
   assert.ok(out > 1.2 && out < 1.6, "the right end set out: " + out);
   assert.ok(await ebOp(out - 0.05) > 0.95 && await ebOp(out + 0.02) < 0.05, `no exit: hidden from out (${out} s)`);
   const d3 = bake()("compositions/03-outro.html"); assert.match(d3, /"trim": \{"outro-word": \{"in": 0\.2, "out": 2\.2\}\}/);
-  console.log(`trim: in/out move the entrance (0.6 → 0.2 s) and the exit (to end at 2.2 s) ✓ · shaded on the bar, "Also moves" names the URL ✓ · no exit: hidden from out (${out} s, from the bar's end) ✓ · baked ✓`);
+  console.log(`trim: in/out move the entrance (0.6 → 0.2 s) and the exit (to end at 2.2 s) ✓ · shaded on the bar, named in the inspector ✓ · no exit: hidden from out (${out} s, from the bar's end) ✓ · baked ✓`);
 
   // ---------------------------------------------------------------- several at once; a pinch and a twist; Apply to all formats
   await S(() => window.scrubline.seek(1.9)); await page.click('#scrubline-tl-labels [data-key="title:title-star"]');

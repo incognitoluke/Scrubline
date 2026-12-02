@@ -2184,27 +2184,27 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         xb += `<p class="t-caption c-3">Applies for the whole scene${S.project.formats.length > 1 ? ", in this format" : ""}. The element's own animation still plays. Or drag it in the picture.</p>`;
         h += grp("xf", "Transform", xb, { edits: ["x", "y", "rotate", "scale", "scaleX"].filter((k2) => k2 in t).length, reset: "xf" });
       } else if (el && !ek) h += `<div class="sl-section"><p class="t-body-s c-2">${esc(CANT)}</p></div>`;
+      // time: one row, Start · Length (where the layer sits on the timeline). With Effect Controls it heads that panel, as a clip's span
+      // does in an editor; otherwise it is its own Timing group. On-screen in/out (trim) is set on the bar's ends, or with keyframes;
+      // an existing trim is still played, shaded on the bar and named here, with Reset.
+      let tb = "", tEdits = 0;
       if (isRetimable(ly)) {
-        const dt = +(S.overrides.timing || {})[ly.key] || 0, len = (S.overrides.duration || {})[ly.key], o = origSpan(ly);
-        let tb = prow("Start", numIn("t-start", ly.a, "s", { step: 0.05, min: 0, dp: 2, label: "Start" }), { prop: "t-start", edited: !!dt, scrub: "t-start" })
-          + prow("Length", numIn("t-len", ly.b - ly.a, "s", { step: 0.05, min: 0.1, dp: 2, label: "Length" }), { prop: "t-len", edited: !!len, scrub: "t-len" })
+        const dt = +(S.overrides.timing || {})[ly.key] || 0, len = (S.overrides.duration || {})[ly.key], o = origSpan(ly), tr = fov("trim")[ly.key] || {};
+        tEdits = (dt ? 1 : 0) + (len ? 1 : 0);
+        tb = prow("Time (s)", `${numIn("t-start", ly.a, "start", { step: 0.05, min: 0, dp: 2, label: "Start" })}${numIn("t-len", ly.b - ly.a, "length", { step: 0.05, min: 0.1, dp: 2, label: "Length" })}`, { prop: "t-start t-len", edited: !!(dt || len), scrub: "t-start" })
           + (len ? `<p class="t-caption c-3">Was ${(o.b - o.a).toFixed(2)} s: its animations play ${len > o.b - o.a ? "slower" : "faster"} to fit.</p>` : "");
-        // on-screen time (trim): where its entrance starts and its exit ends, in scene time
-        const tr = fov("trim")[ly.key] || {}, ph = phasesOf(ly), m0 = (S.mounts.find((x) => x.cid === ly.scene) || {}).start || 0;
-        let ob = "";
-        if (ph) {
-          ob += prow("In", numIn("tr-in", ph.entrance.s, "s", { step: 0.05, min: 0, dp: 2, label: "On screen from" }), { prop: "tr-in", edited: tr.in != null, scrub: "tr-in" });
-          ob += prow("Out", numIn("tr-out", ph.exit ? ph.exit.e : tr.out != null ? tr.out : ph.all.e, "s", { step: 0.05, min: 0, dp: 2, label: "On screen until" }), { prop: "tr-out", edited: tr.out != null, scrub: "tr-out" });
-          ob += `<p class="t-caption c-3">Entrance ${ph.entrance.s.toFixed(2)}–${ph.entrance.e.toFixed(2)} s · ${ph.exit && ph.exit !== ph.entrance ? `exit ${ph.exit.s.toFixed(2)}–${ph.exit.e.toFixed(2)} s` : "no exit: hidden from Out"} (scene time; shaded on its bar).</p>`;
-          if (!(ph.exit && ph.exit !== ph.entrance) && tr.out != null) ob += `<label class="scrubline-check t-body-s"><input type="checkbox" data-trim-fade${tr.fade ? " checked" : ""}${dis}> Fade out over 0.2 s</label>`;
-          const also = alsoMoves(ly); if (also.length) ob += `<p class="t-caption scrubline-also">Also moves: ${also.map((o) => esc(o.name)).join(", ")} <span class="c-3">(they share its tweens)</span></p>`;
-          void m0;
+        if (Object.keys(tr).length) {
+          const ph = phasesOf(ly), noExit = !(ph && ph.exit && ph.exit !== ph.entrance);
+          tb += `<p class="t-caption c-3 scrubline-trimnote">On screen ${esc([tr.in != null ? `from ${(+tr.in).toFixed(2)} s` : "", tr.out != null ? `until ${(+tr.out).toFixed(2)} s` : ""].filter(Boolean).join(" "))} (scene time; drag the bar's ends to change it).
+            <button class="sl-btn sl-btn--sm sl-btn--ghost" type="button" data-drop-ovr="trim" data-drop-key="${esc(ly.key)}"${dis}>Reset</button></p>`;
+          if (noExit && tr.out != null) tb += `<label class="scrubline-check t-body-s"><input type="checkbox" data-trim-fade${tr.fade ? " checked" : ""}${dis}> Fade out over 0.2 s</label>`;
+          tEdits += 1;
         }
-        tb += ob ? `<div class="scrubline-sub"><span class="sl-eyebrow">On screen</span>${ob}</div>` : "";
-        h += grp("time", "Timing", tb, { edits: (dt ? 1 : 0) + (len ? 1 : 0) + Object.keys(tr).length, reset: "time" });
       }
-      if (el && !hid && ly.scene && S.mounts.some((x) => x.cid === ly.scene) && !many.length)
-        h += grp("kf", "Effect Controls", `<div class="scrubline-ec" id="scrubline-ec"></div>`, { dflt: false, edits: Object.keys(fov("keyframes")[ly.key] || {}).length, reset: "kf" });
+      const hasEC = el && !hid && ly.scene && S.mounts.some((x) => x.cid === ly.scene) && !many.length;
+      if (hasEC)
+        h += grp("kf", "Effect Controls", `${tb ? `<div class="scrubline-ec__clip">${tb}</div>` : ""}<div class="scrubline-ec" id="scrubline-ec"></div>`, { dflt: false, edits: Object.keys(fov("keyframes")[ly.key] || {}).length, reset: "kf" });   // Start · Length keep their own reset
+      else if (tb) h += grp("time", "Timing", tb, { edits: tEdits, reset: "time" });
       if (!el) h += `<div class="sl-section"><p class="t-body-s c-2">${esc(CANT)}</p></div>`;
     } else if (S.selScene && S.allMounts && S.allMounts.find((m) => m.cid === S.selScene)) {
       const m = S.allMounts.find((x) => x.cid === S.selScene), e = fov("scenes")[m.cid] || {}, ex = sceneExit(m);
@@ -2298,6 +2298,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     box.querySelectorAll("[data-sw]").forEach((b) => b.addEventListener("click", () => { setStyle(id, { color: b.dataset.sw }); renderInspector(); }));
     box.querySelectorAll("[data-unset]").forEach((b) => b.addEventListener("click", () => {
       const ps = b.dataset.unset.split(" ");
+      if (ps[0] === "t-start" && ps[1] === "t-len") { setTiming(ly, 0, null); saveOverrides(); return renderInspector(); }
       if (ps[0] === "t-start") { setTiming(ly, 0, (S.overrides.duration || {})[ly.key] ?? null); saveOverrides(); return renderInspector(); }
       if (ps[0] === "t-len") { const o = origSpan(ly); setTiming(ly, +(S.overrides.timing || {})[ly.key] || 0, o.b - o.a); saveOverrides(); return renderInspector(); }
       if (ps[0] === "tr-in" || ps[0] === "tr-out") { setTrim(ly.key, ps[0] === "tr-in" ? { in: null } : { out: null, fade: null }); return renderInspector(); }
