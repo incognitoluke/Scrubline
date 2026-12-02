@@ -1745,13 +1745,13 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     }
   }
   /** Write one property's keys (null: back to the scene's own animation); live, saved unless save is false (a drag in progress). */
-  function kfWrite(key, p, keys, { save = true } = {}) {
+  function kfWrite(key, p, keys, { save = true, group = null } = {}) {
     const K = { ...fov("keyframes") }, e = { ...(K[key] || {}) };
     if (keys == null) delete e[p];
     else e[p] = keys.slice().sort((a, b) => a.t - b.t).map((k) => { const o = { t: +Math.max(0, +k.t).toFixed(4), v: kfRound(p, k.v) }; if (k.ease != null && k.ease !== "linear") o.ease = k.ease; return o; });
     if (Object.keys(e).length) K[key] = e; else delete K[key];
     setFov("keyframes", K); applyKeyframes();
-    if (save) saveOverrides(); else applyOverrides();
+    if (save) saveOverrides({ group }); else applyOverrides();
     renderEC(); renderTimelineSoon();
   }
   const ecLy = () => { const ly = selItem(); return ly && ly.el && ly.scene && S.mounts.some((m) => m.cid === ly.scene) ? ly : null; };
@@ -2041,11 +2041,13 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && sel.length && S.canEdit && !e.metaKey && !e.ctrlKey) {
         e.preventDefault(); e.stopPropagation(); const tracks = kfTracks(ly), base = sel.map((s) => ({ ...s, t: tracks[s.p].keys[s.i].t })); base.__orig = {};
         for (const s of base) base.__orig[s.p] ||= tracks[s.p].keys.map((k) => ({ ...k }));
-        ecMoveKeys(ly, base, (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 10 : 1) / FPS); saveOverrides(); return;
+        if (!e.repeat || !ecNudgeGroup) ecNudgeGroup = newGroup("kfnudge:" + ly.key);      // a held arrow key is one undo step
+        ecMoveKeys(ly, base, (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 10 : 1) / FPS); saveOverrides({ group: ecNudgeGroup }); return;
       }
       if ((e.key === "ArrowUp" || e.key === "ArrowDown") && sel.length === 1 && S.canEdit) {
         const { p, i } = sel[0], d = EC_P[p]; if (d.kind) return; e.preventDefault(); e.stopPropagation();
-        const keys = ecKeys(ly, p); keys[i].v = clamp(keys[i].v + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1) * d.step / (d.k || 1), (d.min ?? -1e9) / (d.k || 1), (d.max ?? 1e9) / (d.k || 1)); kfWrite(ly.key, p, keys); return;
+        const keys = ecKeys(ly, p); keys[i].v = clamp(keys[i].v + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1) * d.step / (d.k || 1), (d.min ?? -1e9) / (d.k || 1), (d.max ?? 1e9) / (d.k || 1));
+        if (!e.repeat || !ecNudgeGroup) ecNudgeGroup = newGroup("kfval:" + ly.key); kfWrite(ly.key, p, keys, { group: ecNudgeGroup }); return;
       }
       if (e.key === "k" || e.key === "K") {
         e.preventDefault(); e.stopPropagation();
@@ -2090,6 +2092,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     });
   }
   /** After a seek: move the panel's playhead and refresh its values (unless someone is typing in it). */
+  let ecNudgeGroup = null;
   function ecTick() {
     const box = $("scrubline-ec"); if (!box || !box.firstChild || FRAME_MODE) return;
     if (box.contains(document.activeElement) && document.activeElement.matches("input")) return;
