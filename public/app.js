@@ -892,8 +892,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   }
   function firstText(el) { for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) return n; return null; }
   let saveT = null;
-  function saveOverrides({ record: rec = true } = {}) {
-    if (rec) record(); else hist.top = JSON.stringify(S.overrides);
+  function saveOverrides({ record: rec = true, group = null } = {}) {
+    if (rec) record(group); else hist.top = JSON.stringify(S.overrides);
     clearTimeout(saveT); S.saveState = "saving"; renderSave();
     saveT = setTimeout(async () => {
       try { await api("overrides", { method: "PUT", body: JSON.stringify(S.overrides) }); S.saveState = "saved"; S.saveErr = null; }
@@ -1203,7 +1203,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   }
   const locked = (key) => { const t = fov("transform")[key] || {}; return (S.lock || {})[key] ?? !(t.scaleX != null && t.scaleX !== t.scaleY); };
   /** Set part of an element's layout edit ({ x, y, scaleX, scaleY, rotate }); identity values are dropped. */
-  function setTransform(key, patch, { save = true } = {}) {
+  function setTransform(key, patch, { save = true, group = null } = {}) {
     const T = { ...fov("transform") }, t = { ...(T[key] || {}), ...patch };
     let sx = num(t.scaleX ?? t.scale, 1), sy = num(t.scaleY ?? t.scale, 1); delete t.scale; delete t.scaleX; delete t.scaleY;
     sx = +sx.toFixed(4); sy = +sy.toFixed(4);
@@ -1211,7 +1211,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     for (const k of ["x", "y", "rotate"]) { if (t[k] == null || !+(+t[k]).toFixed(2)) delete t[k]; else t[k] = +(+t[k]).toFixed(k === "rotate" ? 2 : 1); }
     if (Object.keys(t).length) T[key] = t; else delete T[key];
     setFov("transform", T);
-    if (save) saveOverrides(); else applyOverrides();
+    if (save) saveOverrides({ group }); else applyOverrides();
     drawSel(); inspectorSoon();
   }
   /** Set part of a text box ({ width, fontScale }); identity values are dropped. */
@@ -1554,17 +1554,23 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (G.moved) { saveOverrides(); renderInspector(); renderTimeline(); }
     drawSel(); return G;
   }
-  // ---- undo / redo for studio edits (Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z): snapshots of overrides.json, a burst of changes is one step
-  const hist = { undo: [], redo: [], top: null, at: 0 };
-  function record() {
+  // ---- undo / redo for studio edits (Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z): snapshots of overrides.json, one step per user action.
+  // A continuous gesture that saves as it goes (typing in one field, a colour picker, scrubbing a number, a held arrow key)
+  // passes a `group`: saves with the same group as the step on top extend that step. Anything else starts a new step, and
+  // the group ends at the next pointerdown, focus change, ungrouped save or undo/redo, so two separate edits never merge.
+  const hist = { undo: [], redo: [], top: null, group: null };
+  function record(group = null) {
     const now = JSON.stringify(S.overrides); if (hist.top === null) { hist.top = now; return; }
     if (now === hist.top) return;
-    if (Date.now() - hist.at > 600 || !hist.undo.length) hist.undo.push(hist.top);
-    hist.at = Date.now(); hist.top = now; hist.redo.length = 0; if (hist.undo.length > 200) hist.undo.shift();
+    if (!group || group !== hist.group || !hist.undo.length) hist.undo.push(hist.top);
+    hist.group = group; hist.top = now; hist.redo.length = 0; if (hist.undo.length > 200) hist.undo.shift();
   }
+  const endEditGroup = () => { hist.group = null; };
+  let groupSeq = 0; const newGroup = (what) => what + ":" + ++groupSeq;
+  document.addEventListener("pointerdown", endEditGroup, true); document.addEventListener("focusout", endEditGroup, true);
   function stepHistory(dir) {
     const from = dir < 0 ? hist.undo : hist.redo, to = dir < 0 ? hist.redo : hist.undo; if (!from.length) return toast({ icon: "i-clock", title: dir < 0 ? "Nothing to undo" : "Nothing to redo", ms: 1800 });
-    to.push(hist.top); hist.top = from.pop(); hist.at = 0; S.overrides = normOv(JSON.parse(hist.top));
+    to.push(hist.top); hist.top = from.pop(); hist.group = null; S.overrides = normOv(JSON.parse(hist.top));
     applyScenes(); saveOverrides({ record: false }); applyTiming(); repaintAll(); renderTimeline(); renderInspector(); drawSel();
   }
 
@@ -2227,11 +2233,11 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   // It follows the group being open on the Edit tab, not the selection, so the picture doesn't resize as you click around.
   function ecWide() { const on = S.canEdit && grpOpen("kf", false) && !$("scrubline-insp").hidden; if (root.classList.contains("sl-studio--kf") !== on) { root.classList.toggle("sl-studio--kf", on); panels.apply(); } }
   /** Set (or clear, with null) one style property of an element; drops the element's entry when nothing is left. */
-  function setStyle(id, patch) {
+  function setStyle(id, patch, group = null) {
     const all = (S.overrides.styles ||= {}), v = { ...(all[id] || {}) };
     for (const [k2, x] of Object.entries(patch)) if (x == null || x === "") delete v[k2]; else v[k2] = String(x);
     if (Object.keys(v).length) all[id] = v; else delete all[id];
-    saveOverrides(); drawSel();
+    saveOverrides({ group }); drawSel();
   }
   const NUMSET = {
     fontSize: (v) => ({ fontSize: fmtN(v) + "px" }), letterSpacing: (v) => ({ letterSpacing: fmtN(v, 2) + "px" }), lineHeight: (v) => ({ lineHeight: v == null ? null : fmtN(v) + "px" }),
@@ -2240,7 +2246,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     box.querySelectorAll("details.scrubline-grp").forEach((d) => d.addEventListener("toggle", () => { (S.grp ||= {})[d.dataset.grp] = d.open; try { sessionStorage.setItem("scrubline.grp", JSON.stringify(S.grp)); } catch {} if (d.dataset.grp === "kf") { ecWide(); renderEC(); } }));
     box.querySelectorAll("[data-drop-ovr]").forEach((b) => b.addEventListener("click", () => { const bk = b.dataset.dropOvr, key = b.dataset.dropKey; dropEdit(bk, key); if (bk === "scenes" || bk === "trim") { applyScenes(); applyTiming(); repaintAll(); } applyOverrides(); applyTiming(); saveOverrides(); if (bk === "timing" || bk === "duration") repaint(key.split(":")[0]); renderInspector(); renderTimeline(); drawSel(); }));
     box.querySelectorAll("[data-ask-stale]").forEach((b) => b.addEventListener("click", () => openCompose(S.fmt.width / 2, S.fmt.height / 2, null, `My edit (${b.dataset.askWhat}) on ${b.dataset.askStale} no longer applies: that element isn't in the film any more. Can you carry it over to what replaced it?`)));
-    box.querySelectorAll("[data-token]").forEach((inp) => inp.addEventListener("input", () => { (S.overrides.tokens ||= {})[inp.dataset.token] = inp.value; saveOverrides(); }));
+    box.querySelectorAll("[data-token]").forEach((inp) => inp.addEventListener("input", () => { (S.overrides.tokens ||= {})[inp.dataset.token] = inp.value; saveOverrides({ group: "token:" + inp.dataset.token }); }));
     box.querySelectorAll("[data-apply-all]").forEach((b) => b.addEventListener("click", applyToAllFormats));
     box.querySelectorAll("[data-multi]").forEach((b) => b.addEventListener("click", () => {
       const ks = multi(), what = b.dataset.multi;
@@ -2268,7 +2274,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     const id = ly.el && ly.el.id;
     box.querySelectorAll("[data-text-id]").forEach((f) => {
       const grow = () => { f.rows = Math.min(8, Math.max(1, f.value.split("\n").length)); };
-      f.addEventListener("input", () => { (S.overrides.text ||= {})[f.dataset.textId] = f.value; grow(); saveOverrides(); renderTimelineSoon(); });
+      f.addEventListener("input", () => { (S.overrides.text ||= {})[f.dataset.textId] = f.value; grow(); saveOverrides({ group: "text:" + f.dataset.textId }); renderTimelineSoon(); });
       f.addEventListener("keydown", (e) => e.stopPropagation());
     });
     box.querySelectorAll("[data-reset-text]").forEach((b) => b.addEventListener("click", () => { delete S.overrides.text[b.dataset.resetText]; saveOverrides(); renderInspector(); renderTimeline(); }));
@@ -2281,7 +2287,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     }));
     box.querySelectorAll("[data-tog]").forEach((b) => b.addEventListener("click", () => { const on = b.getAttribute("aria-pressed") !== "true"; setStyle(id, { [b.dataset.tog]: on ? b.dataset.on : b.dataset.off }); renderInspector(); }));
     box.querySelectorAll("[data-seg]").forEach((b) => b.addEventListener("click", () => { setStyle(id, { [b.dataset.seg]: b.dataset.v }); renderInspector(); }));
-    const fc = $("scrubline-f-color"); if (fc) { fc.addEventListener("input", () => { setStyle(id, { color: fc.value }); fc.nextElementSibling.textContent = fc.value.toUpperCase(); }); fc.addEventListener("change", renderInspector); }
+    const fc = $("scrubline-f-color"); if (fc) { fc.addEventListener("input", () => { setStyle(id, { color: fc.value }, "color:" + id); fc.nextElementSibling.textContent = fc.value.toUpperCase(); }); fc.addEventListener("change", renderInspector); }
     box.querySelectorAll("[data-sw]").forEach((b) => b.addEventListener("click", () => { setStyle(id, { color: b.dataset.sw }); renderInspector(); }));
     box.querySelectorAll("[data-unset]").forEach((b) => b.addEventListener("click", () => {
       const ps = b.dataset.unset.split(" ");
@@ -2303,7 +2309,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       renderInspector();
     }));
     // numbers: type, ↑/↓ (Shift ×10), or drag the property's label (scrub) like an editor's blue numbers
-    const commitNum = (inp, v, final) => {
+    const commitNum = (inp, v, final, group = null) => {
       const p = inp.dataset.num, lo = inp.dataset.min != null ? +inp.dataset.min : -Infinity, hi = inp.dataset.max != null ? +inp.dataset.max : Infinity;
       if (v != null) v = clamp(v, lo, hi);
       if (p === "t-start" || p === "t-len") {
@@ -2326,7 +2332,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         if (final) renderInspector();
         return;
       }
-      setStyle(id, NUMSET[p](v));
+      setStyle(id, NUMSET[p](v), group);
       if (final) renderInspector();
     };
     box.querySelectorAll("[data-num]").forEach((inp) => {
@@ -2337,7 +2343,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         if (e.key === "Enter") { inp.blur(); return; }
         if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
         e.preventDefault(); const st = +inp.dataset.step * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1) * (e.key === "ArrowUp" ? 1 : -1), v = (read() ?? 0) + st;
-        inp.value = fmtN(v, +inp.dataset.dp); commitNum(inp, v, false);
+        inp.value = fmtN(v, +inp.dataset.dp); if (!e.repeat || !inp.dataset.group) inp.dataset.group = newGroup("num:" + inp.dataset.num); commitNum(inp, v, false, inp.dataset.group);
       });
       inp.addEventListener("blur", () => { if (inp.dataset.dirty) { delete inp.dataset.dirty; renderInspector(); } });
       inp.addEventListener("keyup", (e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") inp.dataset.dirty = "1"; });
@@ -2345,8 +2351,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     box.querySelectorAll("[data-scrub]").forEach((lab) => lab.addEventListener("pointerdown", (e) => {
       const row = lab.closest(".scrubline-prop"), inp = row.querySelector(`[data-num="${CSS.escape(lab.dataset.scrub)}"]`); if (!inp) return;
       e.preventDefault(); lab.setPointerCapture(e.pointerId); document.body.classList.add("is-scrubbing");
-      const x0 = e.clientX, v0 = parseFloat(inp.value) || parseFloat((inp.placeholder.match(/[\d.]+/) || [])[0]) || 0, step = +inp.dataset.step; let moved = false;
-      const mv = (ev) => { const dx = ev.clientX - x0; if (!moved && Math.abs(dx) < 2) return; moved = true; const v = v0 + Math.round(dx / 2) * step * (ev.shiftKey ? 10 : ev.altKey ? 0.1 : 1); inp.value = fmtN(v, +inp.dataset.dp); commitNum(inp, v, false); };
+      const x0 = e.clientX, v0 = parseFloat(inp.value) || parseFloat((inp.placeholder.match(/[\d.]+/) || [])[0]) || 0, step = +inp.dataset.step, group = newGroup("scrub:" + inp.dataset.num); let moved = false;
+      const mv = (ev) => { const dx = ev.clientX - x0; if (!moved && Math.abs(dx) < 2) return; moved = true; const v = v0 + Math.round(dx / 2) * step * (ev.shiftKey ? 10 : ev.altKey ? 0.1 : 1); inp.value = fmtN(v, +inp.dataset.dp); commitNum(inp, v, false, group); };
       const up = () => { lab.removeEventListener("pointermove", mv); lab.removeEventListener("pointerup", up); lab.removeEventListener("pointercancel", up); document.body.classList.remove("is-scrubbing"); if (moved) { if (/^(t|b)/.test(inp.dataset.num)) saveOverrides(); renderInspector(); } else inp.focus(); };
       lab.addEventListener("pointermove", mv); lab.addEventListener("pointerup", up); lab.addEventListener("pointercancel", up);
     }));
@@ -3366,6 +3372,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         if (ly) { setTiming(ly, 0, (S.overrides.duration || {})[ly.key] ?? null); saveOverrides(); renderInspector(); } return; } const r = e.target.closest("[data-retry-lane]"); if (r) { const l = S.lanes.find((y) => y.key === r.dataset.retryLane); if (l) { ss.del("scrubline.peaks." + l.path); loadPeaks(l); } } });
     new ResizeObserver(() => renderTimeline()).observe(tracks);
     ["mousemove", "pointerdown", "keydown"].forEach((ev) => document.addEventListener(ev, () => { if (S.full) wake(); }, { passive: true }));
+    let nudgeGroup = null;
     document.addEventListener("keydown", (e) => {
       if (e.target.matches("input, textarea, select")) return;
       if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === "z" || e.key === "Z") && S.canEdit && !FRAME_MODE) { e.preventDefault(); return stepHistory(e.shiftKey ? 1 : -1); }
@@ -3373,7 +3380,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       if (canv && !e.metaKey && !e.ctrlKey && !e.altKey) {
         if (e.key.startsWith("Arrow") && document.activeElement === frame) {      // nudge: 1 px, Shift 10 px
           e.preventDefault(); const d = e.shiftKey ? 10 : 1, t = fov("transform")[it.key] || {};
-          setTransform(it.key, { x: num(t.x) + (e.key === "ArrowLeft" ? -d : e.key === "ArrowRight" ? d : 0), y: num(t.y) + (e.key === "ArrowUp" ? -d : e.key === "ArrowDown" ? d : 0) }); return;
+          if (!e.repeat || !nudgeGroup) nudgeGroup = newGroup("nudge:" + it.key);           // a held arrow key is one undo step
+          setTransform(it.key, { x: num(t.x) + (e.key === "ArrowLeft" ? -d : e.key === "ArrowRight" ? d : 0), y: num(t.y) + (e.key === "ArrowUp" ? -d : e.key === "ArrowDown" ? d : 0) }, { group: nudgeGroup }); return;
         }
         if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); return hideSelection(); }
         if (e.key === "r" || e.key === "R") { e.preventDefault(); const T = { ...fov("transform") }; if (!T[it.key]) return; delete T[it.key]; setFov("transform", T); saveOverrides(); drawSel(); renderInspector(); return; }
