@@ -274,6 +274,7 @@ server.tool("scrubline_open", {
   S.versionsOff = versionsOff;
   const rounds = await roundsReport(S);
   const checks = await toolChecks(proj, root);
+  if (root && !fs.existsSync(path.join(proj, ".scrubline", "thumb.jpg"))) scheduleThumbnail(S, 4 * THUMB_DELAY);   // none yet: Home gets one soon
   if (mode === "github") {
     await G.installMergeDriver(root, proj, MERGE_DRIVER);
     const inRepo = path.relative(root, proj).split(path.sep).join("/") || ".";
@@ -337,7 +338,7 @@ server.tool("scrubline_checkpoint", {
     "Optionally push the branch to GitHub so it can be reviewed or opened as a pull request (in github mode it pushes by default, because the hosted studio reads the branch from GitHub). Use a short message that says what changed and why. " +
     "Only the project's folder is committed; changes anywhere else in the repo are left as they are and listed under outside_project. " + WORK_RULE_SHORT,
   properties: { message: { type: "string", description: "Commit message" }, push: { type: "boolean", description: "Push the branch to origin afterwards (default: false in local mode, true in github mode)" },
-                thumbnail: { type: "boolean", description: "Refresh the project's thumbnail (.scrubline/thumb.jpg: one frame from the first five seconds, shown on Scrubline's Home) before committing. Default true; needs Playwright, skipped if it's missing." } },
+                thumbnail: { type: "boolean", description: "Refresh the project's thumbnail (.scrubline/thumb.jpg: one frame from the first five seconds, shown on Scrubline's Home) before committing. Default true; needs Playwright, skipped if it's missing. (It is also refreshed by itself after each finished unit.)" } },
   required: ["message"],
 }, async ({ message, push, thumbnail = true }) => {
   push ??= GH();
@@ -509,6 +510,7 @@ server.tool("scrubline_unit_done", {
   });
   const pushed = await requestPush();
   if (!GH() && s.repo) { const g = await s.studio.git(); s.studio.notify({ type: "git", git: { ...g, project: s.scope || "." } }); }
+  if (r.commit && !r.note) scheduleThumbnail(s);                         // Home shows the latest version
   return text({ ...r, pushed: pushed ? `origin/${pushed}` : false });
 });
 
@@ -794,6 +796,31 @@ async function makeThumbnail(s) {
       return { file: path.relative(S.repo || S.project, THUMB_FILE()), format: f.id, times, changed: !same, bytes: jpg.length };
     } finally { await strip.close(); }
   } finally { await ctx.close(); }
+}
+
+// Home shows the latest version: after each finished unit (and on open, when there's no thumbnail yet), the thumbnail
+// is made again once the work goes quiet (no unit working, nothing finished for a moment), and committed on its own
+// (only .scrubline/thumb.jpg) and pushed in github mode. Best effort: no Playwright, no thumbnail, nothing else changes.
+const THUMB_DELAY = +(process.env.SCRUBLINE_THUMB_DELAY_MS ?? 2500);
+let thumbTimer = null, thumbRunning = null;
+function scheduleThumbnail(s, delay = THUMB_DELAY) {
+  if (!(THUMB_DELAY >= 0) || process.env.SCRUBLINE_AUTO_THUMB === "0" || !s?.project || s.external) return;
+  clearTimeout(thumbTimer);
+  thumbTimer = setTimeout(async () => {
+    thumbTimer = null;
+    if (S !== s) return;                                                    // another project was opened since
+    if (thumbRunning || (readWork(s)?.units || []).some((u) => u.state === "working")) return scheduleThumbnail(s);
+    thumbRunning = (async () => {
+      const t = await makeThumbnail(s);
+      if (!t.changed && !(s.repo && (await G.git(s.repo, ["status", "--porcelain=v1", "--", repoPath(s, ".scrubline/thumb.jpg")], { allowFail: true })))) return;
+      if (!s.repo || S !== s) return;
+      if (s.branch && (await G.git(s.repo, ["branch", "--show-current"], { allowFail: true })) !== s.branch) return;
+      if (s.branch) G.checkSessionBranch(s.branch, s.base);
+      const c = await gitLock(() => G.commitPaths(s.repo, [repoPath(s, ".scrubline/thumb.jpg")], "Scrubline: refresh the thumbnail"));
+      if (c) await requestPush();
+    })().catch((e) => process.stderr.write("scrubline: thumbnail skipped: " + String(e?.message || e).split("\n")[0] + "\n")).finally(() => { thumbRunning = null; });
+  }, delay);
+  thumbTimer.unref?.();
 }
 
 server.tool("scrubline_frame", {

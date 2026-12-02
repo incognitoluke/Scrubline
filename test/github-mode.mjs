@@ -125,7 +125,7 @@ const TEST = (u) => `${u}&scenes=${encodeURIComponent(srv.scenes)}&api=${encodeU
 
 const client = new Client({ name: "scrubline-gh-test", version: "0.0.1" });
 await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(ROOT, "src", "mcp.mjs")],
-  env: { ...process.env, CLAUDE_CODE_REMOTE: "true", SCRUBLINE_STUDIO_URL: srv.broker + "/", SCRUBLINE_PORT: "4393", SCRUBLINE_HOME: tmp }, stderr: "inherit" }));
+  env: { ...process.env, CLAUDE_CODE_REMOTE: "true", SCRUBLINE_STUDIO_URL: srv.broker + "/", SCRUBLINE_PORT: "4393", SCRUBLINE_HOME: tmp, SCRUBLINE_AUTO_THUMB: "0" }, stderr: "inherit" }));
 const call = async (name, args = {}) => { const r = await client.callTool({ name, arguments: args }); if (r.isError) throw new Error(`${name}: ${r.content[0].text}`); return r; };
 const json = (r) => JSON.parse(r.content.find((c) => c.type === "text").text);
 const remoteFile = (f) => { try { return run(bare, "show", `refs/heads/${BRANCH}:${f}`); } catch { return null; } };
@@ -581,7 +581,8 @@ try {
     await q.waitForSelector("#d-groups .sl-prow");
     assert.ok(!gh.requests.slice(-16).some((r) => r.path.startsWith("/user/installations")), "a token lists /user/repos, not installations");
     assert.ok(gh.requests.some((r) => r.path.startsWith("/user/repos")));
-    await q.click(".d-footer .d-openname"); await q.fill("#d-other-input", "example/film"); await q.click("#d-other button");
+    assert.equal(await q.locator(".d-footer .d-openname").count(), 0, "the footer card has no Open by name");
+    await q.evaluate(() => { location.hash = "#repo=example%2Ffilm"; });
     await q.waitForSelector(".d-vid"); await q.click(".d-vid .d-choose"); await q.waitForSelector("#d-open");
     assert.equal(await q.textContent(".d-choice b"), "Continue review round", "an open round is continued by default");
     assert.equal(await q.textContent(".d-choice:has(input[value='scrubline/video']) b"), "Review round", "the other open round is listed");

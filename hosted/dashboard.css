@@ -263,7 +263,11 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
 .d .sl-prow__cell.d-formats { display: flex; gap: 4px; flex-wrap: wrap; }
 .d .sl-prow__cell.d-notes { display: grid; gap: 4px; }
 .d .sl-prow__meta { display: none; }
-.d-footer { margin-top: 32px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; padding-top: 16px; border-top: 1px solid var(--sl-line-hair); }
+.d-footer { margin-top: 32px; display: flex; gap: 16px 24px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 20px 24px;
+  background: var(--sl-surface-1); border: 1px solid var(--sl-line-hair); border-left: 4px solid var(--sl-p-burgundy-800); border-radius: 8px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.d-footer__text { display: grid; gap: 4px; min-width: 0; flex: 1 1 320px; }
+.d-footer__text p { margin: 0; }
+.d-footer__title { margin: 0; font: 600 17px/1.3 var(--sl-font-ui); color: var(--sl-p-burgundy-800); }
 .d-other { width: 100%; display: grid; gap: 6px; max-width: 480px; }
 .d-other > label { font: 500 12px/1.3 var(--sl-font-ui); color: var(--sl-text-secondary); }
 .d-others { margin-top: 28px; }
