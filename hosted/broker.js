@@ -6,7 +6,7 @@
 // narrow postMessage API:
 //
 //   hello · tree(commit) · blob(sha) · compare(base, head) · commits · read(comments|overrides)
-//   comment.add · comment.update · overrides.put · share · round.finish (opens this page's own "Approve and close" dialog)
+//   comment.add · comment.update · overrides.put · share · version.restore (opens this page's own "Restore this version" dialog)
 //
 // The repo, branch and project are pinned from this page's own link; a message can't change them. Every message is
 // checked for origin and source. Writes go only to <project>/overrides.json and <project>/.scrubline/comments.json on
@@ -371,63 +371,70 @@
   }
   const rid = () => [...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-  // ---------------------------------------------------------------- finish a review round (docs/github-mode.md, "Review rounds")
-  // "Approve and close this round". The studio can only ask for this dialog (round.finish, no arguments); the merge and
-  // the delete happen here, on the broker origin, after a click in the broker's own dialog, so project code running in
-  // the frame can never merge or delete anything. Merge now: a pull request from the round into the version it started
-  // from (the main version), merged at once; without access to pull requests, GitHub's merge API instead. Ask for
-  // approval: the pull request only; the round is deleted once it's merged (when this dialog next opens, or by "Clean up
-  // merged rounds" on Home). The branch is deleted only after a fresh compare says nothing in it is unmerged: a round
-  // with unmerged commits is never deleted, and only scrubline/* branches are.
-  const isRound = () => /^scrubline\/./.test(BRANCH) && BRANCH !== G.defaultBranch;
-  const canFinish = () => isRound() && !!G.login && !G.readOnly && !G.closed;
-  const ghURL = (u) => (typeof u === "string" && /^https:\/\/github\.com\//.test(u) ? u : `https://github.com/${OWNER}/${NAME}/pulls`);
-  async function roundFacts() {
-    const D = G.defaultBranch;
-    const c = await ghJSON(`${R()}/compare/${enc(D)}...${enc(BRANCH)}`);
-    let pr = null, pullsOk = false;
-    const r = await gh(`${R()}/pulls?state=all&per_page=10&head=${encodeURIComponent(OWNER + ":" + BRANCH)}`);
-    if (r.ok) { pullsOk = true; const list = (await r.json()).filter((p) => p && p.head && p.head.ref === BRANCH && p.base && p.base.ref === D); pr = list.find((p) => p.state === "open") || list.find((p) => p.merged_at) || null; }
-    return { D, ahead: c.ahead_by ?? (c.commits || []).length, pr, pullsOk };
-  }
-  /** Delete the round's branch, but only if the main version has every commit in it (checked now, not from earlier). */
-  async function closeRound(D) {
-    if (!isRound()) throw err("Only review rounds (scrubline/…) are ever deleted.", 400);
-    const c = await ghJSON(`${R()}/compare/${enc(D)}...${enc(BRANCH)}`);
-    const ahead = c.ahead_by ?? (c.commits || []).length;
-    if (ahead !== 0) return { kept: ahead };
-    const d = await gh(`${R()}/git/refs/heads/${enc(BRANCH)}`, { method: "DELETE" });
-    if (!d.ok && d.status !== 404 && d.status !== 422) throw err(`The round is merged, but GitHub didn't delete its branch (${d.status}).`, d.status);
-    return { closed: true };
-  }
-  async function finishAction(mode, f) {
-    if (draft) { const s = await flush("finish"); if (s === "conflict" || s === "error") throw err("Save your studio edits first (or settle what changed on both sides).", 409); }
-    if (mode === "close") return closeRound(f.D);
-    let pr = f.pr && f.pr.state === "open" ? f.pr : null, noPulls = false;
-    if (!pr) {
-      const title = `Review round: ${PROJECT ? PROJECT.split("/").pop() : NAME}`;
-      const body = `Opened from Scrubline (Approve and close this round) by @${G.login}.\n\nMerging puts this review round's comments, studio edits and Claude's fixes into ${f.D}; Scrubline then deletes the branch ${BRANCH}.`;
-      const r = await gh(`${R()}/pulls`, { method: "POST", body: { title, head: BRANCH, base: f.D, body } });
-      if (r.ok) pr = await r.json();
-      else if (r.status === 422) pr = (await roundFacts()).pr;                // one exists already (or nothing to merge)
-      else if (r.status === 403 || r.status === 404) noPulls = true;
-      else throw err(`GitHub ${r.status} opening the pull request.`, r.status);
+  // ---------------------------------------------------------------- restore an earlier version (docs/github-mode.md, "Restore a version")
+  // The studio's "Restore this version" on an older round. The studio can only ask for this dialog (version.restore, a
+  // commit id and a label); the commit happens here, on the broker origin, after a click in the broker's own dialog.
+  // Nothing is rewritten or deleted: one new commit on top of the branch puts the project's files (overrides.json
+  // included, .scrubline/ never: the comments and Claude's plan stay as they are now) back as they were in that version,
+  // so every version in between stays in the history and can be restored too. Only the pinned scrubline/* branch moves,
+  // and only forward (no force).
+  const canRestore = () => /^scrubline\/./.test(BRANCH) && BRANCH !== G.defaultBranch && !!G.login && !G.readOnly;
+  const projPre = () => (PROJECT ? PROJECT.replace(/\/+$/, "") + "/" : "");
+  const restorable = (p) => p.startsWith(projPre()) && !p.slice(projPre().length).split("/").includes(".scrubline");
+  async function restoreVersion(sha, label) {
+    if (draft) { const s = await flush("restore"); if (s === "conflict" || s === "error") throw err("Save your studio edits first (or settle what changed on both sides).", 409); }
+    for (let i = 0; i < 3; i++) {
+      const head = (await headSha()).sha;
+      if (head === sha) throw err("That’s already the latest version.", 409);
+      const c = await ghJSON(`${R()}/compare/${sha}...${head}`);
+      if (c.status !== "ahead") throw err("That version isn’t in this review round’s history.", 409);
+      const [then, now, headC] = await Promise.all([ghJSON(`${R()}/git/trees/${sha}?recursive=1`), ghJSON(`${R()}/git/trees/${head}?recursive=1`), ghJSON(`${R()}/git/commits/${head}`)]);
+      if (then.truncated || now.truncated) throw err("This repository is too big to restore from the browser. Ask Claude to restore the version instead.", 413);
+      const blobs = (t) => new Map(t.tree.filter((e) => e.type === "blob" && restorable(e.path)).map((e) => [e.path, e]));
+      const a = blobs(then), b = blobs(now), entries = [];
+      for (const [p, e] of a) if (!b.has(p) || b.get(p).sha !== e.sha || b.get(p).mode !== e.mode) entries.push({ path: p, mode: e.mode || "100644", type: "blob", sha: e.sha });
+      for (const p of b.keys()) if (!a.has(p)) entries.push({ path: p, mode: b.get(p).mode || "100644", type: "blob", sha: null });
+      if (!entries.length) throw err("The project already looks exactly like that version.", 409);
+      const tr = await gh(`${R()}/git/trees`, { method: "POST", body: { base_tree: headC.tree.sha, tree: entries } });
+      if (tr.status === 403 || tr.status === 404) { needsInstall(true); throw err(`GitHub refused the restore (${tr.status}): your sign-in can't write to ${OWNER}/${NAME}.`, tr.status); }
+      if (!tr.ok) throw err(`GitHub ${tr.status} writing the restored files.`, tr.status);
+      const message = `Scrubline: restore ${label} (${sha.slice(0, 7)})\n\nPuts ${PROJECT || "the project"} back as it was in ${sha.slice(0, 7)}, by @${G.login}. The versions in between stay in the history.`;
+      const cm = await gh(`${R()}/git/commits`, { method: "POST", body: { message, tree: (await tr.json()).sha, parents: [head] } });
+      if (!cm.ok) throw err(`GitHub ${cm.status} saving the restored version.`, cm.status);
+      const made = (await cm.json()).sha;
+      const up = await gh(`${R()}/git/refs/heads/${enc(BRANCH)}`, { method: "PATCH", body: { sha: made, force: false } });
+      if (up.ok) { G.head = made; tell({ event: "head", sha: made }); return { sha: made, files: entries.length }; }
+      if (up.status !== 422 && up.status !== 409) throw err(`GitHub ${up.status} moving ${BRANCH}.`, up.status);
+      // the branch moved meanwhile (Claude or a reviewer committed): start again on the new tip
     }
-    if (mode === "ask") {
-      if (noPulls) throw err("GitHub didn't let Scrubline open a pull request here (403): the Scrubline app needs “Pull requests: Read and write” on this repository. “Merge now” still works.", 403);
-      return { asked: pr };
-    }
-    if (pr) {
-      const m = await gh(`${R()}/pulls/${pr.number}/merge`, { method: "PUT", body: { merge_method: "merge" } });
-      if (m.status === 405 || m.status === 409) return { notMerged: pr };
-      if (!m.ok) throw err(`GitHub ${m.status} merging pull request #${pr.number}.`, m.status);
-    } else {
-      const m = await gh(`${R()}/merges`, { method: "POST", body: { base: f.D, head: BRANCH, commit_message: `Merge review round ${BRANCH} (Scrubline)` } });
-      if (m.status === 409) return { notMerged: null };
-      if (m.status !== 201 && m.status !== 204) throw err(`GitHub ${m.status} merging the round.`, m.status);
-    }
-    return { ...(await closeRound(f.D)), merged: true };
+    throw err("The branch kept changing; try again.", 409);
   }
+  function restoreDialog(sha, label) {
+    const box = $("b-restore"); if (!box) return;
+    const back = document.activeElement;
+    const close = () => { box.hidden = true; box.replaceChildren(); document.removeEventListener("keydown", key); if (back && back.focus && document.contains(back)) back.focus(); };
+    const key = (e) => { if (e.key === "Escape" && !box.querySelector("button[disabled]")) close(); };
+    document.addEventListener("keydown", key);
+    const shell = (bodyHTML, foot) => {
+      box.hidden = false;
+      box.innerHTML = `<div class="b-dialog" role="dialog" aria-modal="true" aria-labelledby="b-rs-h"><div class="b-dialog__head"><span class="b-status b-status--round">${svg("clock")}Versions</span><h2 id="b-rs-h">Restore ${esc(label)}?</h2></div>
+        <div class="b-dialog__body">${bodyHTML}</div><div class="b-dialog__foot">${foot}</div></div>`;
+      box.querySelectorAll("[data-cancel]").forEach((b) => b.addEventListener("click", close));
+    };
+    shell(`<p>The video goes back to how it was in ${esc(label)}: its scenes, files and studio edits. This is saved as a new version on top, so nothing is lost: every version after it stays in Versions, and you can restore any of them later.</p>
+      <p class="b-small">Comments stay as they are now.${draft ? " Your unsaved studio edits are saved first, as a version of their own." : ""}</p>
+      <details class="b-rs-git"><summary>In git terms</summary><p>One new commit on <code>${esc(BRANCH)}</code> whose project files (<code>${esc(projPre() || "./")}</code>, except <code>.scrubline/</code>) match <code>${esc(sha.slice(0, 7))}</code>. No history is rewritten, nothing is force-pushed, and no other branch changes.</p></details>
+      <p class="b-rs-status" id="b-rs-status" role="status"></p>`,
+      `<button class="b-btn" type="button" data-cancel>Cancel</button><button class="b-btn b-primary" type="button" id="b-rs-go">Restore this version</button>`);
+    const go = $("b-rs-go");
+    go.addEventListener("click", async () => {
+      box.querySelectorAll("button").forEach((b) => { b.disabled = true; }); $("b-rs-status").textContent = "Restoring…";
+      try { const r = await restoreVersion(sha, label); close(); toast(`Restored ${label}. It’s the latest version now (${r.sha.slice(0, 7)}).`); }
+      catch (e) { shell(`<p class="b-rs-err" role="alert">${esc(e.message || e)}</p>`, `<button class="b-btn b-primary" type="button" data-cancel>Close</button>`); box.querySelector("[data-cancel]").focus(); }
+    });
+    go.focus();
+  }
+
   // ---------------------------------------------------------------- a draft recorded in this browser (the Export panel's "Record a draft")
   // Quick and free, but not the real render: the broker records its own tab (getDisplayMedia, "This tab"), cropped to the
   // studio's picture (Region Capture: the frame hands over a CropTarget for its frame element), while the studio plays the
@@ -439,7 +446,7 @@
     timeout: "The studio didn’t get ready to record. Reload the page and try again.", failed: "This browser couldn’t record the tab." };
   let rec = null;                                                         // { nonce, stream, track, recorder, chunks, type, state, format, dur, t0, resolve, reject }
   function draftInfo(at) {
-    if (!G.frame || G.closed) return { why: "Open the studio to record a draft." };
+    if (!G.frame) return { why: "Open the studio to record a draft." };
     if (at !== G.head) return { why: "A draft records what the studio shows now, so it’s only for the latest version." };
     if (!DRAFT_OK()) return { why: "Recording a draft needs Chrome or Edge on a computer." };
     return { record: recordDraft, unsaved: draft ? pendingCount() : 0 };
@@ -511,62 +518,6 @@
       draft: (at) => draftInfo(at), blocked: () => blockedBy("export"), permsLink: () => permsLink(OWNER), recheck: () => checkPerms(true) });
     exportsX.open(v);
   }
-  function roundClosed() {
-    G.closed = true; G.head = null; recent.drop(`${OWNER}/${NAME}`, BRANCH);
-    const main = $("b-main"), home = dashboardLink(), repoHome = home + `#repo=${encodeURIComponent(OWNER + "/" + NAME)}`;
-    main.innerHTML = `<div class="b-note b-closed"><span class="b-status b-status--resolved">${svg("check")}Round closed</span><h1>This review round is approved and closed.</h1>
-      <p>Everything in it is now in the main version${G.defaultBranch ? ` (<code>${esc(G.defaultBranch)}</code>)` : ""}, and the round’s branch <code>${esc(BRANCH)}</code> was deleted.</p>
-      <p class="b-row"><button class="b-btn b-primary" type="button" id="b-export-final">${svg("download")}Export final video</button><a class="b-btn" href="${esc(repoHome)}">See the video’s versions</a><a class="b-btn" href="${esc(home)}">Go to Home</a></p></div>`;
-    $("b-export-final").addEventListener("click", () => openExport({ round: BRANCH.replace(/^scrubline\//, "") }));
-    G.frame = null; renderBar(); renderLive(); renderSave();
-  }
-  async function finishRound() {
-    const box = $("b-finish"); if (!box || !canFinish()) return;
-    const back = document.activeElement;
-    const close = () => { box.hidden = true; box.replaceChildren(); document.removeEventListener("keydown", key); if (back && back.focus && document.contains(back)) back.focus(); };
-    const key = (e) => { if (e.key === "Escape") close(); };
-    document.addEventListener("keydown", key);
-    const shell = (head, bodyHTML, foot) => {
-      box.hidden = false;
-      box.innerHTML = `<div class="b-dialog" role="dialog" aria-modal="true" aria-labelledby="b-fin-h"><div class="b-dialog__head"><span class="b-status b-status--round">${svg("check")}Review round</span><h2 id="b-fin-h">${head}</h2></div>
-        <div class="b-dialog__body">${bodyHTML}</div><div class="b-dialog__foot">${foot}</div></div>`;
-      box.querySelectorAll(".b-choice input").forEach((r) => r.addEventListener("change", () => box.querySelectorAll(`input[name="${r.name}"]`).forEach((x) => x.closest(".b-choice").classList.toggle("is-on", x.checked))));
-      box.querySelector("[data-cancel]")?.addEventListener("click", close);
-    };
-    const fail = (e) => { shell("Approve and close this round", `<p class="b-fin-err" role="alert">${esc(e.message || e)}</p>`, `<button class="b-btn" type="button" data-cancel>Close</button>`); box.querySelector("[data-cancel]").focus(); };
-    shell("Approve and close this round", `<p role="status">Checking this round on GitHub…</p>`, `<button class="b-btn" type="button" data-cancel>Cancel</button>`);
-    let f;
-    try { f = await roundFacts(); } catch (e) { return fail(e); }
-    const main = f.D === "main" || f.D === "master" ? "the main version" : f.D;
-    const git = (extra) => `<details class="b-fin-git"><summary>In git terms</summary><p>${extra} The branch is deleted (<code>DELETE /git/refs/heads/${esc(BRANCH)}</code>) only when <code>${esc(f.D)}</code> has every commit in it; a round with unmerged commits is never deleted.${draft ? " Your unsaved studio edits are committed first." : ""}</p></details>`;
-    const done = (res) => {
-      if (res.closed) { close(); return roundClosed(); }
-      if (res.asked) { shell("Approval asked", `<p>Pull request #${esc(res.asked.number)} is open on GitHub. Whoever approves merges it there; the round closes after that.</p>`, `<a class="b-btn" href="${esc(ghURL(res.asked.html_url))}" target="_blank" rel="noopener noreferrer">Open pull request #${esc(res.asked.number)}</a><button class="b-btn b-primary" type="button" data-cancel>Done</button>`); return box.querySelector("[data-cancel]").focus(); }
-      if (res.notMerged !== undefined) { shell("This round doesn’t merge cleanly", `<p>Nothing changed. Something in ${esc(main)} conflicts with this round, so a builder needs to combine them${res.notMerged ? ` in pull request #${esc(res.notMerged.number)}` : ""}. The round stays open.</p>`, `${res.notMerged ? `<a class="b-btn" href="${esc(ghURL(res.notMerged.html_url))}" target="_blank" rel="noopener noreferrer">Open pull request #${esc(res.notMerged.number)}</a>` : ""}<button class="b-btn b-primary" type="button" data-cancel>OK</button>`); return box.querySelector("[data-cancel]").focus(); }
-      if (res.kept) { shell("Merged, but kept open", `<p>${esc(res.kept)} new change${res.kept === 1 ? "" : "s"} arrived in this round meanwhile, so it stays open. Finish it again when you’re ready.</p>`, `<button class="b-btn b-primary" type="button" data-cancel>OK</button>`); return box.querySelector("[data-cancel]").focus(); }
-    };
-    const act = async (mode) => { box.querySelectorAll("button").forEach((b) => { b.disabled = true; }); const s = box.querySelector("#b-fin-status"); if (s) s.textContent = mode === "ask" ? "Opening a pull request…" : "Merging…";
-      try { done(await finishAction(mode, f)); } catch (e) { fail(e); } };
-    if (f.ahead === 0) {                                                    // already in the main version (merged on GitHub, or nothing was done)
-      if (f.pr && f.pr.merged_at) return act("close");                     // its pull request was merged: close it now
-      shell("Close this round?", `<p>Everything in this round is already in ${esc(main)}, so closing it loses nothing.</p>${git(`Nothing in <code>${esc(BRANCH)}</code> is missing from <code>${esc(f.D)}</code>.`)}<p class="b-fin-status" id="b-fin-status" role="status"></p>`,
-        `<button class="b-btn" type="button" data-cancel>Cancel</button><button class="b-btn b-primary" type="button" id="b-fin-go">Close this round</button>`);
-      box.querySelector("#b-fin-go").addEventListener("click", () => act("close")); return box.querySelector("#b-fin-go").focus();
-    }
-    const openPR = f.pr && f.pr.state === "open" ? f.pr : null;
-    const noPR = blockedBy("finish");                                       // checked before acting: without Pull requests, only Merge now (the merge API)
-    shell("Approve and close this round", `<p>${esc(f.ahead)} change${f.ahead === 1 ? "" : "s"} in this round (comments, studio edits and Claude’s fixes) ${f.ahead === 1 ? "isn’t" : "aren’t"} in ${esc(main)} yet.${openPR ? ` Approval was asked in pull request #${esc(openPR.number)}.` : ""}</p>
-      <fieldset class="b-cf"><legend class="b-vh">How to finish</legend><div class="b-cf-1">
-        <label class="b-choice is-on"><input type="radio" name="b-fin" value="merge" checked><b>Merge now</b><span class="b-choice__val">Put this round into ${esc(main)} now and close it. If it doesn’t merge cleanly, nothing changes.</span></label>
-        ${openPR ? "" : noPR ? `<p class="b-choice b-choice--off" id="b-fin-noask"><b>Ask for approval</b><span class="b-choice__val">${esc(noPR.why)} <a href="${esc(permsLink(OWNER))}" target="_blank" rel="noopener">Review permissions</a></span></p>`
-          : `<label class="b-choice"><input type="radio" name="b-fin" value="ask"><b>Ask for approval</b><span class="b-choice__val">Open a pull request so someone can approve it on GitHub. The round closes once it’s merged.</span></label>`}
-      </div></fieldset>${git(`A pull request from <code>${esc(BRANCH)}</code> into <code>${esc(f.D)}</code>${openPR ? ` (#${esc(openPR.number)})` : ""}, merged with a merge commit${f.pullsOk && !noPR ? "" : " (without access to pull requests: GitHub’s merge API, the same merge commit)"}.`)}<p class="b-fin-status" id="b-fin-status" role="status"></p>`,
-      `<button class="b-btn" type="button" data-cancel>Cancel</button><button class="b-btn b-primary" type="button" id="b-fin-go">Approve and close</button>`);
-    const go = box.querySelector("#b-fin-go");
-    box.querySelectorAll('input[name="b-fin"]').forEach((r) => r.addEventListener("change", () => { go.textContent = r.value === "ask" && r.checked ? "Ask for approval" : "Approve and close"; }));
-    go.addEventListener("click", () => act(box.querySelector('input[name="b-fin"]:checked').value));
-    go.focus();
-  }
 
   // ---------------------------------------------------------------- the API the scenes frame may call (nothing else)
   const OPS = Object.assign(Object.create(null), {
@@ -630,9 +581,10 @@
       }, `Scrubline: ${reply ? "reply to" : v.status === "resolved" ? "resolve" : v.status === "fixed" ? "mark fixed" : "reopen"} comment ${id}`);
     },
     share: async () => { await share(); return { ok: true }; },              // the studio's "Copy link": the broker copies its own link (no arguments)
-    "round.finish": async () => {                                           // "Approve and close this round": only opens the broker's own dialog (no arguments)
-      if (!canFinish()) throw err(isRound() ? "Sign in with write access to finish this round." : "This isn't a review round.", 403);
-      finishRound(); return { ok: true };
+    "version.restore": async (v) => {                                     // "Restore this version": only opens the broker's own dialog (a commit and a label)
+      const sha = hex(v.sha, "sha"), label = str(v.label, 80, "label");
+      if (!canRestore()) throw err(!G.login ? "Sign in with write access to restore a version." : G.readOnly || "Versions can only be restored on a review round (scrubline/…).", 403);
+      restoreDialog(sha, label); return { ok: true };
     },
     "export.open": async (v) => {                                         // "Export MP4": only opens the broker's own Export panel (a version and a label to show)
       const sha = v.sha == null ? null : hex(v.sha, "sha"), label = v.label == null ? null : str(v.label, 120, "label");
@@ -677,7 +629,7 @@
   const POLL_SIGNED = (LOCAL && +qs.get("poll") * 1000) || 5000;
   const POLL_ANON_MIN = (LOCAL && +qs.get("anon") * 1000) || 120000;
   async function poll(manual) {
-    if (polling || !G.head || G.closed) return;
+    if (polling || !G.head) return;
     const signed = !!G.login;
     if (!manual && !signed && Date.now() - lastPoll < POLL_ANON_MIN) return;
     if (!manual && rate.remaining !== null && rate.remaining <= (signed ? 50 : 5) && Date.now() < rate.reset) { live = false; renderLive(); return; }
@@ -745,8 +697,8 @@
     $("b-project").setAttribute("href", dashboardLink() + `#repo=${encodeURIComponent(OWNER + "/" + NAME)}`);
     $("b-project").title = studio ? `Other projects in ${OWNER}/${NAME}` : "";
     $("b-repo").innerHTML = "";
-    $("b-details").innerHTML = `${svg("code")}Details`; $("b-export").innerHTML = `${svg("download")}Export`; $("b-export").hidden = !studio || G.closed; $("b-share").innerHTML = `${svg("link")}Share`;
-    const xb = studio && !G.closed ? exportBlocked() : null, why = $("b-export-why");   // checked before acting: off, with the reason and the way to fix it
+    $("b-details").innerHTML = `${svg("code")}Details`; $("b-export").innerHTML = `${svg("download")}Export`; $("b-export").hidden = !studio; $("b-share").innerHTML = `${svg("link")}Share`;
+    const xb = studio ? exportBlocked() : null, why = $("b-export-why");   // checked before acting: off, with the reason and the way to fix it
     $("b-export").disabled = !!xb;
     $("b-export").title = xb ? `Export needs your OK on GitHub. ${xb.why}` : "Render this version to an MP4 on GitHub Actions";
     if (xb) $("b-export").setAttribute("aria-describedby", "b-export-why"); else $("b-export").removeAttribute("aria-describedby");
@@ -816,12 +768,12 @@
     const k = JSON.stringify(acc); if (k === G.accessSent) return; G.accessSent = k; tell(acc);
   }
   const accessNow = () => { const x = exportBlocked();
-    return { comment: !!G.login && !G.readOnly, edit: !!G.login && !G.readOnly, finish: canFinish(), why: !G.login ? "Sign in to comment and edit" : G.readOnly || "", login: G.login || null,
+    return { comment: !!G.login && !G.readOnly, edit: !!G.login && !G.readOnly, restore: canRestore(), why: !G.login ? "Sign in to comment and edit" : G.readOnly || "", login: G.login || null,
       export: !x, exportWhy: x ? x.why : "" }; };
 
   // ---------------------------------------------------------------- permissions, checked before acting (hosted/permissions.js)
   // In a studio signed in with the App: the installation on this repository's owner, read once per tab session (2 calls,
-  // shared with the dashboard), so Export and "Ask for approval" are off, with the reason and a link to the Permissions
+  // shared with the dashboard), so Export is off, with the reason and a link to the Permissions
   // panel, before anyone starts them. Coming back to the tab while something's missing checks again (at most every 5 s).
   G.perm = null;
   /** A feature this repository's installation can't do yet ({ why, state }), or null (it can, or it isn't known). */
@@ -834,7 +786,7 @@
     if (!perms || !G.login || (auth.get() || {}).kind !== "app" || G.mode !== "studio") return;
     if (fresh && Date.now() - permAt < 5000) return;
     permAt = Date.now();
-    const was = ["edit", "finish", "export"].filter((id) => blockedBy(id));
+    const was = ["edit", "export"].filter((id) => blockedBy(id));
     try { G.perm = PM.forAccount(await perms.load({ fresh }), OWNER); } catch { return; }
     const edit = blockedBy("edit");
     if (edit && !G.readOnly) { G.readOnly = permWhy = `Scrubline can’t save to ${OWNER}/${NAME} yet: ${edit.why}`; }
@@ -845,7 +797,7 @@
   }
   /** Export, as far as the bar can tell: Workflows alone is only needed to add the workflow, so the panel decides that one. */
   const exportBlocked = () => { const f = blockedBy("export"); return f && !(f.missing.length && f.missing.every((m) => m.key === "workflows")) ? f : null; };
-  const permsMissing = () => ["edit", "finish", "export"].some((id) => blockedBy(id));
+  const permsMissing = () => ["edit", "export"].some((id) => blockedBy(id));
   function toast(text) { if (rec) return; const t = $("b-toast"); t.textContent = text; t.hidden = false; clearTimeout(G.toastT); G.toastT = setTimeout(() => { t.hidden = true; }, 4000); }
   async function share() {
     const link = location.origin + studioLink(`${OWNER}/${NAME}`, BRANCH, PROJECT).replace(/&(scenes|api|raw|oauth|poll|anon)=[^&]*/g, LOCAL ? "$&" : "");

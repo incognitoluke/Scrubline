@@ -11,6 +11,9 @@
 // again since (then it says so and changes nothing).
 //
 // Either way it goes back at most MAX changes per comment, newest first.
+//
+// restore(sha) is the Versions tab's "Restore this version": a new commit that puts the whole project back as it was in an
+// earlier version, keeping every version in between in the history.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -180,5 +183,41 @@ export function createUndo({ project, repo = null, gitLock = (fn) => fn() }) {
     return { undone: take.map((t) => t.label), commit: null, files: [...seen] };
   }
 
-  return { list, undo };
+  /**
+   * Restore an earlier version (the studio's "Restore this version" in Versions): one new commit on the session branch
+   * whose project files (overrides.json included, .scrubline/ never) are as they were in `sha`. Nothing is rewritten:
+   * the versions in between stay in the history. Uncommitted studio edits (overrides.json) are committed first, as a
+   * version of their own; other uncommitted project files (Claude at work) stop it.
+   */
+  async function restore(sha, label) {
+    if (!repo) throw Object.assign(new Error("There are no saved versions to restore: this project isn't in a git repository."), { status: 409 });
+    if (typeof sha !== "string" || !/^[0-9a-f]{7,40}$/.test(sha)) throw Object.assign(new Error("Bad version."), { status: 400 });
+    label = String(label || sha.slice(0, 7)).replace(/[\r\n]+/g, " ").slice(0, 80);
+    return gitLock(async () => {
+      const branch = await G.git(repo, ["branch", "--show-current"], { allowFail: true });
+      G.checkSessionBranch(branch);                                         // only ever the session's own scrubline/* branch
+      const full = await G.git(repo, ["rev-parse", "--verify", "--quiet", sha + "^{commit}"], { allowFail: true });
+      const head = await G.git(repo, ["rev-parse", "HEAD"]);
+      if (!full) throw Object.assign(new Error("That version isn't in this repository."), { status: 404 });
+      if (full === head) throw Object.assign(new Error("That's already the latest version."), { status: 409 });
+      if ((await G.git(repo, ["merge-base", "--is-ancestor", full, head], { allowFail: true })) === null) throw Object.assign(new Error("That version isn't in this review round's history."), { status: 409 });
+      const ours = (f) => f && !f.slice(pre.length).split("/").includes(".scrubline");
+      const ov = projPath("overrides.json");
+      const dirty = ((await G.git(repo, ["status", "--porcelain=v1", "-uall", "--", REL || "."], { allowFail: true })) || "").split("\n").filter(Boolean).map((l) => l.slice(3)).filter(ours);
+      const others = dirty.filter((f) => f !== ov);
+      if (others.length) throw Object.assign(new Error(`${others.map((f) => f.slice(pre.length)).slice(0, 5).join(", ")} ${others.length === 1 ? "has" : "have"} changes that aren't saved as a version yet (Claude may be working). Ask Claude to checkpoint first.`), { status: 409 });
+      if (dirty.includes(ov)) await G.commitPaths(repo, [ov], "Scrubline studio: save studio edits before restoring a version");
+      const files = async (ref) => ((await G.git(repo, ["ls-tree", "-r", "--name-only", ref, "--", REL || "."])) || "").split("\n").filter(ours);
+      const then = await files(full), now = new Set(await files("HEAD")), keep = new Set(then);
+      const gone = [...now].filter((f) => !keep.has(f));
+      for (const f of gone) fs.rmSync(path.join(repo, f), { force: true });   // still in the index: commitPaths stages the removal
+      for (let i = 0; i < then.length; i += 200) await G.git(repo, ["checkout", full, "--", ...then.slice(i, i + 200)]);
+      const touched = [...new Set([...then, ...gone])];
+      const commit = touched.length ? await G.commitPaths(repo, touched, `Scrubline: restore ${label} (${full.slice(0, 7)})`) : null;
+      if (!commit) throw Object.assign(new Error("The project already looks exactly like that version."), { status: 409 });
+      return { commit: commit.short, sha: commit.sha, restored: full, files: touched.length };
+    });
+  }
+
+  return { list, undo, restore };
 }

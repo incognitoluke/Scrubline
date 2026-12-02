@@ -42,8 +42,8 @@
 //  16. review rounds: the open round is preselected (last change, open notes, who); a new round is named for its purpose,
 //      after a one-line "there's already an open round"; two reviewers land on the same round; "Clean up merged rounds"
 //      deletes only fully merged scrubline/* branches (never claude/* or main; one that gets a commit meanwhile is kept);
-//      older rounds tucked away on the repository page; "Approve and close this round": a pull request merged on GitHub,
-//      then closed; a round that doesn't merge cleanly is kept; Merge now through the merge API (no pull-request access)
+//      older rounds tucked away on the repository page; no "Approve and close" (nothing in the studio merges into main);
+//      "Restore this version": an older round made the latest again as one new commit on the round's branch
 //
 //   npm run test:github  [-- screenshot.png]      (SCRUBLINE_SHOTS=<dir> also saves the dashboard's and sign-in views)
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -1149,46 +1149,41 @@ try {
     await r.goto(DASHR + "#repo=example/rounds"); await r.waitForSelector(".d-vid"); await r.click("#d-scan-more");
     await until("the older rounds tucked away", async () => /^\d+ older rounds?$/.test(((await r.textContent(".d-olderplaces summary").catch(() => "")) || "").trim()));
     assert.ok(!(await r.isVisible(".d-place:has-text('scrubline/video-spring')")), "a round untouched for two months is behind the disclosure");
-    // 5. finish a round from the studio: ask for approval (a pull request), merged on GitHub, then the round is closed
+    // 5. no way to put a round into main: no "Approve and close" in Versions or Details, and the broker has no such call
     const sLink = (b) => TEST(`${srv.broker}/?repo=example/rounds&branch=${encodeURIComponent(b)}&project=video`);
-    await r.goto(sLink("scrubline/video-client-cut")); let sf = await loaded(r);
-    await sf.click("#scrubline-tab-versions"); await sf.waitForSelector("[data-finish]");
-    assert.match(await sf.textContent(".scrubline-finish"), /Done reviewing\?/);
-    await sf.click("[data-finish]"); await r.waitForSelector("#b-fin-go");
-    assert.match(await r.textContent("#b-finish"), /1 change in this round .* isn’t in the main version yet/);
-    if (process.env.SCRUBLINE_SHOTS) await r.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, "16-finish.png") });
-    await r.check('#b-finish input[value="ask"]'); assert.equal(await r.textContent("#b-fin-go"), "Ask for approval");
-    await r.click("#b-fin-go"); await r.waitForSelector("#b-fin-h:has-text('Approval asked')");
-    assert.equal(gh.pulls.length, 1); assert.deepEqual([gh.pulls[0].head, gh.pulls[0].base, gh.pulls[0].state], ["scrubline/video-client-cut", "main", "open"]);
-    assert.ok(refs().includes("scrubline/video-client-cut"), "asking for approval doesn't close the round");
-    await r.click("#b-finish [data-cancel]");
-    const merged = await fetch(`${gh.url}/repos/example/rounds/pulls/1/merge`, { method: "PUT", headers: { Authorization: "Bearer test-token" }, body: "{}" });
-    assert.equal(merged.status, 200, "merged on GitHub");
-    await sf.click("[data-finish]"); await r.waitForSelector(".b-closed");            // merged: the round closes when the dialog opens
-    assert.ok(await r.isVisible("#b-export-final"), "“Export final video” right after the round closes");
-    assert.ok(!refs().includes("scrubline/video-client-cut"), "the merged round's branch is deleted");
-    assert.ok(run(bareR, "ls-tree", "-r", "--name-only", "main").split("\n").includes("video/.scrubline/comments.json"), "its notes are in main");
-    // 6. merge now on a round that doesn't merge cleanly: nothing changes, the round stays
-    const main6 = shaR("main");
-    await r.goto(sLink("scrubline/video-conflict")); sf = await loaded(r);
-    await sf.click("#scrubline-tab-versions"); await sf.click("[data-finish]"); await r.waitForSelector("#b-fin-go"); await r.click("#b-fin-go");
-    await r.waitForSelector("#b-fin-h:has-text('doesn’t merge cleanly')");
-    assert.equal(shaR("main"), main6, "main unchanged"); assert.ok(refs().includes("scrubline/video-conflict"), "an unmerged round is never deleted");
-    await r.click("#b-finish [data-cancel]");
-    // 7. merge now, from the Details drawer, on an App without pull-request access (GitHub's merge API): merged and closed
-    { const w = path.join(tmp, "legal"); run(tmp, "clone", "-q", bareR, w); run(w, "switch", "-q", "scrubline/video-legal-pass"); fs.writeFileSync(path.join(w, "video", "LEGAL.md"), "approved claims\n");
-      run(w, "add", "-A"); execFileSync("git", ["-c", "user.email=d@x", "-c", "user.name=D", "commit", "-qm", "Legal pass"], { cwd: w }); run(w, "push", "-q", "origin", "scrubline/video-legal-pass"); }
-    gh.setNoPulls(true);
-    await r.goto(sLink("scrubline/video-legal-pass")); sf = await loaded(r);
-    await r.click("#b-details"); await sf.waitForSelector("#scrubline-gitp [data-finish]");
-    assert.match(await sf.textContent("#scrubline-gitp .scrubline-finish"), /DELETE \/git\/refs\/heads\//);
-    await sf.click("#scrubline-gitp [data-finish]"); await r.waitForSelector("#b-fin-go");
-    await r.click("#b-fin-go"); await r.waitForSelector(".b-closed");
-    gh.setNoPulls(false);
-    assert.ok(!refs().includes("scrubline/video-legal-pass")); assert.ok(run(bareR, "ls-tree", "-r", "--name-only", "main").split("\n").includes("video/LEGAL.md"));
-    assert.ok(gh.requests.some((x) => x.method === "POST" && x.path.endsWith("/merges") && x.status === 201), "merged through the merge API");
+    const main5 = shaR("main"), n5 = gh.requests.length;
+    await r.goto(sLink("scrubline/video-client-cut")); const sf = await loaded(r);
+    await sf.click("#scrubline-tab-versions"); await sf.waitForSelector(".scrubline-round");
+    assert.equal(await sf.locator("[data-finish], .scrubline-finish").count(), 0, "no Approve and close in Versions");
+    await r.click("#b-details"); await sf.waitForSelector("#scrubline-gitp .sl-section");
+    assert.equal(await sf.locator("#scrubline-gitp [data-finish]").count(), 0, "no Approve and close in Details");
+    assert.equal(await sf.evaluate(() => typeof (window.scrublineHosted || {}).finish), "undefined");
+    assert.equal(await r.locator("#b-finish").count(), 0);
+    assert.equal(shaR("main"), main5, "main unchanged");
+    assert.ok(!gh.requests.slice(n5).some((x) => /\/pulls|\/merges/.test(x.path) && x.method !== "GET"), "no pull request or merge from the studio");
+    // 6. "Restore this version": an older round becomes the latest again, as one new commit on top (nothing in between lost)
+    { const w = path.join(tmp, "second"); run(tmp, "clone", "-q", bareR, w); run(w, "switch", "-q", "scrubline/video-conflict"); fs.writeFileSync(path.join(w, "video", "SECOND.md"), "second pass\n");
+      fs.writeFileSync(path.join(w, "video", "NOTES.md"), "the round's notes, edited\n");
+      run(w, "add", "-A"); execFileSync("git", ["-c", "user.email=d@x", "-c", "user.name=D", "commit", "-qm", "Second pass"], { cwd: w }); run(w, "push", "-q", "origin", "scrubline/video-conflict"); }
+    const round1 = shaR("scrubline/video-conflict~1"), tip6 = shaR("scrubline/video-conflict"), main6 = shaR("main");
+    await r.goto(sLink("scrubline/video-conflict")); const sf6 = await loaded(r);
+    await sf6.click("#scrubline-tab-versions"); await sf6.waitForSelector('.scrubline-round[data-round="1"]');
+    assert.equal(await sf6.locator('.scrubline-round[data-round="2"] [data-restore-round]').count(), 0, "not on the latest round");
+    await sf6.click('.scrubline-round[data-round="1"] .scrubline-round-h'); await sf6.click('[data-restore-round="1"]');
+    await r.waitForSelector("#b-rs-go");
+    assert.match(await r.textContent("#b-restore"), /Restore Round 1\?[\s\S]*nothing is lost/);
+    if (process.env.SCRUBLINE_SHOTS) await r.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, "16-restore.png") });
+    await r.click("#b-rs-go"); await until("restored", async () => shaR("scrubline/video-conflict") !== tip6).catch(async (e) => { throw new Error(e.message + ": " + (await r.textContent("#b-restore").catch(() => "")) + " " + JSON.stringify(gh.requests.slice(-8).map((x) => [x.method, x.path, x.status]))); });
+    const made = shaR("scrubline/video-conflict");
+    assert.equal(run(bareR, "rev-parse", made + "^"), tip6, "one new commit on top: the round in between stays in the history");
+    assert.match(run(bareR, "log", "-1", "--format=%s", made), /^Scrubline: restore Round 1 \([0-9a-f]{7}\)$/);
+    assert.equal(run(bareR, "diff", "--name-only", round1, made, "--", "video"), "", "the project is as it was in round 1");
+    assert.equal(shaR("main"), main6, "main unchanged");
+    await until("the studio shows the restore as the round in progress", async () => {             // it follows the branch (and may reload: a non-scene file changed)
+      const f = scenesFrame(r); if (!f) return false;
+      await f.click("#scrubline-tab-versions", { timeout: 1000 }).catch(() => {}); return (await f.locator('.scrubline-round[data-round="3"]').count()) > 0; });
     await c16.close();
-    console.log("16 rounds: open round preselected (notes, who) ✓ · new round named for its purpose, after the one-line warning ✓ · two reviewers, one round ✓ · clean-up: only merged scrubline/* (a late commit kept) ✓ · older rounds tucked away ✓ · finish: pull request, merged on GitHub, closed ✓ · conflict kept ✓ · merge now via the merge API, closed ✓");
+    console.log("16 rounds: open round preselected (notes, who) ✓ · new round named for its purpose, after the one-line warning ✓ · two reviewers, one round ✓ · clean-up: only merged scrubline/* (a late commit kept) ✓ · older rounds tucked away ✓ · no merge into main from the studio ✓ · Restore this version: one commit on top, history kept, main untouched ✓");
   }
 
   // ------------------------------------------------------------------ 17. Claude's work in units: the hosted studio changes one fix at a time
@@ -1442,8 +1437,8 @@ try {
       assert.equal(new URL(p1.url()).hash, "#permissions");
       assert.equal(await p1.locator(".d-perm").count(), 2, "one row per installation: the user's account and the organisation");
       for (const id of [8, 7]) {
-        assert.equal(await p1.locator(`#d-perm-${id} .d-perm__f`).count(), 3, "three features (Create a repo for me isn't built: not shown)");
-        assert.equal(await p1.locator(`#d-perm-${id} .d-perm__f.is-ok`).count(), 3);
+        assert.equal(await p1.locator(`#d-perm-${id} .d-perm__f`).count(), 2, "two features (Create a repo for me isn't built: not shown)");
+        assert.equal(await p1.locator(`#d-perm-${id} .d-perm__f.is-ok`).count(), 2);
         assert.equal(await p1.textContent(`#d-perm-${id} [data-status]`), "Everything works");
         assert.equal(await p1.locator(`#d-perm-${id} a:has-text('Approve new permissions')`).count(), 0, "nothing to approve");
       }
@@ -1490,7 +1485,7 @@ try {
       const ex = "#d-perm-7 [data-feature=export]";
       assert.equal(await panel.getAttribute(ex, "class"), "d-perm__f is-approve");
       assert.match(await panel.textContent(ex), /Needs approval[\s\S]*Needs Actions: Read and write and Workflows: Read and write\. Export runs on your repo’s GitHub Actions, so Scrubline needs permission to start and read those runs\./);
-      assert.equal(await panel.locator("#d-perm-7 .d-perm__f.is-ok").count(), 2, "comments and approving still work");
+      assert.equal(await panel.locator("#d-perm-7 .d-perm__f.is-ok").count(), 1, "comments and studio edits still work");
       assert.match(await panel.textContent("#d-perm-7 .d-perm__pending"), /Scrubline now asks for Actions: Read and write, Workflows: Read and write/);
       assert.equal(await panel.getAttribute("#d-perm-7 a:has-text('Approve new permissions')", "href"), ORG_URL, "Approve opens the installation's own page");
       // c) an organisation the user may not own: who can approve, and the exact link to send them
@@ -1523,7 +1518,7 @@ try {
       const p3 = await studio(c3, DASH + "#permissions"); await p3.waitForSelector("#d-perm-token");
       assert.equal(await p3.textContent("#d-perm-token h2"), "You’re signed in with a pasted token.");
       assert.match(await p3.textContent("#d-perm-token"), /GitHub doesn’t show them to Scrubline/);
-      assert.equal(await p3.locator(".d-perm-need li").count(), 3);
+      assert.equal(await p3.locator(".d-perm-need li").count(), 2);
       assert.match(await p3.textContent(".d-perm-need"), /Export MP4 on GitHubActions: Read and write and Workflows: Read and write/);
       assert.ok(!gh.requests.slice(n3).some((r) => r.path.startsWith("/user/installations") || r.path.startsWith("/apps/")), "nothing to ask GitHub for a token");
       assert.ok(await p3.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll on a phone");
@@ -1536,16 +1531,6 @@ try {
       assert.equal(await p4.getAttribute("#d-perm-none a", "href"), "https://github.com/apps/scrubline-test/installations/new");
       await shot(p4, "7-no-installations");
       await c4.close(); gh.setNoInstallations(false);
-      // Approve and close without Pull requests: "Ask for approval" is off (with why, and the panel); Merge now still works
-      gh.setInstallations([{ ...ORG, permissions: { contents: "write", metadata: "read", actions: "write", workflows: "write" } }]);
-      const c6 = await appCtx(); const p6 = await studio(c6, STUDIO); const sf6 = await loaded(p6);
-      await until("checked", () => p6.evaluate(() => !!document.getElementById("b-export") && !document.getElementById("b-export").disabled));
-      await sleep(300); await sf6.evaluate(() => window.scrublineHosted.finish()); await p6.waitForSelector("#b-fin-go");
-      assert.match(await p6.textContent("#b-fin-noask"), /Needs Pull requests: Read and write\..*Merge now still works without it\./s);
-      assert.match(await p6.getAttribute("#b-fin-noask a", "href"), /#permissions&account=example$/);
-      assert.equal(await p6.locator('input[name="b-fin"][value="ask"]').count(), 0); assert.equal(await p6.locator('input[name="b-fin"][value="merge"]').count(), 1);
-      await shot(p6, "8-approve-no-pull-requests", false);
-      await c6.close(); gh.setInstallations(null);
       // only Workflows missing, and the workflow is already on main (section 18): Export still works (Workflows only adds the file)
       gh.setInstallations([{ ...ORG, permissions: { contents: "write", metadata: "read", pull_requests: "write", actions: "write" } }]);
       const c7 = await appCtx(); const p7 = await studio(c7, STUDIO); await loaded(p7);
@@ -1557,7 +1542,7 @@ try {
       const c5 = await appCtx(); const p5 = await studio(c5, DASH + "#install"); await p5.waitForSelector("#d-askperms");
       assert.match(await p5.textContent("#d-askperms"), /Actions is only used when you export a video\./);
       await c5.close();
-      console.log("19 permissions: all approved → every feature works ✓ · Actions not approved → Export needs approval, the installation's link ✓ · Home card ✓ · studio Export off before acting, link to the panel (filtered) ✓ · org: only an owner can approve, link copied ✓ · approved on GitHub → focus re-check clears it (panel and studio) ✓ · pasted token explained ✓ · no installation ✓ · Ask for approval off without Pull requests, Merge now kept ✓ · only Workflows missing with the workflow set up: Export on ✓ · welcome step names Actions ✓");
+      console.log("19 permissions: all approved → every feature works ✓ · Actions not approved → Export needs approval, the installation's link ✓ · Home card ✓ · studio Export off before acting, link to the panel (filtered) ✓ · org: only an owner can approve, link copied ✓ · approved on GitHub → focus re-check clears it (panel and studio) ✓ · pasted token explained ✓ · no installation ✓ · only Workflows missing with the workflow set up: Export on ✓ · welcome step names Actions ✓");
     } finally { gh.setInstallations(null); gh.setAppPermissions(gh.APP_SET); gh.setNoInstallations(false); }
   }
   assert.deepEqual(errors, [], "no page errors");

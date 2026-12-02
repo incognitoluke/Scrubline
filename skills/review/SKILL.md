@@ -56,7 +56,7 @@ When every comment is resolved, or the user says the round is approved, offer th
 `scrubline_export` renders the latest commit to an MP4 with the studio edits baked in (it lints first and returns the
 file, its checks and a download link; uncommitted work isn't in it, so checkpoint leftovers first). In github mode it
 renders in this session as well: give the person the MP4 in the chat (send the file if your client can). They can also
-export from the studio (**Export MP4**, or **Export final video** after **Approve and close this round**), which
+export from the studio (**Export MP4**), which
 renders on the repository's own GitHub Actions.
 
 In github mode (cloud sessions; `scrubline_status` says `mode`), the comments come from GitHub: each tool pulls the

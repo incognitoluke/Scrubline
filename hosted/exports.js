@@ -114,7 +114,7 @@
     const yaml = async () => (yamlText ||= await (await fetch("/" + WF, { cache: "no-store" })).text());
 
     async function state({ sha }) {
-      const head = G.closed ? (await ghJSON(`${R()}/commits/${enc(G.defaultBranch)}`)).sha : G.head;
+      const head = G.head;
       const at = sha && HEX40.test(sha) ? sha : head;
       const fl = await formatsAt(at);
       const canWrite = !!G.login && !G.readOnly;
@@ -126,7 +126,7 @@
       if (wfOnly && w.needed) w = { blocked };
       const list = (await past()).concat([...live.values()]);
       const c = (G.commits || []).find((x) => x.sha === at);
-      const n = at === G.head && !G.closed ? ctx.pending() : 0;
+      const n = at === G.head ? ctx.pending() : 0;
       return { formats: fl, exports: list, canStart: canWrite && !!w.ok,
         why: !G.login ? "Sign in to export. Anyone who can read the repository can download what’s been exported." : G.readOnly ? `${G.readOnly} You can download exports, but starting one needs write access.`
           : w.blocked ? `Export needs your OK on GitHub first. ${w.blocked.why} You can still download past exports.` : w.error ? w.error.message : "",
@@ -136,7 +136,7 @@
         chat: { prompts: chat(at), first: !(canWrite && !!w.ok) },
         draft: ctx.draft ? ctx.draft(at) : null,                              // "Record a draft" in this browser (broker.js): quick, lower quality        // first: when Export can't start here (set-up needed, not allowed, signed out)
         estimate: (d, k) => `About ${mmss(k * d * FACTOR + SETUP_S)} on GitHub Actions (an estimate; it uses this repository’s Actions minutes).`,
-        version: { sha: at, short: at.slice(0, 7), label: opened.label || (G.closed ? "The final version" : at === head ? "The latest version" : "This version"), subject: c ? c.subject : "" } };
+        version: { sha: at, short: at.slice(0, 7), label: opened.label || (at === head ? "The latest version" : "This version"), subject: c ? c.subject : "" } };
     }
 
     /** "Set up exports": commit the workflow to the default branch (the person clicked "Add it" after seeing the file). */

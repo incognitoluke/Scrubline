@@ -47,7 +47,7 @@
   const projEnc = () => (H.hello.project ? H.hello.project.split("/").map(encodeURIComponent).join("/") + "/" : "");
   const fileAt = (p) => `${HERE}p/${H.current}/${projEnc()}${String(p).split("/").map(encodeURIComponent).join("/")}`;
   const UI = new Set(["theme", "details", "versions", "access", "preview", "draft"]), uiQueue = [];
-  const toStudio = (m) => { const ev = { event: m.event }; for (const k of ["theme", "round", "comment", "edit", "finish", "why", "login", "export", "exportWhy", "step", "nonce"]) if (k in m && (m[k] === null || ["string", "number", "boolean"].includes(typeof m[k]))) ev[k] = m[k];
+  const toStudio = (m) => { const ev = { event: m.event }; for (const k of ["theme", "round", "comment", "edit", "restore", "why", "login", "export", "exportWhy", "step", "nonce"]) if (k in m && (m[k] === null || ["string", "number", "boolean"].includes(typeof m[k]))) ev[k] = m[k];
     window.scrublineHost ? window.scrublineHost(ev) : uiQueue.push(ev); };
   listeners.add((m) => { if (UI.has(m.event)) toStudio(m); });
   const inProject = (f) => (H.hello.project ? H.hello.project + "/" + f : f);
@@ -264,7 +264,7 @@
     window.SCRUBLINE_API = api; window.SCRUBLINE_LIVE = live;
     window.scrublineHosted = { owner: H.hello.owner, name: H.hello.name, branch: H.hello.branch, project: H.hello.project, sha: () => H.current, url: (p) => fileAt(p) };
     window.scrublineHosted.share = () => rpc("share").catch(() => {});
-    window.scrublineHosted.finish = () => rpc("round.finish");               // opens the broker's own "Approve and close" dialog
+    window.scrublineHosted.restore = (v) => rpc("version.restore", { sha: v.sha, label: v.label });   // opens the broker's own "Restore this version" dialog
     window.scrublineHosted.exportOpen = (v) => rpc("export.open", { sha: v && v.sha || null, label: v && v.label || null }).catch(() => {});   // opens the broker's own Export panel
     // "Record a draft" (the broker records this tab): ready, with the crop target for the picture; then the film's end
     window.scrublineHosted.draftReady = (v) => rpc("draft.ready", { nonce: v.nonce, target: v.target, format: v.format, duration: v.duration });

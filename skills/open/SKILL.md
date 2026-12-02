@@ -72,9 +72,8 @@ There are two modes (`scrubline_open` picks one; pass `mode` only if the user as
   `npx hyperframes lint` in the project after each unit when it's available.
 - If the user loses the link, `scrubline_status` returns it, with the project's other open review rounds.
   `scrubline_close` stops the studio; the branch stays.
-- Rounds are finished by a person, not by you: in the hosted studio a writer presses **Approve and close this round**
-  (Versions tab or Details), which merges the round into the version it started from (or opens a pull request) and
-  then deletes the branch. Don't merge, close or delete review rounds yourself.
+- Everything stays on the `scrubline/*` branch: Scrubline never merges a round into the main branch or opens a pull
+  request for it. Don't merge, close or delete review rounds yourself.
 - When a round is approved (or the user wants the video file), offer an export: `scrubline_export` in local mode (one
   committed version, one format or `format: "all"`, studio edits baked in, H.264 + AAC). In github mode it renders in
   this session too: then hand the person the MP4 in the chat (send the file if your client can). The studio's **Export

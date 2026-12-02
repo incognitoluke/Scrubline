@@ -159,6 +159,35 @@ try {
   assert.equal(sh("rev-parse", "HEAD"), head); assert.equal(sh("status", "--porcelain"), "", "nothing left half-done");
   console.log("git: a conflicting undo is refused, and leaves nothing behind ✓");
 
+  // ---- 6b. restore an earlier version: one new commit on top, nothing in between lost
+  const first = sh("rev-list", "--max-parents=0", "HEAD"), before = sh("rev-parse", "HEAD"), commentsBefore = await api("comments");
+  const read = (ref, f) => sh("show", `${ref}:${f}`);
+  fs.writeFileSync(path.join(proj, "LATER.md"), "added later\n"); await call("scrubline_checkpoint", { message: "Add a later file", thumbnail: false });
+  const later = sh("rev-parse", "HEAD");
+  // Claude's uncommitted work in a scene stops it (nothing changes)
+  edit(FEAT, "</template>", "<!-- wip --></template>");
+  await assert.rejects(api("restore", { method: "POST", body: JSON.stringify({ sha: first, label: "Round 0" }) }), /aren't saved as a version yet/);
+  assert.equal(sh("rev-parse", "HEAD"), later);
+  sh("checkout", "--", "compositions/02-features.html");
+  // the reviewer's uncommitted studio edit is saved first, as a version of its own
+  const ov3 = await api("overrides"); (ov3.text ||= {})["unsaved-key"] = "kept in history"; await api("overrides", { method: "PUT", body: JSON.stringify(ov3) });
+  r = await api("restore", { method: "POST", body: JSON.stringify({ sha: first, label: "the first version" }) });
+  assert.equal(r.restored, first);
+  assert.match(sh("log", "-1", "--format=%s"), new RegExp(`^Scrubline: restore the first version \\(${first.slice(0, 7)}\\)$`));
+  assert.match(sh("log", "-1", "--format=%s", "HEAD~1"), /^Scrubline studio: save studio edits before restoring/);
+  assert.equal(sh("rev-parse", "HEAD~2"), later, "the versions in between are still in the history (no rewrite)");
+  assert.equal(sh("merge-base", "--is-ancestor", before, "HEAD"), "");
+  assert.equal(fs.readFileSync(FEAT, "utf8").trim(), read(first, "compositions/02-features.html"), "the scene is as it was");
+  assert.equal(fs.existsSync(path.join(proj, "LATER.md")), false, "a file added later is gone from the latest version");
+  assert.equal(read("HEAD~1", "overrides.json").includes("unsaved-key"), true, "the unsaved studio edit is in the history");
+  assert.deepEqual((await api("comments")).map((x) => x.id), commentsBefore.map((x) => x.id), "comments stay as they are now");
+  assert.equal(sh("status", "--porcelain"), ""); assert.equal(sh("branch", "--show-current"), "scrubline/video");
+  // and the later version can be restored in turn
+  r = await api("restore", { method: "POST", body: JSON.stringify({ sha: later, label: "Round 2" }) });
+  assert.equal(fs.readFileSync(path.join(proj, "LATER.md"), "utf8"), "added later\n"); assert.equal(sh("diff", later, "HEAD", "--", ".", ":!.scrubline"), "");
+  await assert.rejects(api("restore", { method: "POST", body: JSON.stringify({ sha: sh("rev-parse", "HEAD"), label: "now" }) }), /already the latest/);
+  console.log("git: Restore this version: a new commit on top, history kept ✓ · files added later removed, comments kept ✓ · unsaved studio edits saved first ✓ · Claude's uncommitted work stops it ✓ · a later version restored back ✓");
+
   // ---- 7. timing past the scene's end is flagged
   const w = json(await call("scrubline_set_override", { kind: "timing", key: "title:title-sub", value: "2.9" }));
   assert.ok(w.warnings && /never plays/.test(w.warnings[0])); assert.ok(json(await call("scrubline_overrides")).warnings);
@@ -201,8 +230,19 @@ try {
     await api("comments/" + c3.id, { method: "PATCH", body: JSON.stringify({ status: "fixed" }) });
     await page.evaluate(() => { document.querySelector('[data-filter="fixed"]')?.click(); }); await page.waitForTimeout(800);
     assert.ok(await has(`[data-undo="${c3.id}"][data-steps="1"]`), "Undo this change on the fix's reply");
+    // Versions: an older round has "Restore this version"; the current one doesn't
+    await page.click("#scrubline-tab-versions"); await page.waitForSelector(".scrubline-round");
+    const older = await page.$$eval(".scrubline-round[data-round]", (l) => l.map((x) => +x.dataset.round).filter((n) => n > 0));
+    const oldest = Math.min(...older);
+    await page.click(`.scrubline-round[data-round="${oldest}"] .scrubline-round-h`);
+    await page.waitForSelector(`[data-restore-round="${oldest}"]`);
+    assert.equal(await page.locator(`.scrubline-round[data-round="${Math.max(...older)}"] [data-restore-round]`).count(), 0, "not on the current round");
+    const h0 = sh("rev-parse", "HEAD");
+    await page.click(`[data-restore-round="${oldest}"]`); await page.click("#scrubline-confirm [data-ok]");
+    await page.waitForFunction(() => /Restored/.test(document.body.textContent));
+    assert.equal(sh("merge-base", "--is-ancestor", h0, "HEAD"), "", "restored on top"); assert.match(sh("log", "-1", "--format=%s"), /^Scrubline: restore Round \d+ /);
     // a 9:16 frame: the hint still isn't on the picture (covered by the check above: it's never inside the frame)
-    console.log("studio: timing past the scene's end flagged, with Reset ✓ · comment hint outside the picture ✓ · a click through a border overlay comments on what's under it (overlay listed) ✓ · resolved: no pin, no marker ✓ · Undo on a fixed comment ✓");
+    console.log("studio: timing past the scene's end flagged, with Reset ✓ · comment hint outside the picture ✓ · a click through a border overlay comments on what's under it (overlay listed) ✓ · resolved: no pin, no marker ✓ · Undo on a fixed comment ✓ · Restore this version from Versions ✓");
     await page.close();
   }
   console.log("OK");

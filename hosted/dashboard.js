@@ -778,7 +778,7 @@
     }
     const whenOf = (r) => (r.date ? ago(r.date) : "");
     const notesLine = (n) => (!n ? "" : !n.total ? "No notes yet." : `${plural(n.open, "open note")}${n.people.length ? ` from ${n.people.slice(0, 3).join(", ")}${n.people.length > 3 ? ` and ${n.people.length - 3} more` : ""}` : ""}.`);
-    const oldWhy = (r, D) => (r.status === "finished" ? `Approved and closed: everything in it is in ${D === "main" ? "the main version" : D}.` : `Nothing changed for ${Math.round((Date.now() - new Date(r.date)) / 864e5)} days.`);
+    const oldWhy = (r, D) => (r.status === "finished" ? `Merged: everything in it is in ${D === "main" ? "the main version" : D}.` : `Nothing changed for ${Math.round((Date.now() - new Date(r.date)) / 864e5)} days.`);
     /** A dialog in the page (one at a time), closed with Escape or a click outside. */
     function dialog(inner, { onClose } = {}) {
       let box = $("d-dialog");

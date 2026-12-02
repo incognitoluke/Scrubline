@@ -98,7 +98,8 @@ A `scrubline/*` branch is a **review round**: one copy of the video for one set 
 
 - **Continue by default.** When a video has an open round (a `scrubline/*` branch for it that isn't merged yet), the dashboard preselects the most recently changed one, with its last change, open notes and who wrote them, so several reviewers land on the same branch. Claude's `scrubline_open` resumes `scrubline/<project>` and never starts a numbered round; `scrubline_status` lists the project's other open rounds.
 - **A new round on purpose.** "Start a new review round" sits under **More options** while a round is open, asks what the round is for, and is named after it (`scrubline/launch-film-client-cut`), or after the date without one (`scrubline/launch-film-2026-11-30`); never `-2`, `-3`. If another round is open it says so first, in one line.
-- **Finish a round.** Writers press **Approve and close this round** (studio: Versions tab or Details drawer). **Merge now** merges it into the main version and deletes the branch; **Ask for approval** opens a pull request, and the branch is deleted once it's merged. A round with commits that aren't merged is never deleted.
+- **Restore an earlier version.** In the Versions tab, open an older round and press **Restore this version**. The video goes back to how it was then, saved as a new version on top of the round's branch: nothing is rewritten or deleted, so every version in between stays in the list and can be restored too. Comments stay as they are now. In the hosted studio the broker asks you first in its own dialog; locally, uncommitted studio edits are saved as a version of their own first.
+- **Rounds stay on their branch.** Scrubline never merges a round, opens a pull request for it or pushes to the main branch: all the work stays on the `scrubline/*` branch. If you want a round in the main version, merge it yourself on GitHub. A round with commits that aren't merged is never deleted.
 - **Old rounds.** Finished rounds (fully merged) and rounds untouched for 30 days are tucked behind "N older rounds". Writers get **Clean up merged rounds**, which lists exactly which `scrubline/*` branches it will delete (all fully merged) and asks first. It never touches `claude/*` or the default branch. Existing `-2`/`-3` branches show up as rounds like any other, and are offered for clean-up once they're merged; nothing is migrated automatically.
 
 **Hosting.** `vercel.json` builds `_site/` with `node tools/stage_hosted.mjs` and serves it, with the sign-in function in `api/github/token.js`. Each broker/scenes pair in `hosted/origins.json` is two domains on the one Vercel project (`scrubline.video` + `scenes.scrubline.video`, and `scrubline-ten.vercel.app` + `scrubline-scenes.vercel.app` until the custom domain is live). Sign-in needs a GitHub App and three Vercel environment variables: see [`docs/github-mode.md`](docs/github-mode.md#sign-in-a-github-app) and the setup list below. To self-host elsewhere, change `hosted/origins.json` and `vercel.json` to your two hosts, deploy, and point Claude at the broker with `SCRUBLINE_STUDIO_URL`; without a GitHub App, the studio offers the pasted-token sign-in only.
@@ -285,7 +286,7 @@ More formats: any first-level folder with its own root `index.html` (for example
 
 ## Export
 
-**Export MP4** (in the studio bar, on each version in the Versions tab, and as **Export final video** right after **Approve and close this round**) renders exactly one committed version: one commit, one format (or **All formats**), with the studio's edits baked in by `tools/bake.py`. Unsaved studio edits are saved first in the hosted studio; in local mode, uncommitted changes aren't in the file and the panel says so (ask Claude to checkpoint first).
+**Export MP4** (in the studio bar, and on each version in the Versions tab) renders exactly one committed version: one commit, one format (or **All formats**), with the studio's edits baked in by `tools/bake.py`. Unsaved studio edits are saved first in the hosted studio; in local mode, uncommitted changes aren't in the file and the panel says so (ask Claude to checkpoint first).
 
 - **Quality:** the project's own size and frame rate; H.264 High, yuv420p, CRF 17 with the `slow` preset, `+faststart`, AAC 320 kbit/s. Hyperframes renders a near-lossless master (`--quality delivery --crf 10`) and ffmpeg encodes the final file, because the CLI has no profile, preset, AAC bitrate or faststart switches.
 - **Checked first:** `npx hyperframes lint` runs before anything renders; its errors are shown in plain words, with **Show details** for the log.
@@ -344,7 +345,7 @@ tools/export.mjs      export one version: lint, bake, render, encode (local stud
 tools/stage_demo.py   package a static, hostable demo
 tools/stage_hosted.mjs build the hosted studio (GitHub mode) into _site/
 test/mcp-smoke.mjs    end-to-end session test, local mode, using the official MCP client
-test/local-history.mjs  a project with no commits: versions off and init_git, replies, follow-ups, Undo (snapshots and git), pins, hint, hit test
+test/local-history.mjs  a project with no commits: versions off and init_git, replies, follow-ups, Undo (snapshots and git), Restore this version, pins, hint, hit test
 test/github-mode.mjs  end-to-end github mode: MCP + hosted studio in Chromium + test/fake-github.mjs + test/hosted-server.mjs
 examples/northstar-launch/   sample project
 ```
@@ -368,11 +369,10 @@ examples/northstar-launch/   sample project
 
 ## Roadmap
 
-1. Map comments to pull-request review threads (a round's pull request already comes from **Approve and close this round**).
-2. Retime individual tweens, and keyframed layout edits (today a move is one offset for a whole scene).
-3. Swapping assets from the assets panel.
-4. Side-by-side comparison of two exports.
-5. Several people at once, with presence and threaded comments.
+1. Retime individual tweens, and keyframed layout edits (today a move is one offset for a whole scene).
+2. Swapping assets from the assets panel.
+3. Side-by-side comparison of two exports.
+4. Several people at once, with presence and threaded comments.
 
 ## License
 

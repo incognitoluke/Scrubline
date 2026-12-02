@@ -85,16 +85,16 @@ come from the broker's own link, never from a message. Anything not in this tabl
 | `comment.update { id, status?, reply? }` | resolve / reopen / reply; `status` is `open`, `fixed` or `resolved`, and a status change clears Claude's `claim` |
 | `overrides.put { value }` | the studio's whole `overrides.json` (shape and sizes validated, including `duration`, `audio` and the per-format `transform`, `box`, `hidden`, `trim` and `scenes`): **held** as a draft, not committed; see "Studio edits" |
 | `share` | no arguments: the broker copies its own studio link (the studio's "Copy link") |
-| `round.finish` | no arguments: opens the broker's own **Approve and close this round** dialog (signed in, with write access, on a `scrubline/*` branch). The merge and the delete only happen after a click in that dialog, on the broker origin; see "Review rounds" |
+| `version.restore { sha, label }` | opens the broker's own **Restore this version** dialog for that commit (40 hex) with a label to show (signed in, with write access, on a `scrubline/*` branch). The commit only happens after a click in that dialog, on the broker origin; see "Restore a version" |
 | `export.open { sha?, label? }` | opens the broker's own **Export MP4** panel for that commit (40 hex; default: the head) with a label to show. Setting exports up, starting, cancelling and downloading only happen from clicks in that panel, on the broker origin; see "Export" |
 
-Writes go only to `<project>/.scrubline/comments.json` and `<project>/overrides.json` on the pinned branch, through the
+Writes go only to `<project>/.scrubline/comments.json` and `<project>/overrides.json` on the pinned branch (the one
+exception is a person's own **Restore this version**, below), through the
 contents API (`PUT` with the blob sha; on `409`/`422` it re-reads, re-applies and retries). Comments commit at once (at
 most 20 a minute); studio edits are batched (below). The broker pushes events into the frame: `{ event: "head", sha }`
 when the branch moves, `{ event: "live", on }`, and the bar's: `theme` (`light` / `dark`), `details` and
-`versions { round }` (open the drawer or the Versions tab), and `access { comment, edit, finish, why, login }` (what this sign-in
-may do: signed out or when the App can't write, the studio's Comment is locked with the reason and there's no Edit tab; `finish`
-shows **Approve and close this round**).
+`versions { round }` (open the drawer or the Versions tab), and `access { comment, edit, restore, why, login }` (what this sign-in
+may do: signed out or when the App can't write, the studio's Comment is locked with the reason and there's no Edit tab).
 `hosted/scenes.js` passes only those names and primitive fields on to the studio.
 
 **Before / after.** The studio shows an older commit beside the current one by loading itself in frame mode in a
@@ -367,17 +367,23 @@ A `scrubline/*` branch is a review round. The picker used to recommend a new rou
   `scrubline/<project-slug>-<YYYY-MM-DD>`; a name already taken gets the date added. Never `-2`, `-3`. Before creating
   it, one line says what's open: "There's already an open round from 2 hours ago with 3 open notes. Continue that one
   instead?" With no open round, **Start a new review round** is the default, as before.
-- **Finishing a round** (studio, writers on a `scrubline/*` branch): **Approve and close this round** in the Versions tab
-  (plain words) and the Details drawer (the git terms). The studio only asks the broker to open its dialog (`round.finish`);
-  everything else happens on the broker origin after a click there:
-  - **Merge now** (default): a pull request from the round into the default branch (or the open one), merged at once
-    (`PUT /pulls/{n}/merge`, a merge commit). Without access to pull requests (`403`), GitHub's merge API instead
-    (`POST /merges`, the same merge commit). A round that doesn't merge cleanly (`405`/`409`) changes nothing and stays.
-  - **Ask for approval**: the pull request only. When the dialog next opens and that pull request is merged, the round is
-    closed then; **Clean up merged rounds** also catches it.
-  - **Closing** deletes the branch (`DELETE /git/refs/heads/<round>`) only after a fresh compare shows nothing ahead: a
-    round with unmerged commits is never deleted. Unsaved studio edits are committed first. The studio then says the
-    round is closed, and it drops out of "Continue where you left off".
+- **Rounds never go into the default branch from Scrubline.** Nothing in the studio, the broker or on Claude's side
+  merges a round, opens a pull request for it or pushes to the default branch: everything stays on the `scrubline/*`
+  branch. Whoever owns the repository merges a round on GitHub if they want to; once it's fully merged it counts as
+  finished below.
+- **Restore a version** (Versions tab, on any round but the current one): **Restore this version** makes that round the
+  latest version again without losing anything. It's one new commit on top of the round's branch whose project files
+  (`overrides.json` included; `<project>/.scrubline/` never, so comments and Claude's plan stay as they are now) are as
+  they were in that round's commit, `Scrubline: restore Round 2 (<short sha>)`. No history is rewritten and nothing is
+  force-pushed, so every version in between stays in Versions and can be restored in turn. Hosted: the studio only asks
+  for the broker's dialog (`version.restore`); after a click there, the broker saves any held studio edits first, checks
+  the commit is in the branch's history (`compare`), builds the tree with the Git Data API (`GET /git/trees/<sha>
+  ?recursive=1` for both commits, `POST /git/trees` on the tip's tree with the changed and removed paths under the
+  project only, `POST /git/commits` with the tip as parent) and moves only the pinned branch, fast-forward only
+  (`PATCH /git/refs/heads/<round>` with `force: false`; if the branch moved meanwhile it starts again on the new tip).
+  Local: `POST /api/restore { sha, label }` (`restore` in `src/undo.mjs`, through the MCP server's `gitLock`): it commits
+  uncommitted studio edits (`overrides.json`) first, as a version of their own, and refuses while other project files
+  have uncommitted changes (Claude at work). Contents: Read and write covers it.
 - **Old rounds.** In the picker and on a repository's page, finished and old rounds are behind "N older rounds". For
   writers, **Clean up merged rounds** lists exactly which `scrubline/*` branches it will delete (all finished), asks, and
   checks each one again just before its `DELETE` (a round that got a commit meanwhile is kept and says why). It never
@@ -390,10 +396,8 @@ A `scrubline/*` branch is a review round. The picker used to recommend a new rou
   branches, github mode fetches `refs/heads/scrubline/*` first), and the count of finished or old ones.
 
 **GitHub App permissions** (the full set is under "Permissions" below): *Contents: Read and write*, *Metadata:
-Read-only*, and, for **Ask for approval**, *Pull requests: Read and write*. Listing installations and their repositories with a user token needs no extra permission (and
-Metadata covers the repositories); creating and deleting a branch, merging a pull request and `POST /merges` are Contents
-writes; opening and listing pull requests need *Pull requests*. Without it, **Merge now** still works (through the merge
-API) and **Ask for approval** says what's missing.
+Read-only*. Listing installations and their repositories with a user token needs no extra permission (and
+Metadata covers the repositories); creating and deleting a branch are Contents writes.
 
 ### Export (`hosted/exports.js`: the user's own GitHub Actions)
 
@@ -424,8 +428,8 @@ own GitHub Actions and keeps the result on GitHub. The panel is the same one the
 
 - **Set up exports** (once per repository, writers only): the panel shows the workflow file, then a click on **Add it to
   `<default branch>`** commits `.github/workflows/scrubline-render.yml` there (contents `PUT`, message
-  `Scrubline: set up exports …`). This is the second person-confirmed exception to "only the `scrubline/*` branch and
-  the project folder" (the first is Approve and close): `workflow_dispatch` only runs workflows on the default branch.
+  `Scrubline: set up exports …`). This is the one person-confirmed exception to "only the `scrubline/*` branch and
+  the project folder" (the only one): `workflow_dispatch` only runs workflows on the default branch.
   If that branch is protected (`409`/`422`), the file goes on `scrubline/setup-exports` instead with a pull request, and
   exports start once someone merges it. The file is `hosted/scrubline-render.yml`, served by the broker with the
   Scrubline commit the site was built from (`VERCEL_GIT_COMMIT_SHA`, or `SCRUBLINE_REF`) pinned in it, so the runner
@@ -458,8 +462,7 @@ own GitHub Actions and keeps the result on GitHub. The panel is the same one the
   cancelling need write access (signed out: "Sign in to export").
 - **Permissions.** The GitHub App (or a fine-grained token) needs, on top of *Contents: Read and write*:
   *Actions: Read and write* (dispatch, runs, cancel) and *Workflows: Read and write* (committing the workflow file;
-  only for Set up exports). *Pull requests: Read and write* is needed only for the protected-branch fallback (and
-  already for Ask for approval). Signed in with the App, the studio knows before anyone presses Export (see
+  only for Set up exports). *Pull requests: Read and write* is needed only for the protected-branch fallback. Signed in with the App, the studio knows before anyone presses Export (see
   "Permissions" below): **Export** in the bar is off, with **Needs approval** beside it linking to the Permissions panel
   filtered to the repository's account, and the panel shows the reason instead of an Export button, so an export never
   fails after it started. If GitHub refuses anyway, the message links to the same panel; for a token, it says to edit the
@@ -484,14 +487,14 @@ update through the API; it can see the gap and link to the page where GitHub sho
 
 | Permission | Level | For |
 |---|---|---|
-| Contents | Read and write | comments and studio edits (commits to the two data files), starting and deleting review rounds, merging (`POST /merges`), Set up exports |
+| Contents | Read and write | comments and studio edits (commits to the two data files), starting and deleting review rounds, Set up exports |
 | Metadata | Read-only | every App has it: the repository, its branches, who can write |
-| Pull requests | Read and write | Approve and close a round (**Ask for approval**, and **Merge now** through a pull request); the protected-branch fallback of Set up exports. Without it, Merge now still works through the merge API |
+| Pull requests | Read and write | the protected-branch fallback of Set up exports (the workflow file in a pull request) |
 | Actions | Read and write | Export: dispatch the workflow, follow the run and its steps, cancel it |
 | Workflows | Read and write | Set up exports: commit `.github/workflows/scrubline-render.yml` (GitHub refuses that file from an App without it) |
 
 `hosted/permissions.js` holds that list once, as features (what the person can do) and the permissions each needs:
-*Comments and studio edits* (Contents write, Metadata read), *Approve and close a round* (Pull requests write),
+*Comments and studio edits* (Contents write, Metadata read),
 *Export MP4 on GitHub* (Actions write, Workflows write), and *Create a repo for me*, a hook for later (not shown, not
 counted; GitHub's docs file repository creation with an App user token under Administration: write, to be confirmed
 when it's built). Each permission has one line saying why, shown when it's missing.
@@ -541,8 +544,7 @@ no account yet gets **Add another account**.
   installed at most once per account) and, when Export isn't allowed, turns **Export** off with **Needs approval**
   beside it (to the panel, filtered, in a new tab); the Export panel shows the reason and **Review permissions** instead
   of an Export button, and past exports can still be downloaded. Missing only *Workflows* blocks Export only while the
-  workflow file isn't on the default branch yet (it's needed to add that file, not to run it). Without Pull requests, **Approve and close this round**
-  shows **Ask for approval** off with the reason, and keeps **Merge now**. Without Contents write the studio is
+  workflow file isn't on the default branch yet (it's needed to add that file, not to run it). Without Contents write the studio is
   watch-only, with the reason. Coming back to the tab re-checks (at most every 5 s) and says "Permissions updated".
 - The repo and project pages say what doesn't work in that account, with **Review permissions**; without Contents write,
   **Start a new review round** and **Clean up merged rounds** are off.
@@ -582,6 +584,8 @@ ignored, so a crafted link can't point the token at another server.
   ignores messages that don't come from its frame and refuses ops outside its API.
 - Both pages send `Referrer-Policy: no-referrer`; the broker also sends `X-Frame-Options: DENY` and
   `Cross-Origin-Opener-Policy: same-origin`.
+- The broker's only writes outside the two data files are a person's own **Restore this version** (project files, on
+  the pinned `scrubline/*` branch, fast-forward only, after a click in the broker's dialog) and **Set up exports**.
 - No secret link: whoever can read the repo can view the film; whoever can push (and has signed in) can comment.
 - Preview deployments (`*-git-*.vercel.app`) aren't broker origins, so the studio refuses to start there; add a pair
   to `hosted/origins.json` (and the hosts to `vercel.json`) to test on a fixed preview domain.
@@ -608,8 +612,7 @@ ignored, so a crafted link can't point the token at another server.
   And review rounds (section 16): the open round preselected with its notes and who wrote them (with none, a new round
   is the default: section 12), a new round named for its purpose after the one-line warning, two reviewers landing on
   the same round, **Clean up merged rounds** deleting only fully merged `scrubline/*` branches (one that gets a commit
-  meanwhile is kept), older rounds tucked away on the repository page, and **Approve and close this round**: a pull
-  request merged on GitHub then closed, a conflict kept, and Merge now through the merge API. `npm run smoke` checks
+  meanwhile is kept), and older rounds tucked away on the repository page. `npm run smoke` checks
   that `scrubline_open` resumes `scrubline/<project>` among existing `-2`/purpose/old rounds and creates nothing else,
   and what `scrubline_status` reports. And work units (section 17): four units (two in parallel on different scenes, two
   in order on one), four commits each with only its unit's files, the studio swapping each scene in place (no page
@@ -622,7 +625,7 @@ ignored, so a crafted link can't point the token at another server.
   *Actions* shows Export as needing approval with its installation link, Home's card, the studio's Export off before
   acting with a link to the panel filtered to that account (and no call to `/actions/` at all); "Only an owner of example
   can approve this" with the link copied; after the fake approves the update, a focus re-check clears the warning in the
-  panel and in the studio; without *Pull requests*, Ask for approval off and Merge now kept; a pasted token explained
+  panel and in the studio; a pasted token explained
   instead of an empty panel; no installation; and the welcome step naming Actions.
   And Export (section 18), against the fake's Actions and releases: the `/scrubline:export` command (Claude Code and Codex, copied,
   following the format, first when exports aren't set up), a real draft recorded in a headed Chromium under Xvfb
@@ -631,8 +634,7 @@ ignored, so a crafted link can't point the token at another server.
   in the panel, a protected default branch getting a pull request, Set up exports committing the workflow to `main`,
   a dispatch with the right inputs, progress through the stages, the download into a Blob when the asset host sends
   CORS and through GitHub's link when it doesn't (as today), reuse of an existing export, cancel, a failed render with
-  its log link, and a signed-out reader who can download but not start; section 16 checks **Export final video**
-  after a round closes. `npm run smoke` exports the sample locally to a real MP4 and checks it with ffprobe (size,
+  its log link, and a signed-out reader who can download but not start. `npm run smoke` exports the sample locally to a real MP4 and checks it with ffprobe (size,
   fps, duration, H.264 High + AAC, faststart), compares a frame with `scrubline_frame`, and checks that a studio edit
   is in the file.
 

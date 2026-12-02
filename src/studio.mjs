@@ -277,6 +277,12 @@ export async function createStudio({ project, repo = null, base = null, host = "
           return send(res, 200, r);
         } catch (e) { return send(res, e.status || 500, { error: e.message, ...(e.detail ? { detail: e.detail } : {}) }); }
       }
+      // restore an earlier version (src/undo.mjs restore): a new commit on top, so nothing in between is lost
+      if (p === "/api/restore" && req.method === "POST") {
+        const v = await body(req);
+        try { const r = await undo.restore(String(v.sha || ""), typeof v.label === "string" ? v.label : ""); if (repo) pollGit(); return send(res, 200, r); }
+        catch (e) { return send(res, e.status || 500, { error: e.message }); }
+      }
       if (p === "/api/exports" || p.startsWith("/api/exports/")) {
         const ex = await exportsP; if (!ex) return send(res, 503, { error: `Exports couldn't start on this computer: ${exportsErr || "unknown error"}` });
         if (p === "/api/exports" && req.method === "GET") {

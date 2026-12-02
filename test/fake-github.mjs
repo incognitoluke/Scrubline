@@ -11,6 +11,8 @@
 //   Dashboard: GET /user/installations (App tokens only; a PAT gets 403, as on GitHub), /user/installations/{id}/repositories,
 //   /user/repos, /repos/{o}/{r}/branches, POST /repos/{o}/{r}/git/refs, and /repos/{o}/{r}/activity (one "push" per branch,
 //   at its head commit's date, newest first: what the dashboard orders branches by).
+//   Restore a version: GET /git/commits/{sha}, POST /git/trees (on a base tree), POST /git/commits, PATCH /git/refs/heads/{b}
+//   (fast-forward only unless force).
 //   Review rounds: compare has ahead_by and behind_by; DELETE /repos/{o}/{r}/git/refs/heads/{branch}; pull requests
 //   (POST/GET /pulls, GET /pulls/{n}, PUT /pulls/{n}/merge, a real merge commit, or 405 when it doesn't merge cleanly) and
 //   POST /merges. gh.setNoPulls(true): pull-request calls answer 403, as for a GitHub App without "Pull requests" access.
@@ -112,6 +114,7 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
   const assetJSON = (a) => { const { body, tag, ...x } = a; return { ...x, browser_download_url: `${rawBase()}/_release-download/${owner}/${name}/${tag}/${a.name}`, url: `${apiBase()}/repos/${owner}/${name}/releases/assets/${a.id}` }; };
   const findAsset = (id) => { for (const r of releases) for (const a of r.assets) if (a.id === id) return a; return null; };
   const rawBase = () => `http://localhost:${rawSrv.address().port}`, apiBase = () => `http://localhost:${api.address().port}`;
+  const restores = [];                                                     // commits made through POST /git/commits
   const pulls = [];                                                        // { number, repo, head, base, title, body, state, merged, merged_at, merge_commit_sha }
   const pullJSON = (pr) => ({ number: pr.number, html_url: `https://github.com/${owner}/${pr.repo}/pull/${pr.number}`, state: pr.state, title: pr.title, body: pr.body,
     merged: pr.merged, merged_at: pr.merged_at, merge_commit_sha: pr.merge_commit_sha, head: { ref: pr.head, label: `${owner}:${pr.head}` }, base: { ref: pr.base } });
@@ -283,6 +286,45 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
         const sha = resolve(url.searchParams.get("sha") || defaultBranch);
         return send(200, git(["rev-list", "-n", url.searchParams.get("per_page") || "30", sha]).split("\n").filter(Boolean).map(commitJSON));
       }
+      // the Git Data API, for the studio's "Restore this version": a tree on a base tree, a commit, a fast-forward of the branch
+      if ((m = p.match(/^\/git\/commits\/([0-9a-f]{40})$/)) && req.method === "GET") {
+        const t = tryGit(["rev-parse", m[1] + "^{tree}"]); if (!t) return send(404, { message: "Not Found" });
+        return send(200, { sha: m[1], tree: { sha: t }, parents: git(["log", "-1", "--format=%P", m[1]]).split(" ").filter(Boolean).map((sha) => ({ sha })) });
+      }
+      if (p === "/git/trees" && req.method === "POST") {
+        if (!authed) return send(401, { message: "Requires authentication" });
+        if (state.refuseWrites) return send(403, { message: "Resource not accessible by integration" });
+        const v = JSON.parse(await readBody(req)); pin();
+        const idx = path.join(os.tmpdir(), `fake-gh-index-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`), env = { GIT_INDEX_FILE: idx };
+        try {
+          if (v.base_tree) git(["read-tree", v.base_tree], { env }); else git(["read-tree", "--empty"], { env });
+          // --index-info works in a bare repository (mode 0 removes the path)
+          const lines = (v.tree || []).map((e) => (e.sha === null ? `0 ${"0".repeat(40)}\t${e.path}` : `${e.mode || "100644"} ${e.sha}\t${e.path}`));
+          if (lines.length) git(["update-index", "--index-info"], { env, input: lines.join("\n") + "\n" });
+          const sha = git(["write-tree"], { env });
+          return send(201, { sha, tree: [], truncated: false });
+        } catch { return send(422, { message: "Invalid tree" }); } finally { fs.rmSync(idx, { force: true }); }
+      }
+      if (p === "/git/commits" && req.method === "POST") {
+        if (!authed) return send(401, { message: "Requires authentication" });
+        if (state.refuseWrites) return send(403, { message: "Resource not accessible by integration" });
+        const v = JSON.parse(await readBody(req)); pin();
+        const args = ["commit-tree", v.tree, ...(v.parents || []).flatMap((x) => ["-p", x]), "-m", String(v.message || "")];
+        const sha = tryGit(args, { env: { GIT_AUTHOR_NAME: "Robin Reviewer", GIT_AUTHOR_EMAIL: "reviewer@example.com", GIT_COMMITTER_NAME: "GitHub", GIT_COMMITTER_EMAIL: "noreply@github.com" } });
+        if (!sha) return send(422, { message: "Invalid commit" });
+        restores.push({ repo: repoName, sha, tree: v.tree, parents: v.parents, message: v.message });
+        return send(201, { sha, tree: { sha: v.tree }, parents: (v.parents || []).map((x) => ({ sha: x })), message: v.message });
+      }
+      if ((m = p.match(/^\/git\/refs\/heads\/(.+)$/)) && req.method === "PATCH") {
+        if (!authed) return send(401, { message: "Requires authentication" });
+        if (state.refuseWrites) return send(403, { message: "Resource not accessible by integration" });
+        const v = JSON.parse(await readBody(req)); pin();
+        const cur = resolve("refs/heads/" + m[1]); if (!cur) return send(422, { message: "Reference does not exist" });
+        if (!resolve(v.sha || "")) return send(422, { message: "Object does not exist" });
+        if (!v.force && tryGit(["merge-base", "--is-ancestor", cur, v.sha]) === null) return send(422, { message: "Update is not a fast forward" });
+        git(["update-ref", "refs/heads/" + m[1], v.sha, cur]);
+        return send(200, { ref: "refs/heads/" + m[1], object: { sha: v.sha, type: "commit" } });
+      }
       if ((m = p.match(/^\/git\/trees\/(.+)$/))) {
         const out = git(["ls-tree", "-r", "-l", "--full-tree", m[1]]);
         const tree = out.split("\n").filter(Boolean).map((l) => { const [meta, file] = l.split("\t"); const [, type, sha, size] = meta.split(/\s+/); return { path: file, type, sha, size: +size || 0 }; });
@@ -417,7 +459,7 @@ export async function fakeGitHub({ bare, owner, name, repos, defaultBranch = "ma
     approveUpdate: (id) => { const i = state.installs.find((x) => x.id === id); if (i) i.permissions = { ...state.appPerms }; },
     issueToken: () => { const t = "ghu_" + crypto.randomBytes(8).toString("hex"); tokens.add(t); return t; },
     installations: () => state.installs, APP_SET,                            // pull-request calls answer 403 (an App without "Pull requests")
-    pulls, runs, releases,
+    pulls, runs, releases, restores,
     setActions: (v) => { state.actions = v; }, setProtected: (v) => { state.protected = !!v; }, setAssetCORS: (v) => { state.assetCORS = !!v; },
     setRunStep: (ms) => { state.step = ms; }, setRunFail: (step) => { state.runFail = step; },
     setRemaining: (n, { auth = false } = {}) => { state.remaining[auth ? "auth" : "anon"] = n; },

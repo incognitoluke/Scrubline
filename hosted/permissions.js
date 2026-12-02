@@ -2,7 +2,7 @@
 //
 // Broker origin only (it calls the GitHub API through the broker's gh(), so the token never leaves the broker). The one
 // list of features and the permissions each needs; the dashboard's Permissions panel, Home's card, the studio's Export
-// button, "Approve and close this round" and the repo and project pages all read it from here.
+// button and the repo and project pages all read it from here.
 //
 // GitHub App permissions are set on the App, not per repository. A new install grants the App's current set; when the
 // App asks for more, every existing installation keeps its old set until its owner (the user, or an owner of the
@@ -25,7 +25,7 @@
   const WHY = {
     contents: "Comments and studio edits are saved as commits on the review round’s branch, so Scrubline needs to read and write the repository’s files.",
     metadata: "Scrubline needs to see the repository’s name, branches and who can write to it.",
-    pull_requests: "Approving a round opens a pull request into the main version, so Scrubline needs to open and merge pull requests. Merge now still works without it.",
+    pull_requests: "When the main branch is protected, Set up exports adds its workflow file in a pull request, so Scrubline needs to open pull requests there.",
     actions: "Export runs on your repo’s GitHub Actions, so Scrubline needs permission to start and read those runs.",
     workflows: "Setting up exports adds one workflow file to your repo, and GitHub only lets an app do that with Workflows access.",
     administration: "Creating a repository for you is an administration change on GitHub.",
@@ -36,7 +36,6 @@
    */
   const FEATURES = Object.freeze([
     { id: "edit", name: "Comments and studio edits", needs: { contents: "write", metadata: "read" } },
-    { id: "finish", name: "Approve and close a round", needs: { pull_requests: "write" } },
     { id: "export", name: "Export MP4 on GitHub", needs: { actions: "write", workflows: "write" } },
     // HOOK: "Create a repo for me" (not built yet). GitHub's docs list Administration: write for POST /user/repos and
     // /orgs/{org}/repos with an App user token; check that when this is built, then add it to the App in one batch.

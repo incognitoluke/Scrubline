@@ -2005,6 +2005,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     const ref = (id) => { const cm = S.comments.find((y) => y.id === id); return cm ? "#" + nOf(cm) : "a comment"; };
     if ((r = s.match(/^Scrubline: reply to comment (\S+)(?: \((\w+)\))?/))) return { icon: "i-claude", text: `Reply on ${ref(r[1])}${r[2] === "fixed" ? " · fixed" : r[2] === "open" ? " · a question" : r[2] === "resolved" ? " · resolved" : ""}` };
     if ((r = s.match(/^Scrubline: (resolve|reopen|mark fixed) comment (\S+)/))) return { icon: r[1] === "resolve" ? "i-check" : "i-refresh", text: `${{ resolve: "Resolved", reopen: "Reopened", "mark fixed": "Marked fixed" }[r[1]]} ${ref(r[2])}` };
+    if ((r = s.match(/^Scrubline: restore (.+) \(([0-9a-f]{7,40})\)$/))) return { icon: "i-reset", text: `Restored ${r[1]} (${r[2].slice(0, 7)})` };
     if (/^Scrubline: Claude is reviewing/.test(s)) return { icon: "i-claude", text: s.replace(/^Scrubline: /, "") };
     if ((r = s.match(UNIT_RE))) { const ids = r[3] ? r[3].split(/,\s*/).map(ref).join(", ") : ""; return { icon: "i-check", text: `${r[1]}${ids ? " · fixes " + ids : ""}` }; }
     if ((r = s.match(/^Scrubline: Claude is working on (.+)$/))) return { icon: "i-claude", text: `Claude started: ${r[1]}` };
@@ -2145,21 +2146,21 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     const rs = rounds(S.git).slice().reverse(), cur = rs[0];
     if (S.openRound == null && cur) S.openRound = cur.n;
     const prevOf = (r) => rs.find((y) => y.n === r.n - 1 && y.cp);
-    let h = `<div class="scrubline-vnote"><span class="t-caption c-2">Each review round keeps every version. Nothing is lost.</span></div>${finishBlock("versions")}<ol>`;
+    let h = `<div class="scrubline-vnote"><span class="t-caption c-2">Each review round keeps every version. Nothing is lost.</span></div><ol>`;
     for (const r of rs) {
       const open = S.openRound === r.n, prev = prevOf(r), claude = r.who === "claude";
       const cmpTo = prev ? prev.sha : r.n === 1 && !HOSTED() ? S.git.base : null;
       h += `<li class="sl-thread scrubline-round${open ? " is-selected" : ""}" data-round="${r.n}"><div class="scrubline-round-h"><span class="t-title-m">${esc(r.name)}</span>${r === cur ? `<span class="sl-chip sl-chip--solid">NOW</span>` : ""}<span class="t-caption c-3">${esc(r.at ? ago(r.at) : "")}</span></div>
         <div class="scrubline-round-w"><span class="sl-av sl-av--sm ${claude ? "sl-av--claude" : avCls(r.who || "?")}">${claude ? "" : esc(initials(r.who || "?"))}</span><span class="t-body-s c-2">${esc(r.what)}</span></div>
         ${open && r.commits.length ? `<ul class="scrubline-changes">${r.commits.slice().reverse().slice(0, 12).map((c) => { const hc = humanCommit(c); return `<li class="t-caption c-2">${icon(hc.icon)}${esc(hc.text)}</li>`; }).join("")}${r.commits.length > 12 ? `<li class="t-caption c-3">…and ${r.commits.length - 12} more</li>` : ""}</ul>` : ""}
-        ${open ? `<div class="scrubline-acts">${cmpTo && compareAvailable() && (r.sha || r === cur) ? `<button class="sl-btn sl-btn--sm" type="button" data-cmp-round="${r.n}">${icon("i-split")}Compare with ${prev ? "round " + prev.n : "the main version"}</button>` : ""}${r.sha && !STATIC ? `<button class="sl-btn sl-btn--sm" type="button" data-export-round="${r.n}"${S.exportWhy ? ` title="${esc("Starting an export needs your OK on GitHub: " + S.exportWhy + " Past exports can still be downloaded.")}"` : ""}>${icon("i-download")}${S.exportWhy ? "Exports" : "Export MP4"}</button>` : ""}<button class="sl-btn sl-btn--sm sl-btn--quiet" type="button" data-open-details>Details</button></div>` : ""}</li>`;
+        ${open ? `<div class="scrubline-acts">${cmpTo && compareAvailable() && (r.sha || r === cur) ? `<button class="sl-btn sl-btn--sm" type="button" data-cmp-round="${r.n}">${icon("i-split")}Compare with ${prev ? "round " + prev.n : "the main version"}</button>` : ""}${r.sha && !STATIC ? `<button class="sl-btn sl-btn--sm" type="button" data-export-round="${r.n}"${S.exportWhy ? ` title="${esc("Starting an export needs your OK on GitHub: " + S.exportWhy + " Past exports can still be downloaded.")}"` : ""}>${icon("i-download")}${S.exportWhy ? "Exports" : "Export MP4"}</button>` : ""}${r !== cur && r.sha && canRestore() ? `<button class="sl-btn sl-btn--sm" type="button" data-restore-round="${r.n}" title="Make this the latest version again. Nothing is lost: every version after it stays here.">${icon("i-reset")}Restore this version</button>` : ""}<button class="sl-btn sl-btn--sm sl-btn--quiet" type="button" data-open-details>Details</button></div>` : ""}</li>`;
     }
     h += `<li class="sl-thread scrubline-round" data-round="0"><div class="scrubline-round-h"><span class="t-title-m">Main version</span></div><div class="scrubline-round-w"><span class="t-body-s c-2">Where round 1 started${S.git && S.git.base ? " · " + esc(S.git.base) : ""}</span></div></li></ol>`;
     box.innerHTML = h;
     box.querySelectorAll("[data-round]").forEach((li) => li.addEventListener("click", (e) => { if (e.target.closest("button")) return; S.openRound = S.openRound === +li.dataset.round ? -1 : +li.dataset.round; renderLeft(); }));
     box.querySelectorAll("[data-open-details]").forEach((b) => b.addEventListener("click", openDetails));
-    wireFinish(box);
     box.querySelectorAll("[data-export-round]").forEach((b) => b.addEventListener("click", () => { const r = rs.find((y) => y.n === +b.dataset.exportRound); if (r) openExport({ sha: r.sha, label: r.name + (r === cur ? " (now)" : ""), subject: r.cp ? r.cp.subject : "" }); }));
+    box.querySelectorAll("[data-restore-round]").forEach((b) => b.addEventListener("click", () => { const r = rs.find((y) => y.n === +b.dataset.restoreRound); if (r) restoreVersion(r); }));
     box.querySelectorAll("[data-cmp-round]").forEach((b) => b.addEventListener("click", () => { const r = rs.find((y) => y.n === +b.dataset.cmpRound), p = prevOf(r); startCompare(p ? p.sha : S.git.base, p ? p.name : "Main version"); }));
   }
 
@@ -2189,25 +2190,21 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       : `<p class="t-body-s c-2">No commits yet. Claude commits each round of changes (a checkpoint), and they appear here.</p>`) + `</div>`;
     const pre = g.project && g.project !== "." ? g.project + "/" : "";
     h += `<div class="sl-section"><span class="sl-eyebrow">Files Scrubline writes</span><p class="t-mono c-2">${esc(pre)}overrides.json<br>${esc(pre)}.scrubline/comments.json</p><p class="t-caption c-3">${g.hosted ? "Unsaved studio edits live in this browser until they’re committed, at most 10 minutes after the first one." : "Studio edits are written to these files at once and committed with Claude's next checkpoint."}</p></div>`;
-    h += finishBlock("details", g);
     $("scrubline-gitp").innerHTML = h;
-    wireFinish($("scrubline-gitp"));
   }
-  // "Approve and close this round" (hosted, writers, on a scrubline/* branch): the broker shows its own dialog and does
-  // the merge and the delete; this only asks for it. In plain words in Versions; the git terms in Details.
-  function finishBlock(where, g = S.git) {
-    if (!HOSTED() || !S.canFinish || !window.scrublineHosted || !window.scrublineHosted.finish) return "";
-    const btn = `<button class="sl-btn sl-btn--sm sl-btn--primary" type="button" data-finish>${icon("i-check")}Approve and close this round</button>`;
-    if (where === "versions") return `<div class="sl-section scrubline-finish"><p class="t-body-s-strong">Done reviewing?</p><p class="t-caption c-2">Approving puts this round into the main version and closes it. You can merge now or ask someone to approve it.</p>${btn}</div>`;
-    const base = (g && g.base) || "the default branch";
-    return `<div class="sl-section scrubline-finish"><span class="sl-eyebrow">Finish this round</span><p class="t-caption c-2">“Approve and close this round” opens a pull request from <span class="t-mono">${esc((g && g.branch) || "")}</span> into <span class="t-mono">${esc(base)}</span> and merges it (Merge now), or leaves it open for approval. After the merge, the branch is deleted with <span class="t-mono">DELETE /git/refs/heads/…</span>, and only if ${esc(base)} has every commit in it: a round with unmerged commits is never deleted.</p>${btn}</div>`;
-  }
-  function wireFinish(box) {
-    box.querySelectorAll("[data-finish]").forEach((b) => b.addEventListener("click", async () => {
-      b.disabled = true;
-      try { await window.scrublineHosted.finish(); } catch (e) { toast({ icon: "i-alert", title: "Couldn’t finish the round", text: e.message || String(e) }); }
-      finally { b.disabled = false; }
-    }));
+  // "Restore this version" (Versions): one new commit on top of the review round's branch that puts the project back as it
+  // was in that round. Nothing is rewritten or deleted, so every version after it stays in the list and can be restored
+  // too. Comments (.scrubline/) stay as they are now. Local: /api/restore (src/undo.mjs). Hosted: the broker's own dialog
+  // (version.restore) asks and commits, on the broker origin.
+  const canRestore = () => !STATIC && !!S.git && (HOSTED() ? !!S.canRestore && !!(window.scrublineHosted && window.scrublineHosted.restore) : /^scrubline\/./.test(S.git.branch || ""));
+  function restoreVersion(r) {
+    if (HOSTED()) return window.scrublineHosted.restore({ sha: r.sha, label: r.name }).catch((e) => toast({ icon: "i-alert", title: "Couldn’t restore", text: String(e.message || e), ms: 12000 }));
+    confirmBox(`Restore ${r.name}?`, `The video goes back to how it was in ${r.name}: its scenes, files and studio edits. It's saved as a new version on top, so nothing is lost: every version after it stays in Versions, and you can restore any of them later. Comments stay as they are now.`, "Restore this version", async () => {
+      let out;
+      try { out = await api("restore", { method: "POST", body: JSON.stringify({ sha: r.sha, label: r.name }) }); }
+      catch (e) { return toast({ icon: "i-alert", title: "Couldn’t restore", text: String(e.message || e), ms: 12000 }); }
+      toast({ icon: "i-reset", title: `Restored ${r.name}`, text: `It’s the latest version now (${out.commit}). The versions in between are still in the list.` });
+    });
   }
   let detailsFrom = null;
   function openDetails() { detailsFrom = document.activeElement; $("scrubline-details").hidden = false; $("scrubline-details-close").focus(); }
@@ -2508,7 +2505,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (m.event === "versions") { S.leftTab = "versions"; if (Number.isInteger(m.round)) S.openRound = m.round; renderLeft(); }
     if (m.event === "preview") enterFull();
     if (m.event === "draft" && typeof m.nonce === "string") draftStep(m);
-    if (m.event === "access") { S.canFinish = !!m.finish; S.canComment = !!m.comment; S.canEdit = !!m.edit; S.cantWhy = typeof m.why === "string" ? m.why.slice(0, 200) : ""; S.me = typeof m.login === "string" ? m.login : S.me;
+    if (m.event === "access") { S.canComment = !!m.comment; S.canEdit = !!m.edit; S.canRestore = !!m.restore; S.cantWhy = typeof m.why === "string" ? m.why.slice(0, 200) : ""; S.me = typeof m.login === "string" ? m.login : S.me;
       S.exportWhy = m.export === false && typeof m.exportWhy === "string" ? m.exportWhy.slice(0, 300) : ""; applyAccess(); }
   };
   // "Record a draft" (hosted Export panel): the broker records this tab, cropped to the picture. Here: Preview's full-size
