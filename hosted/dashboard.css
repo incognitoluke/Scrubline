@@ -443,8 +443,6 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
 .d-permnote { display: flex; align-items: center; gap: 12px; margin-top: 20px; padding: 12px 14px; border-radius: var(--sl-radius-4); background: var(--sl-status-open-bg); }
 .d-permnote > .sl-i { color: var(--sl-status-open); flex: none; }
 .d-permnote p { flex: 1; }
-.d-askperms { display: grid; gap: 6px; }
-.d-askperms ul { display: grid; gap: 4px; list-style: disc; padding-left: 18px; }
 @media (max-width: 720px) {
   .d-permcard { grid-template-columns: auto 1fr; } .d-permcard > .sl-btn { grid-column: 1 / -1; justify-self: start; }
   .d-permnote { flex-wrap: wrap; }

@@ -46,6 +46,13 @@ export const EDITS = {
     "features:feat-chip": { out: 3.9, fade: 0.2 },                              // no exit: hidden (fading) from 3.9 s into the scene
     "outro:outro-word": { in: 0.3 },                                            // the word's entrance starts earlier
   } },
+  keyframes: { landscape: {                                                   // Effect Controls: keys replace the scene's own animation of a property
+    "title:title-star": {                                                       // (it also has a layout edit above: they compose)
+      opacity: [{ t: 0, v: 0, ease: "power2.out" }, { t: 0.9, v: 1, ease: "hold" }, { t: 1.6, v: 0.35 }],
+      position: [{ t: 0.2, v: [0, 0], ease: [0.33, 0, 0.2, 1] }, { t: 2.0, v: [-260, 120] }],
+    },
+    "outro:outro-url": { color: [{ t: 0.4, v: "#F4EDE0", ease: "linear" }, { t: 1.6, v: "#E09378" }] },   // a colour change
+  } },
   scenes: { landscape: {
     "features": { duration: 4.2 },                                              // shorter: the outro moves up to 6.6 s
     "outro": { duration: 3.8, holdExit: true },                                 // longer, its exit (added below) at the new end

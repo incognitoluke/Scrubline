@@ -1554,11 +1554,7 @@ try {
       await sleep(500); assert.ok(!(await p7.isVisible("#b-export-why")), "Export stays on");
       await p7.click("#b-export"); await p7.waitForSelector(".xp [data-start]");
       await c7.close(); gh.setInstallations(null);
-      // the first sign-in's welcome step says what GitHub will ask for, Actions included
-      const c5 = await appCtx(); const p5 = await studio(c5, DASH + "#install"); await p5.waitForSelector("#d-askperms");
-      assert.match(await p5.textContent("#d-askperms"), /Actions is only used when you export a video\./);
-      await c5.close();
-      console.log("19 permissions: all approved → every feature works ✓ · Actions not approved → Export needs approval, the installation's link ✓ · Home card ✓ · studio Export off before acting, link to the panel (filtered) ✓ · org: only an owner can approve, link copied ✓ · approved on GitHub → focus re-check clears it (panel and studio) ✓ · pasted token explained ✓ · no installation ✓ · Ask for approval off without Pull requests, Merge now kept ✓ · only Workflows missing with the workflow set up: Export on ✓ · welcome step names Actions ✓");
+      console.log("19 permissions: all approved → every feature works ✓ · Actions not approved → Export needs approval, the installation's link ✓ · Home card ✓ · studio Export off before acting, link to the panel (filtered) ✓ · org: only an owner can approve, link copied ✓ · approved on GitHub → focus re-check clears it (panel and studio) ✓ · pasted token explained ✓ · no installation ✓ · Ask for approval off without Pull requests, Merge now kept ✓ · only Workflows missing with the workflow set up: Export on ✓");
     } finally { gh.setInstallations(null); gh.setAppPermissions(gh.APP_SET); gh.setNoInstallations(false); }
   }
   assert.deepEqual(errors, [], "no page errors");

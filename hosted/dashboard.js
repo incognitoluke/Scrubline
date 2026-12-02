@@ -174,13 +174,6 @@
           <div><span class="t-label d-can">Scrubline can</span><ul class="t-caption c-2"><li>Read the video’s files</li><li>Save comments and edits as new versions</li><li>Start review rounds</li></ul></div>
           <div><span class="t-label d-cant">Scrubline can’t</span><ul class="t-caption c-2"><li>See repositories you didn’t pick</li><li>Change settings, or delete anything but its own finished review rounds</li><li>Read issues or secrets</li></ul></div>
         </div>
-        <div class="d-askperms" id="d-askperms"><span class="t-label">What GitHub will ask you to allow</span>
-          <ul class="t-caption c-2">
-            <li><b>Contents: Read and write</b>, to save comments and studio edits as new versions</li>
-            <li><b>Pull requests: Read and write</b>, to approve and close a review round</li>
-            <li><b>Actions</b> and <b>Workflows: Read and write</b>, to export MP4s on your repository’s GitHub Actions. Actions is only used when you export a video.</li>
-            <li><b>Metadata: Read-only</b>, which every GitHub app has</li>
-          </ul></div>
         <div class="d-row"><a class="sl-btn sl-btn--primary sl-btn--lg" id="d-install-go" href="${esc(K.appInstallURL)}">${I("github")}Continue on GitHub</a><a class="sl-btn sl-btn--lg sl-btn--quiet" href="#">Not now</a></div>`), { auth: true });
       // GitHub sends people to /auth/callback.html after installing; callback.js comes back to the page saved here (Home)
       $("d-install-go").addEventListener("click", () => { try { localStorage.setItem("scrubline.installReturn", location.origin + location.pathname + location.search); } catch {} });
