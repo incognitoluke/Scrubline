@@ -134,12 +134,10 @@
 /* The broker's bar on Home: 64px, the content width, a Home link and "Add repositories" */
 body:has(> .b-main.d-scroll) .b-bar { flex-basis: 64px; height: 64px; gap: 10px; padding: 0 max(32px, calc((100% - 1280px) / 2 + 32px)); }
 body:has(> .b-main.d-scroll) .b-brand { font-size: 22px; }
-.d-nav { display: flex; gap: 20px; margin-left: 16px; }
-.d-nav a { font: 500 13px/1 var(--sl-font-ui); color: var(--sl-text-secondary); text-decoration: none; }
-.d-nav a[aria-current="page"] { color: var(--sl-text-primary); }
 .b-btn.d-barbtn { height: var(--sl-size-control); padding: 0 12px; font-size: 13px; background: var(--sl-surface-1); }
 .b-btn.d-barbtn svg { width: 16px; height: 16px; }
 body:has(> .b-main.d-scroll) #b-refresh { height: var(--sl-size-control); font-size: 13px; }
+body:has(> .b-main.d-scroll) #b-refresh.b-icon { width: var(--sl-size-control); }
 body:has(> .b-main.d-scroll) .b-account { height: var(--sl-size-control); background: transparent; border-color: transparent; color: var(--sl-text-secondary); }
 body:has(> .b-main.d-scroll) .b-account:hover { background: var(--sl-surface-3); }
 .b-account .b-avatar { width: 24px; height: 24px; }
@@ -205,6 +203,7 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
   .d-cancant { grid-template-columns: 1fr; }
 }
 .d-auth__head { display: grid; gap: 10px; }
+.d-auth__logo { display: block; width: 48px; height: 48px; margin-bottom: 6px; }
 .d-more { border-top: 1px solid var(--sl-line-hair); padding-top: 14px; }
 .d-more__body { display: grid; gap: 10px; margin-top: 14px; }
 .d-more__body b { color: var(--sl-text-primary); font-weight: 600; }
@@ -365,7 +364,6 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
   .d-page { padding-top: 24px; padding-bottom: 56px; }
   body:has(> .b-main.d-scroll) .b-bar { flex-basis: 56px; height: 56px; padding: 0 12px 0 16px; gap: 4px; }
   body:has(> .b-main.d-scroll) .b-brand { font-size: 20px; }
-  .d-nav { display: none; }
   .b-btn.d-barbtn .d-barlabel { display: none; }
   .b-btn.d-barbtn, body:has(> .b-main.d-scroll) .b-account, body:has(> .b-main.d-scroll) #b-refresh { height: var(--sl-size-tap); min-width: var(--sl-size-tap); }
   .d .t-display-l { font-size: 32px; } .d .t-display-xl { font-size: 44px; } .d .t-display-m { font-size: 26px; }

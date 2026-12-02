@@ -109,10 +109,8 @@
     const avatar = (url, name, cls = "sl-av sl-av--sm") => `<span class="${cls}" aria-hidden="true">${avatarOK(url) ? `<img src="${esc(url)}" alt="" referrerpolicy="no-referrer">` : esc(String(name || "?").slice(0, 2).toUpperCase())}</span>`;
     const lockChip = `<span class="sl-chip">${I("lock", "sm")}PRIVATE</span>`;
 
-    // ------------------------------------------------------------------ the bar on Home: a Home link and "Add repositories"
+    // ------------------------------------------------------------------ the bar on Home: "Add repositories"
     function bar() {
-      const brand = $("b-home");
-      if (!$("d-nav")) brand.insertAdjacentHTML("afterend", `<nav class="d-nav" id="d-nav" aria-label="Main"><a href="#" aria-current="page">Home</a></nav>`);
       const acct = $("b-account");
       if (!$("d-addbar") && K.appInstallURL) acct.insertAdjacentHTML("beforebegin", `<a class="b-btn d-barbtn" id="d-addbar" href="#install">${I("plus")}<span class="d-barlabel">Add repositories</span></a>`);
       if ($("d-addbar")) { $("d-addbar").hidden = !auth.get(); $("d-addbar").setAttribute("aria-label", "Add repositories"); }
@@ -163,7 +161,7 @@
     function install() {
       if (!K.appInstallURL) { location.replace("#"); return; }
       html(authPage("install", `
-        <div class="d-auth__head"><h1 id="auth-h" class="t-display-l d-auth__h--s">Choose which repositories Scrubline can open.</h1>
+        <div class="d-auth__head"><img class="d-auth__logo" src="/favicon.svg" alt="" width="48" height="48"><h1 id="auth-h" class="t-display-l d-auth__h--s">Choose which repositories Scrubline can open.</h1>
           <p class="t-body-s c-2">GitHub shows a list. Pick the ones that hold your videos, and you’ll come straight back here. About 30 seconds.</p></div>
         <ol class="d-numbered">
           <li><span class="t-mono c-3">01</span><span class="t-body-s">Choose <b>Only select repositories</b> and tick the ones with your videos.</span></li>

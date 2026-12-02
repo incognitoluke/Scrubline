@@ -131,6 +131,7 @@ code { font-family: var(--sl-font-mono); }
 .b-btn.b-primary:hover { background: var(--sl-action-primary-hover); border-color: var(--sl-action-primary-hover); }
 #b-refresh { background: transparent; border-color: transparent; color: var(--sl-text-secondary); }
 #b-refresh:hover { background: var(--sl-surface-3); color: var(--sl-text-primary); }
+#b-refresh .b-i { width: 16px; height: 16px; }
 /* Banners: a colour, a shape and a word */
 .b-install, .b-installed { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 8px 16px; border-bottom: 1px solid var(--sl-line-hair); font: 400 13px/1.4 var(--sl-font-ui); flex-wrap: wrap; }
 .b-install { background: var(--sl-status-open-bg); color: var(--sl-text-primary); }
