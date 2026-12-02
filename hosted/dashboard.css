@@ -161,6 +161,7 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
 /* the card is warm paper, whatever the page's tokens say */
 .mm-auth__card .t-display-l { font-size: 40px; color: var(--sl-p-ink-warm); }
 .mm-auth__card .t-display-l.d-auth__h--s { font-size: 38px; }
+.mm-auth__card .d-auth__title .t-display-l { font-size: 32px; }
 .mm-auth__card .c-2, .mm-auth__card .t-body-m, .mm-auth__card .t-body-s, .mm-auth__card summary { color: #3A3430; }
 .mm-auth__card .c-3, .mm-auth__card .t-caption.c-3 { color: var(--sl-p-warm-600); }
 .mm-auth__card .d-auth__tight { margin-top: -8px; }
@@ -445,4 +446,9 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
 @media (max-width: 720px) {
   .d-permcard { grid-template-columns: auto 1fr; } .d-permcard > .sl-btn { grid-column: 1 / -1; justify-self: start; }
   .d-permnote { flex-wrap: wrap; }
+}
+@media (max-width: 560px) {
+  .mm-auth__card .d-auth__title { gap: 12px; }
+  .mm-auth__card .d-auth__title .t-display-l { font-size: 25px; }
+  .mm-auth__card .d-auth__logo { width: 44px; height: 44px; }
 }
