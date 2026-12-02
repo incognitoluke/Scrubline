@@ -141,6 +141,127 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     }
     return ph;
   }
+  // ---- keyframes (Effect Controls): per element, per property, [{ t (scene s), v, ease }] that replaces the scene's own
+  // animation of that property; its other properties keep playing. Two driver tweens (data "scrubline") on a proxy span the
+  // scene, one first and one last among the scene timeline's children: GSAP renders children first → last going forward and
+  // last → first going back, so either way a driver renders after the scene's own tweens and its values are the ones drawn.
+  // They write through GSAP's own setters (x, y, scale, rotation, opacity) or inline styles (colours, blur).
+  var KF_PROPS = { position: 1, scale: 1, rotation: 1, opacity: 1, color: 1, backgroundColor: 1, blur: 1 };
+  var lin = function (p) { return p; };
+  /** A CSS-style cubic-bezier(x1, y1, x2, y2) as an ease function (bisection on x; deterministic). */
+  function cubic(x1, y1, x2, y2) {
+    x1 = Math.max(0, Math.min(1, x1)); x2 = Math.max(0, Math.min(1, x2));
+    var b = function (a1, a2, t) { var u = 1 - t; return 3 * a1 * t * u * u + 3 * a2 * t * t * u + t * t * t; };
+    return function (p) {
+      if (p <= 0) return 0; if (p >= 1) return 1;
+      var lo = 0, hi = 1, t = p;
+      for (var i = 0; i < 40; i++) { var x = b(x1, x2, t); if (Math.abs(x - p) < 1e-7) break; if (x < p) lo = t; else hi = t; t = (lo + hi) / 2; }
+      return b(y1, y2, t);
+    };
+  }
+  /** A key's ease (the segment from it to the next key): "linear", "hold", a GSAP ease name, or [x1, y1, x2, y2]. */
+  function easeOf(e, gs) {
+    if (e === "hold") return function (p) { return p >= 1 ? 1 : 0; };
+    if (Array.isArray(e) && e.length === 4) return cubic(+e[0], +e[1], +e[2], +e[3]);
+    if (!e || e === "linear" || e === "none") return lin;
+    try { var f = gs && gs.parseEase && gs.parseEase(e); if (typeof f === "function") return f; } catch (er) {}
+    return lin;
+  }
+  function rgba(c) {
+    c = String(c == null ? "" : c).trim(); var m = c.match(/^#([0-9a-f]{3,8})$/i);
+    if (m) { var h = m[1]; if (h.length < 6) h = h.split("").map(function (x) { return x + x; }).join("");
+      return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), h.length >= 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1]; }
+    m = c.match(/rgba?\(([^)]*)\)/i);
+    if (m) { var p = m[1].split(/[\s,\/]+/).filter(Boolean).map(parseFloat); return [p[0] || 0, p[1] || 0, p[2] || 0, p.length > 3 && isFinite(p[3]) ? p[3] : 1]; }
+    return [0, 0, 0, c === "transparent" ? 0 : 1];
+  }
+  function hexOf(a) {
+    var h = function (n) { return ("0" + Math.round(Math.max(0, Math.min(255, n))).toString(16)).slice(-2); };
+    return ("#" + h(a[0]) + h(a[1]) + h(a[2]) + (a[3] < 0.999 ? h(a[3] * 255) : "")).toUpperCase();
+  }
+  function mix(a, b, p) {
+    if (typeof a === "number" && typeof b === "number") return a + (b - a) * p;
+    if (Array.isArray(a) && Array.isArray(b)) return a.map(function (x, i) { return mix(+x || 0, +b[i] || 0, p); });
+    if (typeof a === "string" && typeof b === "string") { if (p <= 0) return a; if (p >= 1) return b; var x = rgba(a), y = rgba(b); return hexOf(x.map(function (v, i) { return v + (y[i] - v) * p; })); }
+    return p < 1 ? a : b;
+  }
+  /** A property's value at scene time t, from its keys (sorted by t): the first value before them, the last after. */
+  function kfAt(keys, t, gs) {
+    if (!keys || !keys.length) return null;
+    if (t <= keys[0].t) return keys[0].v;
+    var n = keys.length; if (t >= keys[n - 1].t) return keys[n - 1].v;
+    for (var i = 0; i < n - 1; i++) {
+      var k = keys[i], k2 = keys[i + 1]; if (t >= k2.t) continue;
+      var d = k2.t - k.t, p = d > 0 ? (t - k.t) / d : 1;
+      return mix(k.v, k2.v, easeOf(k.ease, gs)(p));
+    }
+    return keys[n - 1].v;
+  }
+  var CSSP = { color: "color", backgroundColor: "background-color", blur: "filter" };
+  var GSP = { position: ["x", "y", "xPercent", "yPercent"], scale: ["scaleX", "scaleY"], rotation: ["rotation"], opacity: ["opacity"] };
+  /** Draw one property's value on an element. */
+  function kfSet(el, prop, v, gs) {
+    if (v == null) return;
+    if (CSSP[prop]) { var css = CSSP[prop], val = prop === "blur" ? "blur(" + Math.max(0, +v || 0) + "px)" : String(v); el.style.setProperty(css, val, el.style.getPropertyPriority(css)); return; }
+    if (!gs) return;
+    var o = {};
+    if (prop === "position") { o.x = +v[0] || 0; o.y = +v[1] || 0; o.xPercent = 0; o.yPercent = 0; }
+    else if (prop === "scale") { o.scaleX = +v; o.scaleY = +v; }
+    else if (prop === "rotation") o.rotation = +v;
+    else if (prop === "opacity") { o.opacity = Math.max(0, Math.min(1, +v)); el.style.visibility = o.opacity <= 0 ? "hidden" : "inherit"; }   // as GSAP's autoAlpha does
+    gs.set(el, o);
+  }
+  /** What a property was before keyframes drew it, to put back when its keys are removed. */
+  function kfSnap(el, prop, gs) {
+    if (CSSP[prop]) return { css: [el.style.getPropertyValue(CSSP[prop]), el.style.getPropertyPriority(CSSP[prop])] };
+    var o = {}; (GSP[prop] || []).forEach(function (k) { o[k] = gs ? gs.getProperty(el, k) : 0; });
+    return { gs: o, vis: prop === "opacity" ? el.style.visibility : null };
+  }
+  function kfRestore(el, prop, b, gs) {
+    if (b.css) { if (b.css[0]) el.style.setProperty(CSSP[prop], b.css[0], b.css[1]); else el.style.removeProperty(CSSP[prop]); return; }
+    if (gs && b.gs) gs.set(el, b.gs);
+    if (b.vis != null) el.style.visibility = b.vis;
+  }
+  /** Move a child to the head (or the tail) of a timeline's child list, whatever its start time. */
+  function relink(tl, c, head) {
+    var p = c._prev, n = c._next;
+    if (p) p._next = n; else if (tl._first === c) tl._first = n;
+    if (n) n._prev = p; else if (tl._last === c) tl._last = p;
+    if (head) { c._prev = null; c._next = tl._first; if (tl._first) tl._first._prev = c; tl._first = c; if (!tl._last) tl._last = c; }
+    else { c._next = null; c._prev = tl._last; if (tl._last) tl._last._next = c; tl._last = c; if (!tl._first) tl._first = c; }
+  }
+  /** Drive keyframes on one scene timeline. map: Map(element → { prop: [keys] }). Replaces what was installed before; a property
+   *  no longer keyed gets its value from before back, and the scene's own animation draws it again. Call it again after
+   *  anything that moves the timeline's children (startTime re-sorts them). */
+  function keyframes(tl, map, gs) {
+    gs = gs || window.gsap; if (!tl || !gs) return;
+    var st = tl.__slkf || { map: new Map(), base: new Map(), drivers: [] }, restored = false;
+    st.drivers.forEach(function (d) { d.kill(); });
+    st.map.forEach(function (props, el) {
+      var now = map.get(el) || {}, b = st.base.get(el) || {};
+      Object.keys(props).forEach(function (p) { if (!now[p] && b[p]) { kfRestore(el, p, b[p], gs); delete b[p]; restored = true; } });
+    });
+    map.forEach(function (props, el) {
+      var b = st.base.get(el); if (!b) st.base.set(el, (b = {}));
+      Object.keys(props).forEach(function (p) { if (!b[p]) b[p] = kfSnap(el, p, gs); props[p] = props[p].slice().sort(function (x, y) { return x.t - y.t; }); });
+    });
+    tl.__slkf = { map: map, base: st.base, drivers: [] };
+    if (restored) { var t0 = tl.time(); tl.time(t0 > 0 ? 0 : Math.min(1e-3, tl.duration()), true); tl.time(t0, true); }
+    if (!map.size) return;
+    // GSAP defers a tween's first render to the end of the tick ("lazy") when it starts mid-render: that render would come
+    // after the drivers and win, depending on timing. The keyed elements' own tweens render at once instead (same values).
+    tl.getChildren(true, true, false).forEach(function (tw) { if (ours(tw)) return; var tg = []; try { tg = tw.targets(); } catch (er) {} if (tg.some(function (x) { return map.has(x); })) tw.vars.lazy = false; });
+    var draw = function (t) { map.forEach(function (props, el) { Object.keys(props).forEach(function (p) { kfSet(el, p, kfAt(props[p], t, gs), gs); }); }); };
+    var D = Math.max(tl.duration(), 1e-3);
+    var mk = function () {
+      var cur = 0, px = { t: function (v) { if (!arguments.length) return cur; cur = v; draw(v); } };
+      var d = gs.fromTo(px, { t: 0 }, { t: D, duration: D, ease: "none", immediateRender: false, lazy: false });
+      d.data = "scrubline"; tl.add(d, 0); return d;
+    };
+    var a = mk(), z = mk(); relink(tl, a, true); relink(tl, z, false);
+    tl.__slkf.drivers = [a, z];
+    draw(tl.time());
+  }
   /** For a baked scene: apply this format's edits to scene `cid` now, when its timeline registers, and once fonts are in.
    *  doc and win are the scene script's own: Hyperframes runs each scene's scripts with a document and window scoped to it. */
   function install(cid, E, doc, win) {
@@ -155,17 +276,24 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       Object.keys(E.transform || {}).forEach(function (id) { var e = el(id); if (e) transform(e, E.transform[id]); });
     };
     var timed = function (tl) {           // a scene that's longer or shorter now, keeping its exit at the end ("Hold before the exit" / "Keep the exit")
-      if (!tl || !tl.getChildren || (E.exitTo == null && !E.trim)) return;
+      if (!tl || !tl.getChildren || (E.exitTo == null && !E.trim && !E.keyframes)) return;
       var r = scope(), root = r.getAttribute ? r : r.querySelector("[data-composition-id]") || {}, W = +(root.getAttribute && root.getAttribute("data-width")) || 1920, H = +(root.getAttribute && root.getAttribute("data-height")) || 1080;
       var x = E.exitTo != null && exitOf(tl, W, H); if (x) x.items.forEach(function (it) { it.c.startTime(it.s + (E.exitTo - x.e)); });
       Object.keys(E.trim || {}).forEach(function (id) { var e = el(id); if (e) trim(tl, e, E.trim[id], W, H, win.gsap || window.gsap); });
+      if (E.keyframes) {                  // last: it puts its drivers at the head and the tail of the children
+        var map = new Map();
+        Object.keys(E.keyframes).forEach(function (id) { var e = el(id), P = E.keyframes[id] || {}, o = {};
+          Object.keys(P).forEach(function (p) { if (KF_PROPS[p] && Array.isArray(P[p]) && P[p].length) o[p] = P[p]; });
+          if (e && Object.keys(o).length) map.set(e, o); });
+        keyframes(tl, map, win.gsap || window.gsap);
+      }
     };
     Object.defineProperty(T, cid, { configurable: true, enumerable: true, get: function () { return d && d.get ? d.get() : v; },
       set: function (tl) { if (d && d.set) d.set(tl); else v = tl; timed(tl); run(); } });
     run();
     if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(run);
   }
-  return { WRAP: WRAP, GAP: GAP, phases: phases, trim: trim, ours: ours, wrap: wrap, wrapOf: wrapOf, rest: rest, transform: transform, box: box, hide: hide, clusters: clusters, away: away, exitOf: exitOf, install: install, ident: ident };
+  return { KF_PROPS: KF_PROPS, keyframes: keyframes, kfAt: kfAt, easeOf: easeOf, cubic: cubic, rgba: rgba, hexOf: hexOf, absSpan: absSpan, tweensOf: tweensOf, WRAP: WRAP, GAP: GAP, phases: phases, trim: trim, ours: ours, wrap: wrap, wrapOf: wrapOf, rest: rest, transform: transform, box: box, hide: hide, clusters: clusters, away: away, exitOf: exitOf, install: install, ident: ident };
 })();
 /* </scrubline-runtime> */
 
@@ -236,9 +364,9 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   // collapses to a rail (the deck to its transport row). Sizes are CSS variables; they persist per browser. The picture
   // refits and the timeline re-renders through their ResizeObservers. Frame mode has none of this.
   const panels = (() => {
-    const DEF = { left: 272, leftBrowse: 376, right: 360, deck: 336, labels: 232 };
-    const MIN = { left: 200, leftBrowse: 240, right: 300, deck: 160, labels: 140 };
-    const MAX = { left: 560, leftBrowse: 640, right: 600, deck: 720, labels: 420 };
+    const DEF = { left: 272, leftBrowse: 376, right: 360, rightKf: 640, deck: 336, labels: 232 };
+    const MIN = { left: 200, leftBrowse: 240, right: 300, rightKf: 480, deck: 160, labels: 140 };
+    const MAX = { left: 560, leftBrowse: 640, right: 600, rightKf: 1000, deck: 720, labels: 420 };
     const OFF = { left: 30, right: 30, deck: 49, labels: 28 };        // a rail; the deck keeps its transport row (48 + its edge)
     const STAGE_W = 360, STAGE_H = 200, TRACKS_W = 240, SNAP = 48, STEP = 16, BIG = 64;
     const NAMES = { left: "assets panel", right: "comments panel", deck: "timeline", labels: "layer names" };
@@ -248,7 +376,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     const P = { off: {} }, E = {};                                     // P: what the person chose; E: what fits right now
     for (const k in DEF) P[k] = num(saved.size?.[k], DEF[k]);
     for (const p in OFF) P.off[p] = saved.off?.[p] === true;
-    const key = (p) => (p === "left" && root.classList.contains("sl-studio--assets") ? "leftBrowse" : p);   // wider while browsing assets
+    const key = (p) => (p === "left" && root.classList.contains("sl-studio--assets") ? "leftBrowse" : p === "right" && root.classList.contains("sl-studio--kf") ? "rightKf" : p);   // wider while browsing assets / keyframing
     const wide = () => !matchMedia("(max-width: 900px)").matches;
     const save = () => store.set("panels", { size: Object.fromEntries(Object.keys(DEF).map((k) => [k, P[k]])), off: P.off });
     function bounds(p) {                                               // the stage, the deck's tracks and a thread keep their room
@@ -266,7 +394,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       let l = want("left"), r = want("right");
       const over = l + r + STAGE_W - W;                                // a narrow window: the open panels give way, down to their minimum
       if (over > 0) {
-        const lr = P.off.left ? 0 : l - MIN[key("left")], rr = P.off.right ? 0 : r - MIN.right, f = lr + rr > 0 ? Math.min(1, over / (lr + rr)) : 0;
+        const lr = P.off.left ? 0 : l - MIN[key("left")], rr = P.off.right ? 0 : r - MIN[key("right")], f = lr + rr > 0 ? Math.min(1, over / (lr + rr)) : 0;
         l -= lr * f; r -= rr * f;
       }
       E.left = Math.round(l); E.right = Math.round(r);
@@ -756,6 +884,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     for (const el of S.trimmed || []) if (!now.has(el)) { const m = S.mounts.find((x) => x.el.contains(el)), tl = m && window.__timelines[m.cid]; if (tl) RT.trim(tl, el, null, S.fmt.width, S.fmt.height); }
     S.trimmed = [...now];
     S.layers = S.mounts.map(buildLayers);
+    applyKeyframes();                                                // last: its drivers go first and last among each scene's tweens
   }
   function origSpan(ly) {     // the layer's span in the film before any studio retiming
     const off = S.mounts.find((m) => m.cid === ly.scene)?.start || 0, { a0, b0 } = span0(ly);
@@ -866,6 +995,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (S.cmp && S.cmp.win) try { S.cmp.win.scrubline.seek(S.cur); } catch {}
     if (S.cmp) { const tc = $("scrubline-cmp-tc"); if (tc) tc.textContent = fmtTC(S.cur); }
     if (FRAME_MODE) return;
+    ecTick();
     ss.set("scrubline.t", S.cur.toFixed(3));
     $("scrubline-tc").textContent = fmtTC(S.cur);
     $("scrubline-beat").textContent = (S.beats.length ? "Beat " + beatAt(S.cur) + " · " : "") + (now ? sceneName(now.cid) : "");
@@ -974,7 +1104,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       for (const ly of L.layers) {
         const T = S.overrides.text || {};
         const hid = isHidden(ly.key);
-        const edited = !!ly.el && (ly.el.id in T || ly.el.id in (S.overrides.styles || {}) || ly.key in (S.overrides.timing || {}) || ly.key in (S.overrides.duration || {}) || ly.key in fov("transform") || ly.key in fov("box") || ly.key in fov("trim") || hid || [...ly.el.querySelectorAll("[id]")].some((c) => c.id in T));
+        const edited = !!ly.el && (ly.el.id in T || ly.el.id in (S.overrides.styles || {}) || ly.key in (S.overrides.timing || {}) || ly.key in (S.overrides.duration || {}) || ly.key in fov("transform") || ly.key in fov("box") || ly.key in fov("trim") || ly.key in fov("keyframes") || hid || [...ly.el.querySelectorAll("[id]")].some((c) => c.id in T));
         const sel = S.sel === ly.key, k = KIND[ly.kind] || KIND.shape;
         const peeked = (S.peek || []).includes(ly.key);
         lh += `<div class="scrubline-lrow${peeked ? " is-peeked" : ""}">${ly.el ? `<button type="button" class="scrubline-eye" data-peek="${esc(ly.key)}" aria-pressed="${peeked}" aria-label="${peeked ? "Show" : "Hide"} ${esc(ly.name)} in the studio" title="${peeked ? "Show" : "Hide"} in the studio only (not saved, not in the film)">${icon(peeked ? "i-eye-off" : "i-eye")}</button>` : ""}<button type="button" data-key="${esc(ly.key)}" class="sl-tl__lbl is-sub${sel ? " is-sel" : ""}" title="${esc(ly.name)} · ${esc(ly.id)}"><span class="sl-i sm ${k[0]}" aria-hidden="true" style="color:${k[1]}"></span><span class="scrubline-lname">${esc(ly.name)}</span>${edited ? `<span class="sl-dot sl-dot--hollow" style="color:var(--sl-status-unsaved)" title="Edited"></span>` : ""}<code>${esc(ly.id)}</code></button></div>`;
@@ -988,6 +1118,14 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
           const shade = (p, cls) => p ? `<i class="scrubline-ph ${cls}" style="left:${at(p.s)}%;width:${Math.max(0.5, at(p.e) - at(p.s))}%"></i>` : "";
           const hold = onEnd > ly.b + 1e-3 ? `<i class="scrubline-hold" style="left:${at(ly.b - L.m.start)}%;right:0"></i>` : "";
           if (ph && ph.entrance) bar = bar.replace(/<\/span>$/, shade(ph.entrance, "is-in") + (ph.exit && ph.exit !== ph.entrance ? shade(ph.exit, "is-out") : "") + hold + "</span>");
+        }
+        if (sel && ly.el && !hid && S.showKf !== false) {                 // clip keyframes: the selected item's keys on its bar (the active property's, else all)
+          const tr = kfTracks(ly), w = Math.max(1e-6, onEnd - ly.a); let mk = "";
+          for (const [p, t] of Object.entries(tr)) if (!S.ecProp || !tr[S.ecProp] || S.ecProp === p) for (const k of t.keys) {
+            const l = (L.m.start + k.t - ly.a) / w * 100; if (l < -0.5 || l > 100.5) continue;
+            mk += `<i class="scrubline-kfm is-${kfKind(k.ease)} kf-${p}${t.edited ? "" : " is-src"}" style="left:${l}%" title="${esc(EC_P[p].label)} keyframe · ${k.t.toFixed(2)} s"></i>`;
+          }
+          if (mk) bar = bar.replace(/<\/span>$/, mk + "</span>");
         }
         if (hid) bar += `<span class="scrubline-hchip" style="left:${Math.max(0, x(ly.a)) + 4}px">Hidden${S.canEdit ? ` <button type="button" data-restore-bar="${esc(ly.key)}">Restore</button>` : ""}</span>`;
         else if (!L.m.root && L.m.dur > 0 && ly.a >= L.m.start + L.m.dur - 1e-3 && ly.key in (S.overrides.timing || {}))   // moved past its scene's end: it never plays
@@ -1006,8 +1144,10 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     const maxShift = m && !m.root && m.dur > 0 ? Math.max(minShift, m0 + m.dur - 0.1 - o.a) : Infinity;   // nor after it ends (it would never play)
     shift = clamp(+shift.toFixed(4), minShift, maxShift);
     S.overrides.timing ||= {}; S.overrides.duration ||= {};
+    const A0 = o.a + (+S.overrides.timing[ly.key] || 0), L0 = +S.overrides.duration[ly.key] || len0;
     if (Math.abs(shift) < 1e-4) delete S.overrides.timing[ly.key]; else S.overrides.timing[ly.key] = shift;
     if (len != null) { len = Math.max(0.1, +(+len).toFixed(4)); if (Math.abs(len - len0) < 1e-3) delete S.overrides.duration[ly.key]; else S.overrides.duration[ly.key] = len; }
+    kfFollow(ly, A0, L0, o.a + (+S.overrides.timing[ly.key] || 0), +S.overrides.duration[ly.key] || len0);   // its keyframes move with it
     S.touched.add(ly.key);
     applyTiming(); repaint(ly.scene); renderTimeline();
   }
@@ -1252,9 +1392,15 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       }
       n += b === "hidden" ? mine.length : Object.keys(mine).length;
     }
-    saveOverrides(); renderInspector();
+    for (const [k, props] of Object.entries(fov("keyframes"))) {          // keyframes too, but not positions: pixels differ by frame size
+      const unitless = Object.fromEntries(Object.entries(props || {}).filter(([p]) => p !== "position")); if (!Object.keys(unitless).length) continue;
+      const all = (S.overrides.keyframes ||= {});
+      for (const id of ids) { const f = all[id] && typeof all[id] === "object" ? all[id] : (all[id] = {}); f[k] = { ...(f[k] || {}), ...JSON.parse(JSON.stringify(unitless)) }; }
+      n += 1;
+    }
+    applyKeyframes(); saveOverrides(); renderInspector();
     toast({ icon: "i-check", title: n ? `Copied ${plural(n, "timeline edit")} to ${ids.length === 1 ? ids[0] : ids.length + " formats"}` : "No timeline edits to copy",
-      text: n ? "Scene lengths, on-screen times and hidden items. Moves and sizes stay per format." : "" });
+      text: n ? "Scene lengths, on-screen times, hidden items and keyframes (not positions). Moves and sizes stay per format." : "" });
   }
   let inspT = null; const inspectorSoon = () => { clearTimeout(inspT); inspT = setTimeout(() => { if (!document.activeElement || !$("scrubline-insp").contains(document.activeElement)) renderInspector(); }, 80); };
   const rad = (d) => d * Math.PI / 180;
@@ -1452,6 +1598,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     for (const k of fov("hidden")) if (gone(k)) out.push({ bucket: "hidden", key: k, id: idOfKey(k), what: "Hidden" });
     for (const k of Object.keys(fov("box"))) if (gone(k)) out.push({ bucket: "box", key: k, id: idOfKey(k), what: "Text box" });
     for (const k of Object.keys(fov("trim"))) if (gone(k)) out.push({ bucket: "trim", key: k, id: idOfKey(k), what: "On-screen time" });
+    for (const k of Object.keys(fov("keyframes"))) if (gone(k)) out.push({ bucket: "keyframes", key: k, id: idOfKey(k), what: "Keyframes" });
     for (const cid of Object.keys(fov("scenes"))) if (!(S.allMounts || S.mounts).some((m) => m.cid === cid)) out.push({ bucket: "scenes", key: cid, id: cid, what: "Scene length or deletion" });
     return out;
   }
@@ -1462,7 +1609,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   /** Remove one edit: a key of a bucket (per format for the layout buckets; an entry of the list for hidden). */
   function dropEdit(bk, key) {
     if (bk === "hidden") setFov("hidden", fov("hidden").filter((k) => k !== key));
-    else if (["transform", "box", "trim", "scenes"].includes(bk)) { const v = { ...fov(bk) }; delete v[key]; setFov(bk, v); }
+    else if (["transform", "box", "trim", "scenes", "keyframes"].includes(bk)) { const v = { ...fov(bk) }; delete v[key]; setFov(bk, v); }
     else delete (S.overrides[bk] || {})[key];
   }
   function editsList() {
@@ -1477,6 +1624,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     for (const k of fov("hidden")) out.push({ b: "hidden", k, html: `Hid ${esc(nameOf(idOfKey(k)))}` });
     for (const [k, v] of Object.entries(fov("box"))) out.push({ b: "box", k, html: `Text box of ${esc(nameOf(idOfKey(k)))}: ${esc([v.width ? `width ${Math.round(v.width)}` : "", v.fontScale ? `type ×${fmtN(v.fontScale, 2)}` : ""].filter(Boolean).join(", "))}` });
     for (const [k, v] of Object.entries(fov("trim"))) out.push({ b: "trim", k, html: `On screen: ${esc(nameOf(idOfKey(k)))} ${esc([v.in != null ? `from ${(+v.in).toFixed(2)} s` : "", v.out != null ? `until ${(+v.out).toFixed(2)} s` : "", v.fade ? "fading" : ""].filter(Boolean).join(" "))}` });
+    for (const [k, v] of Object.entries(fov("keyframes"))) out.push({ b: "keyframes", k, html: `Keyframes of ${esc(nameOf(idOfKey(k)))}: ${esc(Object.entries(v || {}).map(([p, l]) => `${(EC_P[p] || { label: p }).label.toLowerCase()} (${(l || []).length})`).join(", "))}` });
     for (const [cid, v] of Object.entries(fov("scenes"))) out.push({ b: "scenes", k: cid, html: `Scene ${esc(sceneName(cid))}: ${esc(v.removed ? "deleted" : `${(+v.duration).toFixed(2)} s${v.holdExit ? ", exit at the end" : ""}`)}` });
     return out;
   }
@@ -1513,6 +1661,449 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (el.id && (el.id in (S.overrides.text || {}) || (ownText(el) || "").trim())) fields.push(el);
     el.querySelectorAll("[id]").forEach((c) => { if (c.id in (S.overrides.text || {}) || (ownText(c) || "").trim()) fields.push(c); });
     return fields.slice(0, 8);
+  }
+  // ------------------------------------------------------------ Effect Controls: keyframes per property (docs/keyframe-editor.md)
+  // Each animated property of the selected element on its own row, its keyframes on a small track beside it: the glyph's shape
+  // is the interpolation out of the key, its colour the property. Keys come from the scene's own tweens (sampled, so from,
+  // fromTo and relative values all read right) until someone edits a property; then that property's keys are an override
+  // (overrides.keyframes[format]["scene:id"][prop]), which the shared runtime plays instead of the scene's own animation of it.
+  const EC_GROUPS = [["motion", "Motion", ["position", "scale", "rotation"]], ["opacity", "Opacity", ["opacity"]], ["colour", "Colour", ["color", "backgroundColor"]], ["effects", "Effects", ["blur"]]];
+  const EC_P = {
+    position: { label: "Position", unit: "px", step: 1, dp: 0, kind: "pos" }, scale: { label: "Scale", unit: "%", k: 100, step: 1, dp: 1, min: 0, max: 100000 },
+    rotation: { label: "Rotation", unit: "°", step: 1, dp: 1, min: -36000, max: 36000 }, opacity: { label: "Opacity", unit: "%", k: 100, step: 1, dp: 0, min: 0, max: 100 },
+    color: { label: "Text colour", kind: "col" }, backgroundColor: { label: "Fill", kind: "col" }, blur: { label: "Blur", unit: "px", step: 0.5, dp: 1, min: 0, max: 1000 },
+  };
+  const KF_VAR = { x: "position", y: "position", xPercent: "position", yPercent: "position", scale: "scale", scaleX: "scale", scaleY: "scale", rotation: "rotation", rotate: "rotation", rotationZ: "rotation",
+    opacity: "opacity", autoAlpha: "opacity", color: "color", backgroundColor: "backgroundColor", filter: "blur" };
+  const kfKind = (e) => (e === "hold" ? "hold" : Array.isArray(e) ? "bez" : !e || e === "linear" || e === "none" ? "lin" : /\.inOut$/.test(e) ? "io" : /\.in$/.test(e) ? "in" : /\.out$/.test(e) ? "out" : "bez");
+  const KF_KIND_NAME = { lin: "linear", bez: "bezier", in: "ease in", out: "ease out", io: "ease in/out", hold: "hold" };
+  const kfStrength = (e) => { const m = typeof e === "string" && e.match(/^power(\d)/); return m ? +m[1] : 2; };
+  const kfRound = (p, v) => (Array.isArray(v) ? v.map((x) => +(+x).toFixed(2)) : typeof v === "number" ? +v.toFixed(p === "opacity" ? 4 : 3) : v);
+  const sameV = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const ecMount = (ly) => S.mounts.find((x) => x.cid === ly.scene);
+  /** A property's live value on the element (what's drawn now). */
+  function kfRead(el, p) {
+    const gs = window.gsap, gp = (k) => +gs.getProperty(el, k) || 0, RT = window.ScrublineRuntime;
+    if (p === "position") return [+(gp("x") + gp("xPercent") * el.offsetWidth / 100).toFixed(2), +(gp("y") + gp("yPercent") * el.offsetHeight / 100).toFixed(2)];
+    if (p === "scale") return +(+gs.getProperty(el, "scaleX")).toFixed(4);
+    if (p === "rotation") return +gp("rotation").toFixed(3);
+    if (p === "opacity") { const o = gs.getProperty(el, "opacity"); return +(+(o === "" || o == null ? 1 : o)).toFixed(4); }
+    if (p === "blur") { const m = (getComputedStyle(el).filter || "").match(/blur\(([\d.]+)px\)/); return m ? +m[1] : 0; }
+    const cs = getComputedStyle(el); return RT.hexOf(RT.rgba(p === "color" ? cs.color : cs.backgroundColor));
+  }
+  /** The scene's own keyframes for an element: two per tween (its start and its end) on each property it animates,
+   *  sampled by rendering the scene's timeline at those times. Properties with a keyframes override are left out. */
+  function kfDerive(ly) {
+    S.kfCache ||= new Map(); if (S.kfCache.has(ly.key)) return S.kfCache.get(ly.key);
+    const out = {}, m = ecMount(ly), tl = m && window.__timelines[m.cid], el = ly.el, RT = window.ScrublineRuntime, mine = fov("keyframes")[ly.key] || {};
+    if (!tl || !el || !tl.getChildren) { S.kfCache.set(ly.key, out); return out; }
+    const segs = {};
+    for (const tw of tl.getChildren(true, true, false)) {
+      if (RT.ours(tw)) continue; let tg = []; try { tg = tw.targets(); } catch {}
+      if (!tg.includes(el)) continue;
+      const sp = RT.absSpan(tw, tl), v = tw.vars || {}, names = new Set([...Object.keys(v), ...Object.keys(v.startAt || {})]);
+      if (Array.isArray(v.keyframes)) for (const k of v.keyframes) for (const n of Object.keys(k || {})) names.add(n);
+      let ease = typeof v.ease === "string" ? v.ease : v.ease ? "power1.inOut" : "power1.out";
+      if (ease === "none") ease = "linear";
+      const props = new Set([...names].map((n) => (n === "filter" && !/blur/.test(String(v.filter || (v.startAt || {}).filter || "")) ? null : KF_VAR[n])).filter(Boolean));
+      for (const p of props) if (!mine[p]) (segs[p] ||= []).push({ s: sp.s, e: sp.e, ease });
+    }
+    const t0 = tl.time(), samples = new Map(), at = (t) => { t = +t.toFixed(4); if (!samples.has(t)) { tl.time(t, true); const o = {}; for (const p of Object.keys(segs)) o[p] = kfRead(el, p); samples.set(t, o); } return samples.get(t); };
+    for (const [p, list] of Object.entries(segs)) {
+      const keys = [];
+      for (const sg of list.sort((a, b) => a.s - b.s || a.e - b.e)) {
+        const k0 = keys.find((k) => Math.abs(k.t - sg.s) < 1e-3); if (k0) k0.ease = sg.ease; else keys.push({ t: sg.s, ease: sg.ease });
+        if (!keys.some((k) => Math.abs(k.t - sg.e) < 1e-3)) keys.push({ t: sg.e });
+      }
+      keys.sort((a, b) => a.t - b.t);
+      for (const k of keys) { k.t = +k.t.toFixed(4); k.v = kfRound(p, at(k.t)[p]); }
+      keys.forEach((k, i) => { if (k.ease == null && keys[i + 1]) k.ease = sameV(k.v, keys[i + 1].v) ? "linear" : "hold"; });
+      out[p] = keys;
+    }
+    if (samples.size) tl.time(t0, true);
+    S.kfCache.set(ly.key, out); return out;
+  }
+  /** Every property's keys for an element: { prop: { keys, edited } } (edited = an override, else the scene's own). */
+  function kfTracks(ly) {
+    const K = fov("keyframes")[ly.key] || {}, D = kfDerive(ly), out = {};
+    for (const p of Object.keys(EC_P)) { const k = K[p]; if (Array.isArray(k) && k.length) out[p] = { keys: k.slice().sort((a, b) => a.t - b.t), edited: true }; else if (D[p] && D[p].length) out[p] = { keys: D[p], edited: false }; }
+    return out;
+  }
+  /** Play this format's keyframes: (re)install the runtime's drivers on every scene timeline. After applyTiming (it re-sorts tweens). */
+  function applyKeyframes() {
+    S.kfCache = new Map();
+    const RT = window.ScrublineRuntime, by = new Map();
+    for (const [k, props] of Object.entries(fov("keyframes"))) {
+      const el = elOfKey(k); if (!el || !props || typeof props !== "object") continue; const o = {};
+      for (const [p, keys] of Object.entries(props)) if (RT.KF_PROPS[p] && Array.isArray(keys) && keys.length) o[p] = keys.map((x) => ({ ...x }));
+      if (!Object.keys(o).length) continue; const c = sceneOfKey(k); if (!by.has(c)) by.set(c, new Map()); by.get(c).set(el, o);
+    }
+    for (const m of S.allMounts || S.mounts) {
+      const tl = window.__timelines[m.cid]; if (!tl || !tl.getChildren) continue;
+      const map = by.get(m.cid) || new Map(); if (!map.size && !(tl.__slkf && tl.__slkf.map.size)) continue;
+      RT.keyframes(tl, map, window.gsap);
+    }
+  }
+  /** Write one property's keys (null: back to the scene's own animation); live, saved unless save is false (a drag in progress). */
+  function kfWrite(key, p, keys, { save = true, group = null } = {}) {
+    const K = { ...fov("keyframes") }, e = { ...(K[key] || {}) };
+    if (keys == null) delete e[p];
+    else e[p] = keys.slice().sort((a, b) => a.t - b.t).map((k) => { const o = { t: +Math.max(0, +k.t).toFixed(4), v: kfRound(p, k.v) }; if (k.ease != null && k.ease !== "linear") o.ease = k.ease; return o; });
+    if (Object.keys(e).length) K[key] = e; else delete K[key];
+    setFov("keyframes", K); applyKeyframes();
+    if (save) saveOverrides({ group }); else applyOverrides();
+    renderEC(); renderTimelineSoon();
+  }
+  const ecLy = () => { const ly = selItem(); return ly && ly.el && ly.scene && S.mounts.some((m) => m.cid === ly.scene) ? ly : null; };
+  /** The element's span in scene time (a still image with no animation: its whole scene). */
+  const lySpan = (ly) => { const m = ecMount(ly) || { start: 0, dur: 0 }; return ly.a != null ? { a: ly.a - m.start, b: ly.b - m.start } : { a: 0, b: m.dur > 0 ? m.dur : 1 }; };
+  const ecLocal = (ly) => S.cur - ((ecMount(ly) || {}).start || 0);
+  /** The keys of a property, ready to edit (the scene's own, copied, when there's no override yet). */
+  const ecKeys = (ly, p) => ((kfTracks(ly)[p] || {}).keys || []).map((k) => ({ ...k, v: Array.isArray(k.v) ? k.v.slice() : k.v }));
+  /** The time window the track shows (scene seconds): the layer, its keys and a margin, zoomed about the playhead. */
+  function ecWindow(ly, tracks) {
+    const m = ecMount(ly), dur = m && m.dur > 0 ? m.dur : Math.max(ly.b - (m ? m.start : 0), 1);
+    let { a, b } = lySpan(ly);
+    for (const t of Object.values(tracks)) for (const k of t.keys) { a = Math.min(a, k.t); b = Math.max(b, k.t); }
+    const pad = Math.max(0.1, (b - a) * 0.08); a = Math.max(0, a - pad); b = Math.min(Math.max(dur, b), b + pad);
+    const z = S.ecZoom || 1;
+    if (z > 1) { const c = clamp(ecLocal(ly), a, b), w = (b - a) / z; a = Math.max(0, c - w / 2); b = a + w; }
+    if (b - a < 0.05) b = a + 0.05;
+    return { a, b };
+  }
+  const ecRows = (ly, tracks) => {
+    const out = [];
+    for (const [g, name, props] of EC_GROUPS) {
+      const ps = props.filter((p) => tracks[p] || (p === "color" ? ly.kind === "text" || !!(ly.el && textOf(ly.el)) : p === "backgroundColor" ? !!(ly.el && RT_hasBg(ly.el)) : true));
+      if (!ps.length) continue;
+      out.push({ g, name, props: ps, open: (S.ecOpen || {})[g] ?? (g !== "effects" || ps.some((p) => tracks[p])) });
+    }
+    return out;
+  };
+  const RT_hasBg = (el) => { const c = getComputedStyle(el).backgroundColor; return !!c && c !== "transparent" && !/rgba\(.*,\s*0\)$/.test(c); };
+  const SVG_SW = (on) => `<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">${on ? `<circle cx="8" cy="9" r="6" fill="currentColor"/><path d="M8 9V6" stroke="var(--sl-surface-1)" stroke-width="1.6" stroke-linecap="round"/>` : `<circle cx="8" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 9V6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>`}<path d="M6.5 1.5h3M8 3.5v-2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
+  const SVG_NAV = { prev: `<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M9 3 4.5 7 9 11Z" fill="currentColor"/></svg>`, next: `<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M5 3 9.5 7 5 11Z" fill="currentColor"/></svg>`,
+    add: (on) => `<svg viewBox="-7 -7 14 14" width="12" height="12" aria-hidden="true"><path d="M0-4.5 4.5 0 0 4.5-4.5 0Z" fill="${on ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.3"/></svg>` };
+  const fmtVal = (p, v) => { const d = EC_P[p]; if (v == null) return ""; if (d.kind === "col") return String(v).toUpperCase(); if (d.kind === "pos") return v.map((x) => fmtN(x, 0)).join(", "); return fmtN(v * (d.k || 1), d.dp) + (d.unit ? " " + d.unit : ""); };
+  /** Effect Controls for the selected element, into #scrubline-ec (the inspector's group holds the box). */
+  function renderEC() {
+    const box = $("scrubline-ec"); if (!box) return;
+    const ly = ecLy(); if (!ly || !grpOpen("kf", false)) { box.innerHTML = ""; return; }
+    const tracks = kfTracks(ly), W = ecWindow(ly, tracks), rows = ecRows(ly, tracks), loc = ecLocal(ly), dis = S.canEdit ? "" : " disabled", FR = 1 / FPS;
+    const sel = S.ecSel && S.ecSel.key === ly.key ? S.ecSel.items : [];
+    const isSel = (p, i) => sel.some((s) => s.p === p && s.i === i);
+    const pct = (t) => ((t - W.a) / (W.b - W.a)) * 100;
+    let L = `<div class="scrubline-ec__ruler-sp"></div>`, R = "";
+    const step = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30].find((s) => (W.b - W.a) / s <= 7) || 60;
+    let ticks = ""; for (let t = Math.ceil(W.a / step) * step; t <= W.b + 1e-6; t += step) ticks += `<span class="scrubline-ec__tick" style="left:${pct(t)}%"><span>${fmtN(t + (S.ecFilm ? (ecMount(ly) || {}).start || 0 : 0), step < 0.1 ? 2 : step < 1 ? 2 : 1)}</span></span>`;
+    for (let t = Math.ceil(W.a / (step / 2)) * (step / 2); t <= W.b + 1e-6; t += step / 2) ticks += `<i class="scrubline-ec__mtick" style="left:${pct(t)}%"></i>`;
+    R += `<div class="scrubline-ec__ruler" data-ec-ruler title="Click or drag to move the playhead">${ticks}</div>`;
+    const { a: sa, b: sb } = lySpan(ly);
+    let nKeys = 0, nEd = 0;
+    for (const row of rows) {
+      const ed = row.props.filter((p) => tracks[p] && tracks[p].edited).length;
+      L += `<div class="scrubline-ec__row is-grp"><button type="button" class="scrubline-ec__tw" data-ec-grp="${row.g}" aria-expanded="${row.open}">${row.open ? "▾" : "▸"} ${esc(row.name)}</button>${ed ? `<span class="scrubline-ec__fx" title="${plural(ed, "property", "properties")} with edited keyframes">fx</span>${S.canEdit ? `<button type="button" class="scrubline-ec__rs" data-ec-rgrp="${row.g}" title="Reset ${esc(row.name)} to the scene's own animation" aria-label="Reset ${esc(row.name)}">${icon("i-reset")}</button>` : ""}` : ""}</div>`;
+      const sum = new Map(); for (const p of row.props) for (const k of (tracks[p] || { keys: [] }).keys) sum.set(k.t.toFixed(3), k.t);
+      R += `<div class="scrubline-ec__lane is-grp">${row.open ? "" : [...sum.values()].map((t) => `<i class="scrubline-ec__sum" style="left:${pct(t)}%"></i>`).join("")}</div>`;
+      if (!row.open) continue;
+      for (const p of row.props) {
+        const d = EC_P[p], tr = tracks[p], keys = tr ? tr.keys : [], anim = keys.length > 0, v0 = anim ? window.ScrublineRuntime.kfAt(keys, loc, window.gsap) : kfRead(ly.el, p), v = p === "opacity" ? clamp(v0, 0, 1) : v0;   // opacity draws clamped (an overshooting ease)
+        nKeys += keys.length; if (tr && tr.edited) nEd += keys.length;
+        const on = keys.findIndex((k) => Math.abs(k.t - loc) < FR / 2), prev = [...keys].reverse().find((k) => k.t < loc - FR / 2), next = keys.find((k) => k.t > loc + FR / 2);
+        const label = p === "color" && ly.kind !== "text" ? "Colour" : d.label, gopen = S.ecGraph === p && d.kind !== "col";
+        let val;
+        if (d.kind === "col") { const hx = /^#[0-9a-f]{6}/i.test(v) ? String(v).slice(0, 7) : "#000000"; val = `<label class="scrubline-ec__col"><input type="color" data-ec-col="${p}" value="${esc(hx.toLowerCase())}" aria-label="${esc(label)}"${dis}><span class="t-mono">${esc(String(v).toUpperCase())}</span></label>`; }
+        else if (d.kind === "pos") val = [0, 1].map((ax) => `<input class="scrubline-ec__val" data-ec-val="${p}" data-ax="${ax}" inputmode="decimal" value="${esc(fmtN(v[ax], 0))}" aria-label="${esc(label)} ${ax ? "Y" : "X"}"${dis}>`).join("");
+        else val = `<input class="scrubline-ec__val" data-ec-val="${p}" inputmode="decimal" value="${esc(fmtN(v * (d.k || 1), d.dp))}" aria-label="${esc(label)}"${dis}><span class="scrubline-ec__u">${esc(d.unit || "")}</span>`;
+        L += `<div class="scrubline-ec__row${S.ecProp === p ? " is-on" : ""}" data-ec-row="${p}">
+          ${d.kind !== "col" ? `<button type="button" class="scrubline-ec__tw2" data-ec-graph="${p}" aria-expanded="${gopen}" title="${gopen ? "Hide" : "Show"} the value graph">${gopen ? "▾" : "▸"}</button>` : `<span class="scrubline-ec__tw2"></span>`}
+          <button type="button" class="scrubline-ec__sw${anim ? " is-on" : ""}" data-ec-sw="${p}" aria-pressed="${anim}" title="${anim ? "Animated: click to remove its keyframes" : "Click to animate " + esc(label.toLowerCase())}"${dis}>${SVG_SW(anim)}</button>
+          <span class="scrubline-ec__nm${d.kind === "col" ? "" : " is-scrub"}" data-ec-scrub="${p}" title="${esc(label)}${d.kind === "col" ? "" : " · drag to change · Shift ×10 · Alt fine"}">${esc(label)}</span>
+          <span class="scrubline-ec__v">${val}</span>
+          <span class="scrubline-ec__nav">${anim ? `<button type="button" data-ec-prev="${p}" aria-label="Previous ${esc(label)} keyframe" title="Previous keyframe"${prev ? "" : " disabled"}>${SVG_NAV.prev}</button><button type="button" data-ec-key="${p}" class="${on >= 0 ? "is-on" : ""}" aria-label="${on >= 0 ? "Remove" : "Add"} ${esc(label)} keyframe at the playhead" title="${on >= 0 ? "Remove" : "Add"} keyframe (Alt+K)"${dis}>${SVG_NAV.add(on >= 0)}</button><button type="button" data-ec-next="${p}" aria-label="Next ${esc(label)} keyframe" title="Next keyframe"${next ? "" : " disabled"}>${SVG_NAV.next}</button>` : ""}</span>
+          ${tr && tr.edited && S.canEdit ? `<span class="sl-dot sl-dot--hollow scrubline-ec__ed" title="Edited" style="color:var(--sl-status-unsaved)"></span><button type="button" class="scrubline-ec__rs" data-ec-reset="${p}" title="Back to the scene's own animation" aria-label="Reset ${esc(label)}">${icon("i-reset")}</button>` : `<span class="scrubline-ec__rs"></span>`}</div>`;
+        const segs = keys.slice(0, -1).map((k, i) => { const a = pct(k.t), b = pct(keys[i + 1].t); return `<i class="scrubline-ec__seg${k.ease === "hold" ? " is-hold" : ""}" style="left:${a}%;width:${Math.max(0, b - a)}%"></i>`; }).join("");
+        const glyphs = keys.map((k, i) => {
+          const kk = kfKind(k.ease), col = d.kind === "col" ? ` style="--kf:${esc(String(k.v).slice(0, 7))}"` : "";
+          return `<button type="button" class="scrubline-kf is-${kk}${isSel(p, i) ? " is-sel" : ""}${tr.edited ? "" : " is-src"}" data-kf="${p}" data-i="${i}" style="left:${pct(k.t)}%"${dis ? " tabindex=\"-1\"" : ""} aria-label="${esc(label)} keyframe at ${k.t.toFixed(2)} seconds, ${esc(fmtVal(p, k.v))}, ${KF_KIND_NAME[kk]}${tr.edited ? "" : " (from the scene)"}" title="${esc(label)} · ${k.t.toFixed(2)} s · ${esc(fmtVal(p, k.v))} · ${KF_KIND_NAME[kk]}"><span${col}></span></button>`;
+        }).join("");
+        R += `<div class="scrubline-ec__lane kf-${p}${S.ecProp === p ? " is-on" : ""}" data-ec-lane="${p}">${segs}${glyphs}</div>`;
+        if (gopen) { L += `<div class="scrubline-ec__row is-graph"><span class="t-caption c-3">${esc(label)} · value</span></div>`; R += ecGraph(ly, p, keys, W, tr && tr.edited); }
+      }
+    }
+    if (!rows.length) L += `<div class="scrubline-ec__row"><span class="t-caption c-3">Nothing on this element can be keyframed.</span></div>`;
+    const ph = loc >= W.a && loc <= W.b ? `<i class="scrubline-ec__ph" style="left:${pct(loc)}%"></i>` : "";
+    const span = `<i class="scrubline-ec__out" style="left:0;width:${Math.max(0, pct(sa))}%"></i><i class="scrubline-ec__out" style="left:${Math.min(100, pct(sb))}%;right:0"></i>`;
+    box.innerHTML = `<p class="t-mono c-3 scrubline-ec__sub">${esc(ly.key)} · ${S.fmt.id} · ${plural(nKeys, "keyframe")}${nEd ? ` · ${nEd} edited` : ""}${S.canEdit ? "" : " · view only"}</p>
+      <div class="scrubline-ec__grid" tabindex="-1"><div class="scrubline-ec__props">${L}</div><div class="scrubline-ec__track" data-ec-track>${span}${R}${ph}</div></div>
+      <div class="scrubline-ec__foot"><span class="t-mono">${fmtN(loc, 2)} s</span><span class="c-3">${S.ecFilm ? "film time" : "scene time"}</span><span class="scrubline-ml"></span>
+        <button type="button" class="sl-link t-caption" data-ec-film>${S.ecFilm ? "Scene time" : "Film time"}</button>
+        ${S.canEdit && nEd ? `<button type="button" class="sl-btn sl-btn--sm sl-btn--quiet" data-ec-resetall>Reset all keyframes</button>` : ""}
+        <button type="button" class="sl-btn sl-btn--sm sl-btn--icon" data-ec-zoom="-1" aria-label="Zoom out" title="Zoom out"${(S.ecZoom || 1) <= 1 ? " disabled" : ""}>−</button><button type="button" class="sl-btn sl-btn--sm sl-btn--icon" data-ec-zoom="1" aria-label="Zoom in" title="Zoom in">+</button></div>
+      <p class="t-caption c-3 scrubline-ec__help">${S.canEdit ? "Click a property's stopwatch to animate it; change a value to set a keyframe at the playhead. Drag keyframes; right-click for interpolation. K / Shift+K: next / previous keyframe, Delete removes, ←/→ nudge a frame." : "View only."}</p>`;
+    box.dataset.key = ly.key;
+    wireEC(box, ly);
+  }
+  /** A property's value graph (numbers only; position draws X and Y): the curve the runtime plays, its keys, bezier handles. */
+  function ecGraph(ly, p, keys, W, edited) {
+    const H = 96, d = EC_P[p], pos = d.kind === "pos", series = pos ? [0, 1] : [null];
+    if (!keys.length) return `<div class="scrubline-ec__lane is-graph"></div>`;
+    const RT = window.ScrublineRuntime, val = (v, ax) => (ax == null ? +v : +v[ax]) * (d.k || 1);
+    let lo = Infinity, hi = -Infinity; const N = 120, pts = series.map(() => []);
+    for (let i = 0; i <= N; i++) { const t = W.a + (W.b - W.a) * i / N, v = RT.kfAt(keys, t, window.gsap); series.forEach((ax, j) => { const y = val(v, ax); pts[j].push([i / N, y]); lo = Math.min(lo, y); hi = Math.max(hi, y); }); }
+    if (hi - lo < 1e-6) { lo -= 1; hi += 1; } const pad = (hi - lo) * 0.12; lo -= pad; hi += pad;
+    const X = (t) => ((t - W.a) / (W.b - W.a)) * 100, Y = (y) => (1 - (y - lo) / (hi - lo)) * H;
+    let svg = series.map((ax, j) => `<polyline class="scrubline-ec__curve${ax === 1 ? " is-y" : ""}" vector-effect="non-scaling-stroke" points="${pts[j].map(([x, y]) => `${(x * 100).toFixed(2)},${Y(y).toFixed(2)}`).join(" ")}"/>`).join("");
+    let dots = "";
+    keys.forEach((k, i) => series.forEach((ax) => { dots += `<i class="scrubline-ec__dot" data-gk="${i}" data-ax="${ax == null ? "" : ax}" style="left:${X(k.t)}%;top:${Y(val(k.v, ax))}px" title="${k.t.toFixed(2)} s · ${esc(fmtVal(p, k.v))}${edited || S.canEdit ? " · drag up or down to change" : ""}"></i>`; }));
+    keys.slice(0, -1).forEach((k, i) => {                              // bezier handles, on segments with a cubic-bezier ease
+      if (!Array.isArray(k.ease)) return; const n = keys[i + 1], [x1, y1, x2, y2] = k.ease;
+      series.forEach((ax) => { const v0 = val(k.v, ax), v1 = val(n.v, ax), hx = (u) => X(k.t + (n.t - k.t) * u), hy = (u) => Y(v0 + (v1 - v0) * u);
+        svg += `<line class="scrubline-ec__hl" vector-effect="non-scaling-stroke" x1="${X(k.t)}" y1="${Y(v0)}" x2="${hx(x1)}" y2="${hy(y1)}"/><line class="scrubline-ec__hl" vector-effect="non-scaling-stroke" x1="${X(n.t)}" y1="${Y(v1)}" x2="${hx(x2)}" y2="${hy(y2)}"/>`;
+        dots += `<i class="scrubline-ec__hd" data-gh="${i}" data-hn="1" data-ax="${ax == null ? "" : ax}" style="left:${hx(x1)}%;top:${hy(y1)}px" title="Bezier handle: drag to shape the ease"></i><i class="scrubline-ec__hd" data-gh="${i}" data-hn="2" data-ax="${ax == null ? "" : ax}" style="left:${hx(x2)}%;top:${hy(y2)}px" title="Bezier handle: drag to shape the ease"></i>`; });
+    });
+    return `<div class="scrubline-ec__lane is-graph" data-ec-graphlane="${p}" data-lo="${lo}" data-hi="${hi}"><span class="scrubline-ec__gy t-mono">${esc(fmtN(hi - pad, 2))}</span><span class="scrubline-ec__gy is-lo t-mono">${esc(fmtN(lo + pad, 2))}</span><svg viewBox="0 0 100 ${H}" preserveAspectRatio="none">${svg}</svg>${dots}</div>`;
+  }
+  const ecSeekKey = (ly, t) => { if (S.playing) pause(); seek(((ecMount(ly) || {}).start || 0) + t); };
+  /** Set the value at the playhead: with keys, a key there (added or updated); without, one key (the value holds). */
+  function ecSetValue(ly, p, v, { save = true } = {}) {
+    const keys = ecKeys(ly, p), loc = Math.max(0, ecLocal(ly)), i = keys.findIndex((k) => Math.abs(k.t - loc) < 0.5 / FPS);
+    if (i >= 0) keys[i].v = v; else { const prev = [...keys].reverse().find((k) => k.t < loc); keys.push({ t: +loc.toFixed(4), v, ease: prev ? prev.ease : undefined }); }
+    kfWrite(ly.key, p, keys, { save });
+  }
+  function ecToggleKey(ly, p) {
+    const keys = ecKeys(ly, p), loc = Math.max(0, ecLocal(ly)), i = keys.findIndex((k) => Math.abs(k.t - loc) < 0.5 / FPS);
+    if (i >= 0) { keys.splice(i, 1); S.ecSel = null; if (!keys.length) { const tr = kfTracks(ly)[p]; return kfWrite(ly.key, p, tr && !tr.edited ? [{ t: +loc.toFixed(4), v: kfRead(ly.el, p) }] : null); } return kfWrite(ly.key, p, keys); }
+    const v = keys.length ? window.ScrublineRuntime.kfAt(keys, loc, window.gsap) : kfRead(ly.el, p), prev = [...keys].reverse().find((k) => k.t < loc);
+    keys.push({ t: +loc.toFixed(4), v: Array.isArray(v) ? v.slice() : v, ease: prev ? prev.ease : undefined });
+    kfWrite(ly.key, p, keys);
+  }
+  /** The stopwatch: on adds a key at the playhead; off (after a confirm) removes every key and keeps the value at the playhead. */
+  function ecStopwatch(ly, p) {
+    const tr = kfTracks(ly)[p];
+    if (!tr) { const v = kfRead(ly.el, p); return kfWrite(ly.key, p, [{ t: +Math.max(0, ecLocal(ly)).toFixed(4), v }]); }
+    const loc = ecLocal(ly), v = window.ScrublineRuntime.kfAt(tr.keys, loc, window.gsap), label = EC_P[p].label;
+    confirmDlg({ title: `Remove all ${tr.keys.length} ${label} keyframes?`, text: `The value at the playhead (${fmtVal(p, v)}) is kept for the whole element. Undo (⌘Z) brings them back.`, ok: "Remove keyframes" },
+      () => kfWrite(ly.key, p, [{ t: +Math.max(0, loc).toFixed(4), v: Array.isArray(v) ? v.slice() : v }]));
+  }
+  function confirmDlg({ title: tt, text, ok }, yes) {
+    const d = document.createElement("div"); d.className = "scrubline-ec__dlg sl-panel"; d.setAttribute("role", "alertdialog"); d.setAttribute("aria-modal", "true");
+    d.innerHTML = `<b class="t-title-m">${esc(tt)}</b><p class="t-body-s c-2">${esc(text)}</p><div class="scrubline-acts"><button type="button" class="sl-btn sl-btn--sm sl-btn--primary" data-ok>${esc(ok)}</button><button type="button" class="sl-btn sl-btn--sm" data-no>Cancel</button></div>`;
+    const close = () => { d.remove(); document.removeEventListener("keydown", key, true); };
+    const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); close(); } };
+    d.querySelector("[data-ok]").addEventListener("click", () => { close(); yes(); });
+    d.querySelector("[data-no]").addEventListener("click", close);
+    document.addEventListener("keydown", key, true); root.appendChild(d); d.querySelector("[data-ok]").focus();
+  }
+  /** The keyframe context menu: interpolation, ease strength, go to, delete. */
+  function ecMenu(ly, x, y) {
+    document.querySelectorAll(".scrubline-ec__menu").forEach((n) => n.remove());
+    const items = (S.ecSel && S.ecSel.items) || []; if (!items.length) return;
+    const tracks = kfTracks(ly), first = items[0], k0 = tracks[first.p] && tracks[first.p].keys[first.i]; if (!k0) return;
+    const kind = kfKind(k0.ease), str = kfStrength(k0.ease), G = { lin: "linear", bez: "bezier", in: "in", out: "out", io: "io", hold: "hold" };
+    const opt = (id, label) => `<button type="button" role="menuitemradio" aria-checked="${G[kind] === id}" data-mi="${id}"${S.canEdit ? "" : " disabled"}><i class="scrubline-kf is-${id === "linear" ? "lin" : id === "bezier" ? "bez" : id}"><span></span></i>${esc(label)}${G[kind] === id ? `<span class="scrubline-ml">✓</span>` : ""}</button>`;
+    const mn = document.createElement("div"); mn.className = "scrubline-ec__menu"; mn.setAttribute("role", "menu");
+    mn.innerHTML = `<div class="scrubline-ec__mh">${items.length > 1 ? plural(items.length, "keyframe") : `${esc(EC_P[first.p].label)} · ${k0.t.toFixed(2)} s · ${esc(fmtVal(first.p, k0.v))}`}</div><div class="scrubline-ec__mh">Temporal interpolation</div>
+      ${opt("linear", "Linear")}${opt("bezier", "Bezier")}${opt("in", "Ease In")}${opt("out", "Ease Out")}${opt("io", "Ease In/Out")}${opt("hold", "Hold")}
+      <hr><div class="scrubline-ec__mh">Ease strength</div><div class="scrubline-ec__str">${[1, 2, 3, 4].map((n) => `<button type="button" data-ms="${n}" aria-pressed="${["in", "out", "io"].includes(kind) && str === n}"${S.canEdit && ["in", "out", "io"].includes(kind) ? "" : " disabled"}>${["Light", "Medium", "Strong", "Extreme"][n - 1]}</button>`).join("")}</div>
+      <hr><button type="button" data-mg>Go to keyframe</button><button type="button" data-md${S.canEdit ? "" : " disabled"}>Delete<span class="scrubline-ml t-mono">⌫</span></button>`;
+    root.appendChild(mn);
+    const r = mn.getBoundingClientRect(); mn.style.left = Math.min(x, innerWidth - r.width - 8) + "px"; mn.style.top = Math.min(y, innerHeight - r.height - 8) + "px";
+    const close = () => { mn.remove(); document.removeEventListener("pointerdown", out, true); document.removeEventListener("keydown", esck, true); };
+    const out = (e) => { if (!mn.contains(e.target)) close(); }, esck = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+    setTimeout(() => { document.addEventListener("pointerdown", out, true); document.addEventListener("keydown", esck, true); });
+    const easeFor = (id, s) => (id === "linear" ? "linear" : id === "hold" ? "hold" : id === "bezier" ? [0.33, 0, 0.67, 1] : `power${s}.${id === "io" ? "inOut" : id}`);
+    const apply = (fn) => { const byP = {}; for (const it of items) (byP[it.p] ||= []).push(it.i); for (const [p, idx] of Object.entries(byP)) { const keys = ecKeys(ly, p); idx.forEach((i) => { if (keys[i]) keys[i].ease = fn(keys[i]); }); kfWrite(ly.key, p, keys, { save: false }); } saveOverrides(); close(); };
+    mn.querySelectorAll("[data-mi]").forEach((b) => b.addEventListener("click", () => apply((k) => easeFor(b.dataset.mi, kfStrength(k.ease)))));
+    mn.querySelectorAll("[data-ms]").forEach((b) => b.addEventListener("click", () => apply((k) => { const kk = kfKind(k.ease); return ["in", "out", "io"].includes(kk) ? easeFor(kk, +b.dataset.ms) : k.ease; })));
+    mn.querySelector("[data-mg]").addEventListener("click", () => { close(); ecSeekKey(ly, k0.t); });
+    mn.querySelector("[data-md]").addEventListener("click", () => { close(); ecDelete(ly); });
+    const f = mn.querySelector("button:not([disabled])"); if (f) f.focus();
+  }
+  function ecDelete(ly) {
+    const items = (S.ecSel && S.ecSel.key === ly.key && S.ecSel.items) || []; if (!items.length || !S.canEdit) return;
+    const byP = {}; for (const it of items) (byP[it.p] ||= []).push(it.i);
+    S.ecSel = null;
+    for (const [p, idx] of Object.entries(byP)) { const keys = ecKeys(ly, p).filter((k, i) => !idx.includes(i)); kfWrite(ly.key, p, keys.length ? keys : [{ t: +Math.max(0, ecLocal(ly)).toFixed(4), v: window.ScrublineRuntime.kfAt(ecKeys(ly, p), ecLocal(ly), window.gsap) }], { save: false }); }
+    saveOverrides();
+  }
+  /** Move the selected keys by dt seconds (snapping when asked), each kept between its unselected neighbours. */
+  function ecMoveKeys(ly, base, dt) {
+    const byP = {}, out = []; for (const b of base) (byP[b.p] ||= []).push(b);
+    for (const [p, list] of Object.entries(byP)) {
+      const keys = base.__orig[p].map((k) => ({ ...k })), moving = new Set(list.map((b) => b.i)), FR = 1 / FPS;
+      for (const b of list) {
+        let lo = 0, hi = Infinity;
+        for (let j = b.i - 1; j >= 0; j--) if (!moving.has(j)) { lo = keys[j].t + FR; break; }
+        for (let j = b.i + 1; j < keys.length; j++) if (!moving.has(j)) { hi = keys[j].t - FR; break; }
+        keys[b.i].t = clamp(b.t + dt, lo, hi); out.push({ p, t: +Math.max(0, keys[b.i].t).toFixed(4) });
+      }
+      const order = keys.map((k, i) => ({ k, i })).sort((a, b) => a.k.t - b.k.t);
+      kfWrite(ly.key, p, order.map((o) => o.k), { save: false });
+    }
+    return out;
+  }
+  function wireEC(box, ly) {
+    const grid = box.querySelector(".scrubline-ec__grid"), track = box.querySelector("[data-ec-track]");
+    const W = () => ecWindow(ly, kfTracks(ly)), tOf = (cx) => { const r = track.getBoundingClientRect(), w = W(); return w.a + clamp((cx - r.left) / r.width, 0, 1) * (w.b - w.a); };
+    box.querySelectorAll("[data-ec-grp]").forEach((b) => b.addEventListener("click", () => { const g = b.dataset.ecGrp; (S.ecOpen ||= {})[g] = b.getAttribute("aria-expanded") !== "true"; renderEC(); }));
+    box.querySelectorAll("[data-ec-graph]").forEach((b) => b.addEventListener("click", () => { S.ecGraph = S.ecGraph === b.dataset.ecGraph ? null : b.dataset.ecGraph; renderEC(); }));
+    box.querySelectorAll("[data-ec-row]").forEach((r) => r.addEventListener("pointerdown", () => { if (S.ecProp !== r.dataset.ecRow) { S.ecProp = r.dataset.ecRow; box.querySelectorAll("[data-ec-row],[data-ec-lane]").forEach((x) => x.classList.toggle("is-on", (x.dataset.ecRow || x.dataset.ecLane) === S.ecProp)); } }));
+    box.querySelectorAll("[data-ec-prev],[data-ec-next]").forEach((b) => b.addEventListener("click", () => {
+      const p = b.dataset.ecPrev || b.dataset.ecNext, keys = (kfTracks(ly)[p] || { keys: [] }).keys, loc = ecLocal(ly), FR = 0.5 / FPS;
+      const k = b.dataset.ecPrev ? [...keys].reverse().find((x) => x.t < loc - FR) : keys.find((x) => x.t > loc + FR); if (k) ecSeekKey(ly, k.t);
+    }));
+    box.querySelector("[data-ec-film]")?.addEventListener("click", () => { S.ecFilm = !S.ecFilm; renderEC(); });
+    box.querySelectorAll("[data-ec-zoom]").forEach((b) => b.addEventListener("click", () => { S.ecZoom = clamp((S.ecZoom || 1) * (+b.dataset.ecZoom > 0 ? 2 : 0.5), 1, 64); renderEC(); }));
+    track.addEventListener("wheel", (e) => { if (!e.altKey) return; e.preventDefault(); S.ecZoom = clamp((S.ecZoom || 1) * (e.deltaY < 0 ? 1.25 : 0.8), 1, 64); renderEC(); }, { passive: false });
+    // the playhead: click or drag on the ruler or an empty part of the track
+    const scrubFrom = (e) => {
+      if (e.button !== 0) return; e.preventDefault(); if (S.playing) pause();
+      const m0 = (ecMount(ly) || {}).start || 0, go = (ev) => seek(m0 + tOf(ev.clientX));
+      go(e); const mv = (ev) => go(ev), up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); };
+      addEventListener("pointermove", mv); addEventListener("pointerup", up);
+    };
+    box.querySelector("[data-ec-ruler]").addEventListener("pointerdown", scrubFrom);
+    track.addEventListener("pointerdown", (e) => { if (e.target.closest(".scrubline-kf, .scrubline-ec__dot, .scrubline-ec__hd, [data-ec-ruler]")) return; if (!e.shiftKey && S.ecSel) { S.ecSel = null; box.querySelectorAll(".scrubline-kf.is-sel").forEach((k) => k.classList.remove("is-sel")); } scrubFrom(e); });
+    // keys: select, drag in time, double-click to go to, right-click for the menu
+    box.querySelectorAll(".scrubline-kf[data-kf]").forEach((kb) => {
+      const p = kb.dataset.kf, i = +kb.dataset.i;
+      kb.addEventListener("dblclick", () => { const k = kfTracks(ly)[p].keys[i]; if (k) ecSeekKey(ly, k.t); });
+      kb.addEventListener("contextmenu", (e) => { e.preventDefault(); if (!(S.ecSel && S.ecSel.key === ly.key && S.ecSel.items.some((s) => s.p === p && s.i === i))) S.ecSel = { key: ly.key, items: [{ p, i }] }; S.ecProp = p; renderEC(); ecMenu(ly, e.clientX, e.clientY); });
+      kb.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); S.ecProp = p;
+        const has = S.ecSel && S.ecSel.key === ly.key ? S.ecSel.items : [], on = has.some((s) => s.p === p && s.i === i);
+        S.ecSel = { key: ly.key, items: e.shiftKey || e.metaKey || e.ctrlKey ? (on ? has.filter((s) => !(s.p === p && s.i === i)) : [...has, { p, i }]) : on ? has : [{ p, i }] };
+        if (!S.canEdit || !S.ecSel.items.length) { renderEC(); return; }
+        const tracks = kfTracks(ly), base = S.ecSel.items.map((s) => ({ ...s, t: tracks[s.p].keys[s.i].t })); base.__orig = {};
+        for (const s of base) base.__orig[s.p] ||= tracks[s.p].keys.map((k) => ({ ...k }));
+        const x0 = e.clientX, w = W(), r = track.getBoundingClientRect(), pxs = (w.b - w.a) / r.width;
+        let moved = false, tip = null, last = null;
+        const mv = (ev) => {
+          if (!moved && Math.abs(ev.clientX - x0) < 3) return;
+          if (!moved) { moved = true; tip = document.createElement("div"); tip.className = "scrubline-ec__tip t-mono"; root.appendChild(tip); }
+          let dt = (ev.clientX - x0) * pxs; const lead = base.find((b) => b.p === p && b.i === i) || base[0];
+          const snapOn = S.snap !== false ? !ev.shiftKey : ev.shiftKey;
+          if (snapOn) {                                                     // the playhead, other keys, the layer's ends, whole frames
+            const want = lead.t + dt, cands = [ecLocal(ly), lySpan(ly).a, lySpan(ly).b];
+            for (const [pp, tr] of Object.entries(kfTracks(ly))) tr.keys.forEach((k, j) => { if (!base.some((b) => b.p === pp && b.i === j)) cands.push(k.t); });
+            let best = null; for (const c of cands) if (Math.abs(c - want) <= 6 * pxs && (best == null || Math.abs(c - want) < Math.abs(best - want))) best = c;
+            dt = (best != null ? best : Math.round(want * FPS) / FPS) - lead.t;
+          }
+          last = ecMoveKeys(ly, base, dt);
+          tip.textContent = `${Math.max(0, lead.t + dt).toFixed(2)} s (${dt >= 0 ? "+" : "−"}${Math.abs(dt).toFixed(2)})`; tip.style.left = ev.clientX + 12 + "px"; tip.style.top = ev.clientY - 28 + "px";
+        };
+        const up = () => {
+          removeEventListener("pointermove", mv); removeEventListener("pointerup", up); if (tip) tip.remove();
+          if (moved) {                                                      // keys may have been re-sorted: select them where they are now
+            const tr = kfTracks(ly), items = [];
+            for (const n of last || []) { const j = tr[n.p].keys.findIndex((k) => Math.abs(k.t - n.t) < 1e-4); if (j >= 0) items.push({ p: n.p, i: j }); }
+            S.ecSel = { key: ly.key, items: items.length ? items : S.ecSel.items }; saveOverrides();
+          }
+          renderEC();
+        };
+        addEventListener("pointermove", mv); addEventListener("pointerup", up);
+        kb.focus({ preventScroll: true });
+        box.querySelectorAll(".scrubline-kf").forEach((x) => x.classList.toggle("is-sel", S.ecSel.items.some((s) => s.p === x.dataset.kf && s.i === +x.dataset.i)));
+      });
+    });
+    // the value graph: drag a key up or down to change its value, a bezier handle to shape its ease
+    box.querySelectorAll("[data-ec-graphlane]").forEach((gl) => {
+      const p = gl.dataset.ecGraphlane, d = EC_P[p], lo = +gl.dataset.lo, hi = +gl.dataset.hi, H = gl.clientHeight || 96;
+      const vOf = (cy) => { const r = gl.getBoundingClientRect(); return (hi - (clamp(cy - r.top, 0, H) / H) * (hi - lo)) / (d.k || 1); };
+      gl.querySelectorAll("[data-gk]").forEach((dot) => dot.addEventListener("pointerdown", (e) => {
+        if (!S.canEdit || e.button !== 0) return; e.preventDefault(); e.stopPropagation();
+        const i = +dot.dataset.gk, ax = dot.dataset.ax === "" ? null : +dot.dataset.ax;
+        const mv = (ev) => { const keys = ecKeys(ly, p); if (!keys[i]) return; let v = vOf(ev.clientY); if (d.min != null) v = Math.max(d.min / (d.k || 1), v); if (d.max != null) v = Math.min(d.max / (d.k || 1), v); if (ax == null) keys[i].v = v; else keys[i].v[ax] = v; kfWrite(ly.key, p, keys, { save: false }); };
+        const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); saveOverrides(); };
+        addEventListener("pointermove", mv); addEventListener("pointerup", up);
+      }));
+      gl.querySelectorAll("[data-gh]").forEach((hd) => hd.addEventListener("pointerdown", (e) => {
+        if (!S.canEdit || e.button !== 0) return; e.preventDefault(); e.stopPropagation();
+        const i = +hd.dataset.gh, hn = +hd.dataset.hn, ax = hd.dataset.ax === "" ? null : +hd.dataset.ax;
+        const mv = (ev) => {
+          const keys = ecKeys(ly, p), k = keys[i], n = keys[i + 1]; if (!k || !n || !Array.isArray(k.ease)) return;
+          const r = gl.getBoundingClientRect(), w = W(), t = w.a + clamp((ev.clientX - r.left) / r.width, 0, 1) * (w.b - w.a), v = vOf(ev.clientY) * (d.k || 1);
+          const v0 = (ax == null ? +k.v : +k.v[ax]) * (d.k || 1), v1 = (ax == null ? +n.v : +n.v[ax]) * (d.k || 1);
+          const u = clamp((t - k.t) / (n.t - k.t), 0, 1), y = Math.abs(v1 - v0) > 1e-9 ? clamp((v - v0) / (v1 - v0), -2, 3) : 0, e2 = k.ease.slice();
+          if (hn === 1) { e2[0] = +u.toFixed(3); e2[1] = +y.toFixed(3); } else { e2[2] = +u.toFixed(3); e2[3] = +y.toFixed(3); }
+          k.ease = e2; kfWrite(ly.key, p, keys, { save: false });
+        };
+        const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); saveOverrides(); };
+        addEventListener("pointermove", mv); addEventListener("pointerup", up);
+      }));
+    });
+    // keyboard, with the focus in the panel
+    grid.addEventListener("keydown", (e) => {
+      if (e.target.matches("input, textarea, select")) return;
+      const sel = S.ecSel && S.ecSel.key === ly.key ? S.ecSel.items : [];
+      if ((e.key === "Delete" || e.key === "Backspace") && sel.length) { e.preventDefault(); e.stopPropagation(); return ecDelete(ly); }
+      if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && sel.length && S.canEdit && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault(); e.stopPropagation(); const tracks = kfTracks(ly), base = sel.map((s) => ({ ...s, t: tracks[s.p].keys[s.i].t })); base.__orig = {};
+        for (const s of base) base.__orig[s.p] ||= tracks[s.p].keys.map((k) => ({ ...k }));
+        if (!e.repeat || !ecNudgeGroup) ecNudgeGroup = newGroup("kfnudge:" + ly.key);      // a held arrow key is one undo step
+        ecMoveKeys(ly, base, (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 10 : 1) / FPS); saveOverrides({ group: ecNudgeGroup }); return;
+      }
+      if ((e.key === "ArrowUp" || e.key === "ArrowDown") && sel.length === 1 && S.canEdit) {
+        const { p, i } = sel[0], d = EC_P[p]; if (d.kind) return; e.preventDefault(); e.stopPropagation();
+        const keys = ecKeys(ly, p); keys[i].v = clamp(keys[i].v + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1) * d.step / (d.k || 1), (d.min ?? -1e9) / (d.k || 1), (d.max ?? 1e9) / (d.k || 1));
+        if (!e.repeat || !ecNudgeGroup) ecNudgeGroup = newGroup("kfval:" + ly.key); kfWrite(ly.key, p, keys, { group: ecNudgeGroup }); return;
+      }
+      if (e.key === "k" || e.key === "K") {
+        e.preventDefault(); e.stopPropagation();
+        if (e.altKey) { if (S.ecProp && S.canEdit) ecToggleKey(ly, S.ecProp); return; }
+        const tracks = kfTracks(ly), ts = (S.ecProp && tracks[S.ecProp] ? [tracks[S.ecProp]] : Object.values(tracks)).flatMap((t) => t.keys.map((k) => k.t)).sort((a, b) => a - b), loc = ecLocal(ly), FR = 0.5 / FPS;
+        const t = e.shiftKey ? [...ts].reverse().find((x) => x < loc - FR) : ts.find((x) => x > loc + FR); if (t != null) ecSeekKey(ly, t); return;
+      }
+      if (e.key === "Escape" && sel.length) { e.stopPropagation(); S.ecSel = null; renderEC(); }
+    });
+    if (!S.canEdit) return;
+    box.querySelectorAll("[data-ec-sw]").forEach((b) => b.addEventListener("click", () => ecStopwatch(ly, b.dataset.ecSw)));
+    box.querySelectorAll("[data-ec-key]").forEach((b) => b.addEventListener("click", () => ecToggleKey(ly, b.dataset.ecKey)));
+    box.querySelectorAll("[data-ec-reset]").forEach((b) => b.addEventListener("click", () => { S.ecSel = null; kfWrite(ly.key, b.dataset.ecReset, null); }));
+    box.querySelectorAll("[data-ec-rgrp]").forEach((b) => b.addEventListener("click", () => { const g = EC_GROUPS.find((x) => x[0] === b.dataset.ecRgrp); S.ecSel = null; for (const p of g[2]) if ((fov("keyframes")[ly.key] || {})[p]) kfWrite(ly.key, p, null, { save: false }); saveOverrides(); }));
+    box.querySelector("[data-ec-resetall]")?.addEventListener("click", () => { S.ecSel = null; const K = { ...fov("keyframes") }; delete K[ly.key]; setFov("keyframes", K); applyKeyframes(); saveOverrides(); renderEC(); renderTimeline(); });
+    const parse = (p, inp) => { const d = EC_P[p], v = parseFloat(inp.value); if (!Number.isFinite(v)) return null; let x = v / (d.k || 1); if (d.min != null) x = Math.max(d.min / (d.k || 1), x); if (d.max != null) x = Math.min(d.max / (d.k || 1), x); return x; };
+    const valOf = (p, inp, x) => { if (EC_P[p].kind !== "pos") return x; const cur = window.ScrublineRuntime.kfAt(ecKeys(ly, p), ecLocal(ly), window.gsap) || kfRead(ly.el, p), v = cur.slice(); v[+inp.dataset.ax] = x; return v; };
+    box.querySelectorAll("[data-ec-val]").forEach((inp) => {
+      const p = inp.dataset.ecVal;
+      inp.addEventListener("change", () => { const x = parse(p, inp); if (x != null) ecSetValue(ly, p, valOf(p, inp, x)); });
+      inp.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") inp.blur(); });
+    });
+    box.querySelectorAll("[data-ec-col]").forEach((inp) => {
+      const p = inp.dataset.ecCol;
+      inp.addEventListener("input", () => ecSetValue(ly, p, inp.value.toUpperCase(), { save: false }));
+      inp.addEventListener("change", () => { saveOverrides(); renderEC(); });
+    });
+    // drag a property's name to change its value at the playhead (Shift ×10, Alt fine)
+    box.querySelectorAll("[data-ec-scrub]").forEach((nm) => {
+      const p = nm.dataset.ecScrub, d = EC_P[p]; if (d.kind === "col") return;
+      nm.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return; e.preventDefault();
+        const x0 = e.clientX, v0 = window.ScrublineRuntime.kfAt(ecKeys(ly, p), ecLocal(ly), window.gsap) ?? kfRead(ly.el, p); let moved = false;
+        const mv = (ev) => {
+          const dx = ev.clientX - x0; if (!moved && Math.abs(dx) < 2) return; moved = true;
+          const k = (ev.shiftKey ? 10 : ev.altKey ? 0.1 : 1) * d.step / (d.k || 1), clampV = (x) => clamp(x, (d.min ?? -1e9) / (d.k || 1), (d.max ?? 1e9) / (d.k || 1));
+          ecSetValue(ly, p, d.kind === "pos" ? [v0[0] + dx * k, v0[1]] : clampV(v0 + dx * k), { save: false });
+        };
+        const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); if (moved) saveOverrides(); };
+        addEventListener("pointermove", mv); addEventListener("pointerup", up);
+      });
+    });
+  }
+  /** After a seek: move the panel's playhead and refresh its values (unless someone is typing in it). */
+  let ecNudgeGroup = null;
+  function ecTick() {
+    const box = $("scrubline-ec"); if (!box || !box.firstChild || FRAME_MODE) return;
+    if (box.contains(document.activeElement) && document.activeElement.matches("input")) return;
+    clearTimeout(S.ecT); S.ecT = setTimeout(() => { if (!document.querySelector(".scrubline-ec__menu")) renderEC(); }, S.playing ? 120 : 0);
+  }
+  /** Keys follow their layer when it moves or stretches on the timeline (Start / Length): film times map old span → new span. */
+  function kfFollow(ly, A0, L0, A1, L1) {
+    const K = fov("keyframes")[ly.key]; if (!K || (Math.abs(A0 - A1) < 1e-6 && Math.abs(L0 - L1) < 1e-6) || !(L0 > 0)) return;
+    const m0 = (ecMount(ly) || {}).start || 0, e = {};
+    for (const [p, keys] of Object.entries(K)) e[p] = keys.map((k) => ({ ...k, t: +Math.max(0, A1 + (m0 + k.t - A0) * (L1 / L0) - m0).toFixed(4) }));
+    setFov("keyframes", { ...fov("keyframes"), [ly.key]: e });
   }
   function renderInspector() {
     if (FRAME_MODE || !S.fmt) return;
@@ -1608,6 +2199,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         tb += ob ? `<div class="scrubline-sub"><span class="sl-eyebrow">On screen</span>${ob}</div>` : "";
         h += grp("time", "Timing", tb, { edits: (dt ? 1 : 0) + (len ? 1 : 0) + Object.keys(tr).length, reset: "time" });
       }
+      if (el && !hid && ly.scene && S.mounts.some((x) => x.cid === ly.scene) && !many.length)
+        h += grp("kf", "Effect Controls", `<div class="scrubline-ec" id="scrubline-ec"></div>`, { dflt: false, edits: Object.keys(fov("keyframes")[ly.key] || {}).length, reset: "kf" });
       if (!el) h += `<div class="sl-section"><p class="t-body-s c-2">${esc(CANT)}</p></div>`;
     } else if (S.selScene && S.allMounts && S.allMounts.find((m) => m.cid === S.selScene)) {
       const m = S.allMounts.find((x) => x.cid === S.selScene), e = fov("scenes")[m.cid] || {}, ex = sceneExit(m);
@@ -1637,7 +2230,11 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (keep) { const sel = Object.entries(keep).map(([k2, v]) => `[data-${k2.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase())}="${CSS.escape(v)}"]`).join(""); const f = sel && box.querySelector(sel); if (f && f.matches("input, textarea, select")) { f.focus(); if (caret && caret[0] != null) try { f.setSelectionRange(caret[0], caret[1]); } catch {} } }
     wireInspector(box, ly);
     wireAudioPanel(box, lane);
+    renderEC(); ecWide();
   }
+  /** The right panel is wider while Effect Controls is open on an element (its own size, like assets browsing on the left). */
+  // It follows the group being open on the Edit tab, not the selection, so the picture doesn't resize as you click around.
+  function ecWide() { const on = S.canEdit && grpOpen("kf", false) && !$("scrubline-insp").hidden; if (root.classList.contains("sl-studio--kf") !== on) { root.classList.toggle("sl-studio--kf", on); panels.apply(); } }
   /** Set (or clear, with null) one style property of an element; drops the element's entry when nothing is left. */
   function setStyle(id, patch, group = null) {
     const all = (S.overrides.styles ||= {}), v = { ...(all[id] || {}) };
@@ -1649,7 +2246,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     fontSize: (v) => ({ fontSize: fmtN(v) + "px" }), letterSpacing: (v) => ({ letterSpacing: fmtN(v, 2) + "px" }), lineHeight: (v) => ({ lineHeight: v == null ? null : fmtN(v) + "px" }),
   };
   function wireInspector(box, ly) {
-    box.querySelectorAll("details.scrubline-grp").forEach((d) => d.addEventListener("toggle", () => { (S.grp ||= {})[d.dataset.grp] = d.open; try { sessionStorage.setItem("scrubline.grp", JSON.stringify(S.grp)); } catch {} }));
+    box.querySelectorAll("details.scrubline-grp").forEach((d) => d.addEventListener("toggle", () => { (S.grp ||= {})[d.dataset.grp] = d.open; try { sessionStorage.setItem("scrubline.grp", JSON.stringify(S.grp)); } catch {} if (d.dataset.grp === "kf") { ecWide(); renderEC(); } }));
     box.querySelectorAll("[data-drop-ovr]").forEach((b) => b.addEventListener("click", () => { const bk = b.dataset.dropOvr, key = b.dataset.dropKey; dropEdit(bk, key); if (bk === "scenes" || bk === "trim") { applyScenes(); applyTiming(); repaintAll(); } applyOverrides(); applyTiming(); saveOverrides(); if (bk === "timing" || bk === "duration") repaint(key.split(":")[0]); renderInspector(); renderTimeline(); drawSel(); }));
     box.querySelectorAll("[data-ask-stale]").forEach((b) => b.addEventListener("click", () => openCompose(S.fmt.width / 2, S.fmt.height / 2, null, `My edit (${b.dataset.askWhat}) on ${b.dataset.askStale} no longer applies: that element isn't in the film any more. Can you carry it over to what replaced it?`)));
     box.querySelectorAll("[data-token]").forEach((inp) => inp.addEventListener("input", () => { (S.overrides.tokens ||= {})[inp.dataset.token] = inp.value; saveOverrides({ group: "token:" + inp.dataset.token }); }));
@@ -1710,6 +2307,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       if (g === "time") { delete (S.overrides.timing || {})[ly.key]; delete (S.overrides.duration || {})[ly.key]; const TR = { ...fov("trim") }; delete TR[ly.key]; setFov("trim", TR); applyTiming(); saveOverrides(); repaint(ly.scene); renderTimeline(); }
       else if (g === "xf") { const T = { ...fov("transform") }; delete T[ly.key]; setFov("transform", T); saveOverrides(); drawSel(); }
       else if (g === "tbox") { const Bx = { ...fov("box") }; delete Bx[ly.key]; setFov("box", Bx); saveOverrides(); drawSel(); }
+      else if (g === "kf") { const K = { ...fov("keyframes") }; delete K[ly.key]; setFov("keyframes", K); S.ecSel = null; applyKeyframes(); saveOverrides(); renderTimeline(); }
       else setStyle(id, Object.fromEntries(FONT_KEYS.map((p) => [p, null])));
       renderInspector();
     }));
@@ -1974,6 +2572,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   function showTab(which) {
     if (which === "insp" && !S.canEdit) which = "com";
     for (const [k, pane] of [["insp", "scrubline-insp"], ["com", "scrubline-com"]]) { $(pane).hidden = which !== k; $("scrubline-tab-" + k).setAttribute("aria-selected", which === k); }
+    if (typeof ecWide === "function" && S.fmt) ecWide();
   }
   // toasts: one line of what happened, with an optional action
   function toast({ icon: ic = "i-check", color = "", title: tt, text = "", action, onAction, ms = 6000 }) {

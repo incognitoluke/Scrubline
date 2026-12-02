@@ -231,6 +231,64 @@ try {
   await page.reload(); await page.waitForFunction(() => window.scrubline?.state?.layers?.length > 0); assert.equal(await vis("title-glow"), "hidden", "kept for this tab");
   await page.click('[data-peek="title:title-glow"]'); assert.equal(await vis("title-glow"), "visible");
   console.log("eye: a layer hides in the studio only (not saved, not in frames or exports), kept for the tab, shown again ✓");
+
+  // ---------------------------------------------------------------- Effect Controls: keyframes per property (docs/keyframe-editor.md)
+  // The star's own tween: fromTo opacity 0 → 1, scale 0.4 → 1, rotation -90 → 0 over 0–0.6 s (back.out). Its keys are read from
+  // the scene; editing a property makes it an override that replaces only that property's animation; the bake plays it too.
+  {
+  fs.writeFileSync(path.join(proj, "overrides.json"), JSON.stringify({ text: {}, styles: {}, tokens: {}, timing: {} }));
+  await open("?t=0.3&format=landscape");
+  await page.click('.sl-tl__lbl[data-key="title:title-star"]');
+  const kfGrp = page.locator('details[data-grp="kf"]');
+  if (!(await kfGrp.evaluate((d) => d.open))) await kfGrp.locator("summary").click();
+  await until("effect controls", () => S(() => !!document.querySelector('.scrubline-kf[data-kf="opacity"]')));
+  assert.ok(await S(() => document.getElementById("scrubline").classList.contains("sl-studio--kf")), "the right panel widens for Effect Controls");
+  await page.waitForTimeout(600);                                            // the panels slide to their new widths
+  const kfs = await S(() => [...document.querySelectorAll(".scrubline-kf[data-kf]")].map((k) => k.dataset.kf + k.dataset.i).sort());
+  assert.deepEqual(kfs, ["opacity0", "opacity1", "rotation0", "rotation1", "scale0", "scale1"], "the scene's own keys, two per animated property: " + kfs);
+  assert.ok(await S(() => document.querySelector('.scrubline-kf[data-kf="opacity"]').classList.contains("is-src")), "keys from the scene are marked as such");
+  // drag the opacity end key from 0.6 s to about 0.3 s (snaps to frames)
+  const kb = await page.locator('.scrubline-kf[data-kf="opacity"][data-i="1"]').boundingBox(), lane = await page.locator('[data-ec-lane="opacity"]').boundingBox();
+  const W = await S(() => { const t = [...document.querySelectorAll(".scrubline-ec__tick")].map((x) => [parseFloat(x.style.left), +x.textContent]); return { p0: t[0], p1: t[t.length - 1] }; });
+  const pxPerS = lane.width * ((W.p1[0] - W.p0[0]) / 100) / (W.p1[1] - W.p0[1]);
+  await page.mouse.move(kb.x + kb.width / 2, kb.y + kb.height / 2); await page.mouse.down(); await page.mouse.move(kb.x + kb.width / 2 - 0.3 * pxPerS, kb.y + kb.height / 2, { steps: 8 }); await page.mouse.up();
+  await until("opacity keys saved", () => ov().keyframes?.landscape?.["title:title-star"]?.opacity);
+  let op = ov().keyframes.landscape["title:title-star"].opacity;
+  assert.equal(op.length, 2); assert.equal(op[0].t, 0); assert.ok(Math.abs(op[1].t - 0.3) < 0.05, "dragged to ~0.3 s: " + JSON.stringify(op));
+  assert.ok(Math.abs(op[1].t * 30 - Math.round(op[1].t * 30)) < 1e-3, "snapped to a frame");
+  assert.ok(!ov().keyframes.landscape["title:title-star"].scale, "only the edited property is an override");
+  const st = (t) => S((t) => { window.scrubline.seek(t); const e = document.getElementById("title-star"); return { o: +getComputedStyle(e).opacity, s: +gsap.getProperty(e, "scaleX"), x: +gsap.getProperty(e, "x") }; }, t);
+  const a = await st(0.04), b2 = await st(op[1].t), c = await st(0.2);
+  assert.ok(a.o < 0.9 && b2.o > 0.99, `opacity follows the keys: ${a.o} at 0.04 s, ${b2.o} at ${op[1].t} s`);
+  assert.ok(c.s < 1.2 && Math.abs((await st(0.6)).s - 1) < 0.01 && c.s !== b2.s, "scale still plays the scene's own animation (0.6 s)");
+  // Position: the stopwatch adds a key; a value at another time adds another; Hold from the context menu
+  await st(0.1); await page.click('[data-ec-sw="position"]'); await page.waitForTimeout(200);
+  await st(0.5); await page.fill('[data-ec-val="position"][data-ax="0"]', "200"); await page.press('[data-ec-val="position"][data-ax="0"]', "Enter");
+  await until("position keys", () => ov().keyframes.landscape["title:title-star"].position?.length === 2);
+  assert.ok(Math.abs((await st(0.3)).x - 100) < 1, "linear between the keys: x 100 at 0.3 s");
+  await page.click('.scrubline-kf[data-kf="position"][data-i="0"]', { button: "right" });
+  await page.click('.scrubline-ec__menu [data-mi="hold"]');
+  await until("hold", () => ov().keyframes.landscape["title:title-star"].position[0].ease === "hold");
+  assert.equal((await st(0.3)).x, 0, "a Hold key keeps its value until the next one");
+  assert.ok(await S(() => document.querySelector('.scrubline-kf[data-kf="position"][data-i="0"]').classList.contains("is-hold")), "the glyph shows the interpolation");
+  // the bar on the main timeline shows the keys; the bake plays them (the runtime's drivers, installed with the scene)
+  assert.ok(await S(() => document.querySelectorAll('.sl-tbar[data-key="title:title-star"] .scrubline-kfm').length >= 2), "clip keyframes on the timeline bar");
+  const read = bake();
+  const scene = read("compositions/01-title.html");
+  assert.ok(/ScrublineRuntime\.install\("title", \{[^<]*"keyframes": \{"title-star": \{[^<]*"opacity"/.test(scene), "the bake installs the keyframes");
+  // the layer moves on the timeline: its keys move with it
+  await page.click('.sl-tl__lbl[data-key="title:title-star"]');
+  await page.fill('[data-num="t-start"]', "0.5"); await page.press('[data-num="t-start"]', "Enter");
+  await until("keys follow the layer", () => ov().keyframes.landscape["title:title-star"].opacity[0].t >= 0.49);
+  op = ov().keyframes.landscape["title:title-star"].opacity; assert.ok(Math.abs(op[0].t - 0.5) < 1e-3, "keys moved with the layer: " + JSON.stringify(op));
+  // reset a property: back to the scene's own animation; undo brings it back
+  await page.waitForTimeout(700);                                            // edits closer than 0.6 s are one undo step
+  await page.click('[data-ec-reset="opacity"]');
+  await until("opacity reset", () => !ov().keyframes?.landscape?.["title:title-star"]?.opacity);
+  await page.waitForTimeout(700); await S(() => document.activeElement && document.activeElement.blur()); await page.keyboard.press("Control+z");
+  await until("undo", () => !!ov().keyframes?.landscape?.["title:title-star"]?.opacity);
+  console.log("keyframes: the scene's own keys per property ✓ · drag (frame snap), only that property overridden ✓ · stopwatch, value → key, Hold ✓ · bar keys, bake ✓ · keys follow the layer ✓ · reset, undo ✓");
+  }
   assert.deepEqual(errors, []);
   console.log("OK");
 } finally {
