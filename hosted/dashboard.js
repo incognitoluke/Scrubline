@@ -299,14 +299,18 @@
     const sniff = (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? "image/jpeg" : b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 ? "image/png"
       : b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 ? "image/gif" : b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50 ? "image/webp"
       : String.fromCharCode(...b.slice(4, 12)) === "ftypavif" ? "image/avif" : /<svg[\s>]/i.test(new TextDecoder().decode(b.slice(0, 2048))) ? "image/svg+xml" : null;
+    // A source pinned by blob sha never changes; one named by a branch (a session's own round, or HEAD) is the branch's
+    // latest frame, so it's read again (revalidated, not from the browser cache) once it's a minute old.
+    const REF_TTL = 60 * 1000;
     async function thumbURL(k) {
       const t = thumbs.get(k); if (!t) return null;
-      if (t.url !== undefined) return t.url;
+      if (t.url !== undefined && (t.src.sha || Date.now() - t.at < REF_TTL)) return t.url;
+      t.at = Date.now();
       t.url = (async () => {
         const s = t.src; let r = null;
-        if (!s.private) r = await fetch(`${K.RAW}/${enc(s.full)}/${enc(s.ref)}/${enc(s.path)}`, { cache: "force-cache", credentials: "omit", referrerPolicy: "no-referrer" }).catch(() => null);   // public: raw, no API budget
+        if (!s.private) r = await fetch(`${K.RAW}/${enc(s.full)}/${enc(s.ref)}/${enc(s.path)}`, { cache: s.sha ? "force-cache" : "no-cache", credentials: "omit", referrerPolicy: "no-referrer" }).catch(() => null);   // public: raw, no API budget
         if ((!r || !r.ok) && s.sha) r = await gh(`${R(s.full)}/git/blobs/${s.sha}`, { accept: "application/vnd.github.raw" }).catch(() => null);
-        else if ((!r || !r.ok) && s.private === true) r = await gh(`${R(s.full)}/contents/${enc(s.path)}?ref=${encodeURIComponent(s.ref)}`, { accept: "application/vnd.github.raw" }).catch(() => null);
+        else if ((!r || !r.ok) && s.private !== false) r = await gh(`${R(s.full)}/contents/${enc(s.path)}${s.ref === "HEAD" ? "" : "?ref=" + encodeURIComponent(s.ref)}`, { accept: "application/vnd.github.raw" }).catch(() => null);   // private, or not known yet
         if (!r || !r.ok) return null;
         const b = new Uint8Array(await r.arrayBuffer()), type = b.length > 12 && b.length <= 2e6 ? sniff(b) : null;
         return type ? { url: URL.createObjectURL(new Blob([b], { type })), asset: !!s.asset } : null;
@@ -318,6 +322,7 @@
         let got = null; for (const k of el.dataset.thumb.split(" ")) { got = await thumbURL(k); if (got) break; }
         if (!got || !el.isConnected || el.classList.contains("is-img")) continue;
         const img = document.createElement("img"); img.src = got.url; img.alt = ""; img.decoding = "async";
+        img.addEventListener("error", () => { el.classList.remove("is-img", "is-asset"); el.replaceChildren(); }, { once: true });
         el.replaceChildren(img); el.classList.add("is-img"); el.classList.toggle("is-asset", got.asset);
       }
     }
@@ -329,8 +334,10 @@
     /** A recent session's thumbnail: its own branch's frame (raw for public repos; one call for a private one we know of), then the main version's. */
     function recentThumb(x) {
       const p = knownProject(x.repo, x.project || ""), dir = x.project && x.project !== "." ? x.project + "/" : "";
-      const own = x.branch && /^[\w./-]{1,200}$/.test(x.branch) ? { full: x.repo, ref: x.branch, path: dir + ".scrubline/thumb.jpg", private: p && p.thumb ? p.thumb.private : undefined } : null;
-      return thumb(p, own);
+      const ri = cache.get("repo." + x.repo), priv = ri ? ri.private : p && p.thumb ? p.thumb.private : undefined;   // undefined: not read yet (raw, then the API)
+      const at = (ref) => ({ full: x.repo, ref, path: dir + ".scrubline/thumb.jpg", private: priv });
+      const own = x.branch && /^[\w./-]{1,200}$/.test(x.branch) ? at(x.branch) : null;
+      return thumb(p, own, p ? null : at("HEAD"));                           // the round's latest frame, then the main version's
     }
     function knownProject(repo, dir) {
       try {
@@ -434,8 +441,9 @@
                 return `<li data-name="${esc(r.full.toLowerCase())}"><a href="${esc(hash(r.full))}"><b>${esc(r.full.split("/")[1])}</b>${r.private ? lockChip : ""}
                   <span class="t-caption c-3">${f && f.list ? "No video in the main version" : f && f.error ? "Couldn’t look inside" : !f && todo.includes(r) ? "Looking…" : r.pushed ? "Updated " + esc(ago(r.pushed)) : ""}</span>${I("right")}</a></li>`; }).join("")}</ul></div>`).join("")}</section>` : ""}
             <div id="d-noresults" hidden></div>
-            <div class="d-footer"><p class="t-body-s c-2">Don’t see a repository? ${data.via === "app" ? "GitHub asks which ones Scrubline may use, and you can change that any time." : "Your token decides which repositories Scrubline can see."}</p>
-              ${K.appInstallURL && data.via === "app" ? `<a class="sl-btn sl-btn--sm" href="#install">Add repositories</a>` : ""}<button class="sl-btn sl-btn--sm sl-btn--quiet d-openname" type="button">Open by name…</button>${openOther}</div>
+            <aside class="d-footer" aria-labelledby="d-footer-h"><div class="d-footer__text"><h2 class="d-footer__title" id="d-footer-h">Don’t see a repository?</h2>
+              <p class="t-body-s c-2">${data.via === "app" ? "GitHub asks which ones Scrubline may use, and you can change that any time." : "Your token decides which repositories Scrubline can see."}</p></div>
+              ${K.appInstallURL && data.via === "app" ? `<a class="sl-btn sl-btn--primary" href="#install">${I("plus")}Add repositories</a>` : ext(TOKEN_NEW, "Token settings", "sl-btn")}</aside>
           </section>`;
         $("d-body").innerHTML = body;
         $("d-sub").textContent = recentN ? "Pick up where you left off, or choose a video below." : nVideos ? "Choose a video to review." : "Open a repository to find its videos.";
