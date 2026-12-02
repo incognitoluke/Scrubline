@@ -161,7 +161,7 @@
     function install() {
       if (!K.appInstallURL) { location.replace("#"); return; }
       html(authPage("install", `
-        <div class="d-auth__head"><img class="d-auth__logo" src="/favicon.svg" alt="" width="48" height="48"><h1 id="auth-h" class="t-display-l d-auth__h--s">Choose which repositories Scrubline can open.</h1>
+        <div class="d-auth__head"><div class="d-auth__title"><img class="d-auth__logo" src="/favicon.svg" alt="" width="56" height="56"><h1 id="auth-h" class="t-display-l d-auth__h--s">Choose which repositories Scrubline can open.</h1></div>
           <p class="t-body-s c-2">GitHub shows a list. Pick the ones that hold your videos, and you’ll come straight back here. About 30 seconds.</p></div>
         <ol class="d-numbered">
           <li><span class="t-mono c-3">01</span><span class="t-body-s">Choose <b>Only select repositories</b> and tick the ones with your videos.</span></li>

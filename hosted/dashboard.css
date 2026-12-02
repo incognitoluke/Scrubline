@@ -203,7 +203,8 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
   .d-cancant { grid-template-columns: 1fr; }
 }
 .d-auth__head { display: grid; gap: 10px; }
-.d-auth__logo { display: block; width: 48px; height: 48px; margin-bottom: 6px; }
+.d-auth__title { display: flex; align-items: center; gap: 16px; }
+.d-auth__logo { display: block; flex: none; width: 56px; height: 56px; }
 .d-more { border-top: 1px solid var(--sl-line-hair); padding-top: 14px; }
 .d-more__body { display: grid; gap: 10px; margin-top: 14px; }
 .d-more__body b { color: var(--sl-text-primary); font-weight: 600; }
