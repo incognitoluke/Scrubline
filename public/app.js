@@ -1945,7 +1945,9 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   }
   function wireEC(box, ly) {
     const grid = box.querySelector(".scrubline-ec__grid"), track = box.querySelector("[data-ec-track]");
-    const W = () => ecWindow(ly, kfTracks(ly)), tOf = (cx) => { const r = track.getBoundingClientRect(), w = W(); return w.a + clamp((cx - r.left) / r.width, 0, 1) * (w.b - w.a); };
+    // the panel re-renders on every seek, so `track` may be detached by the time a drag moves: measure the live one
+    const liveTrack = () => { const t = $("scrubline-ec")?.querySelector("[data-ec-track]"); return t && t.isConnected ? t : track; };
+    const W = () => ecWindow(ly, kfTracks(ly)), tOf = (cx, r = liveTrack().getBoundingClientRect(), w = W()) => w.a + (r.width > 0 ? clamp((cx - r.left) / r.width, 0, 1) : 0) * (w.b - w.a);
     box.querySelectorAll("[data-ec-grp]").forEach((b) => b.addEventListener("click", () => { const g = b.dataset.ecGrp; (S.ecOpen ||= {})[g] = b.getAttribute("aria-expanded") !== "true"; renderEC(); }));
     box.querySelectorAll("[data-ec-graph]").forEach((b) => b.addEventListener("click", () => { S.ecGraph = S.ecGraph === b.dataset.ecGraph ? null : b.dataset.ecGraph; renderEC(); }));
     box.querySelectorAll("[data-ec-row]").forEach((r) => r.addEventListener("pointerdown", () => { if (S.ecProp !== r.dataset.ecRow) { S.ecProp = r.dataset.ecRow; box.querySelectorAll("[data-ec-row],[data-ec-lane]").forEach((x) => x.classList.toggle("is-on", (x.dataset.ecRow || x.dataset.ecLane) === S.ecProp)); } }));
@@ -1959,7 +1961,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     // the playhead: click or drag on the ruler or an empty part of the track
     const scrubFrom = (e) => {
       if (e.button !== 0) return; e.preventDefault(); if (S.playing) pause();
-      const m0 = (ecMount(ly) || {}).start || 0, go = (ev) => seek(m0 + tOf(ev.clientX));
+      // the ruler's span and the time window are fixed for the whole drag (a zoomed window would otherwise follow the playhead)
+      const m0 = (ecMount(ly) || {}).start || 0, r0 = track.getBoundingClientRect(), w0 = W(), go = (ev) => seek(m0 + tOf(ev.clientX, r0, w0));
       go(e); const mv = (ev) => go(ev), up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); };
       addEventListener("pointermove", mv); addEventListener("pointerup", up);
     };
@@ -2010,20 +2013,21 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     // the value graph: drag a key up or down to change its value, a bezier handle to shape its ease
     box.querySelectorAll("[data-ec-graphlane]").forEach((gl) => {
       const p = gl.dataset.ecGraphlane, d = EC_P[p], lo = +gl.dataset.lo, hi = +gl.dataset.hi, H = gl.clientHeight || 96;
-      const vOf = (cy) => { const r = gl.getBoundingClientRect(); return (hi - (clamp(cy - r.top, 0, H) / H) * (hi - lo)) / (d.k || 1); };
+      // measured once per drag: every edit re-renders the panel, which detaches `gl`
+      const vOf = (cy, r) => (hi - (clamp(cy - r.top, 0, H) / H) * (hi - lo)) / (d.k || 1);
       gl.querySelectorAll("[data-gk]").forEach((dot) => dot.addEventListener("pointerdown", (e) => {
         if (!S.canEdit || e.button !== 0) return; e.preventDefault(); e.stopPropagation();
-        const i = +dot.dataset.gk, ax = dot.dataset.ax === "" ? null : +dot.dataset.ax;
-        const mv = (ev) => { const keys = ecKeys(ly, p); if (!keys[i]) return; let v = vOf(ev.clientY); if (d.min != null) v = Math.max(d.min / (d.k || 1), v); if (d.max != null) v = Math.min(d.max / (d.k || 1), v); if (ax == null) keys[i].v = v; else keys[i].v[ax] = v; kfWrite(ly.key, p, keys, { save: false }); };
+        const i = +dot.dataset.gk, ax = dot.dataset.ax === "" ? null : +dot.dataset.ax, r0 = gl.getBoundingClientRect();
+        const mv = (ev) => { const keys = ecKeys(ly, p); if (!keys[i]) return; let v = vOf(ev.clientY, r0); if (d.min != null) v = Math.max(d.min / (d.k || 1), v); if (d.max != null) v = Math.min(d.max / (d.k || 1), v); if (ax == null) keys[i].v = v; else keys[i].v[ax] = v; kfWrite(ly.key, p, keys, { save: false }); };
         const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); saveOverrides(); };
         addEventListener("pointermove", mv); addEventListener("pointerup", up);
       }));
       gl.querySelectorAll("[data-gh]").forEach((hd) => hd.addEventListener("pointerdown", (e) => {
         if (!S.canEdit || e.button !== 0) return; e.preventDefault(); e.stopPropagation();
-        const i = +hd.dataset.gh, hn = +hd.dataset.hn, ax = hd.dataset.ax === "" ? null : +hd.dataset.ax;
+        const i = +hd.dataset.gh, hn = +hd.dataset.hn, ax = hd.dataset.ax === "" ? null : +hd.dataset.ax, r = gl.getBoundingClientRect(), w = W();
         const mv = (ev) => {
           const keys = ecKeys(ly, p), k = keys[i], n = keys[i + 1]; if (!k || !n || !Array.isArray(k.ease)) return;
-          const r = gl.getBoundingClientRect(), w = W(), t = w.a + clamp((ev.clientX - r.left) / r.width, 0, 1) * (w.b - w.a), v = vOf(ev.clientY) * (d.k || 1);
+          const t = w.a + clamp((ev.clientX - r.left) / r.width, 0, 1) * (w.b - w.a), v = vOf(ev.clientY, r) * (d.k || 1);
           const v0 = (ax == null ? +k.v : +k.v[ax]) * (d.k || 1), v1 = (ax == null ? +n.v : +n.v[ax]) * (d.k || 1);
           const u = clamp((t - k.t) / (n.t - k.t), 0, 1), y = Math.abs(v1 - v0) > 1e-9 ? clamp((v - v0) / (v1 - v0), -2, 3) : 0, e2 = k.ease.slice();
           if (hn === 1) { e2[0] = +u.toFixed(3); e2[1] = +y.toFixed(3); } else { e2[2] = +u.toFixed(3); e2[3] = +y.toFixed(3); }

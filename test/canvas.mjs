@@ -247,6 +247,15 @@ try {
   const kfs = await S(() => [...document.querySelectorAll(".scrubline-kf[data-kf]")].map((k) => k.dataset.kf + k.dataset.i).sort());
   assert.deepEqual(kfs, ["opacity0", "opacity1", "rotation0", "rotation1", "scale0", "scale1"], "the scene's own keys, two per animated property: " + kfs);
   assert.ok(await S(() => document.querySelector('.scrubline-kf[data-kf="opacity"]').classList.contains("is-src")), "keys from the scene are marked as such");
+  // scrub the panel's playhead: the panel re-renders on every seek, and the drag must keep following the mouse (not jump to the end)
+  {
+    const rb = await page.locator("[data-ec-ruler]").boundingBox(), T = await S(() => { const t = [...document.querySelectorAll(".scrubline-ec__tick")].map((x) => [parseFloat(x.style.left), +x.textContent]); return { p0: t[0], p1: t[t.length - 1] }; });
+    const xAt = (t) => rb.x + rb.width * (T.p0[0] + (t - T.p0[1]) * (T.p1[0] - T.p0[0]) / (T.p1[1] - T.p0[1])) / 100, y = rb.y + rb.height / 2;
+    await page.mouse.move(xAt(0.1), y); await page.mouse.down(); await page.mouse.move(xAt(0.5), y, { steps: 6 });
+    const mid = await S(() => window.scrubline.state.cur); await page.mouse.move(xAt(0.2), y, { steps: 6 }); const back = await S(() => window.scrubline.state.cur); await page.mouse.up();
+    assert.ok(Math.abs(mid - 0.5) < 0.06 && Math.abs(back - 0.2) < 0.06, `the panel's playhead follows the drag (at 0.5 s: ${mid}, back at 0.2 s: ${back})`);
+    await page.mouse.click(xAt(0.3), y); await page.waitForTimeout(250);                   // let the panel redraw at the new time
+  }
   // drag the opacity end key from 0.6 s to about 0.3 s (snaps to frames)
   const kb = await page.locator('.scrubline-kf[data-kf="opacity"][data-i="1"]').boundingBox(), lane = await page.locator('[data-ec-lane="opacity"]').boundingBox();
   const W = await S(() => { const t = [...document.querySelectorAll(".scrubline-ec__tick")].map((x) => [parseFloat(x.style.left), +x.textContent]); return { p0: t[0], p1: t[t.length - 1] }; });
@@ -287,7 +296,14 @@ try {
   await until("opacity reset", () => !ov().keyframes?.landscape?.["title:title-star"]?.opacity);
   await page.waitForTimeout(700); await S(() => document.activeElement && document.activeElement.blur()); await page.keyboard.press("Control+z");
   await until("undo", () => !!ov().keyframes?.landscape?.["title:title-star"]?.opacity);
-  console.log("keyframes: the scene's own keys per property ✓ · drag (frame snap), only that property overridden ✓ · stopwatch, value → key, Hold ✓ · bar keys, bake ✓ · keys follow the layer ✓ · reset, undo ✓");
+  // the value graph: dragging a point up raises its value, all through the drag (each move re-renders the panel)
+  await page.click('[data-ec-graph="scale"]');
+  await until("scale graph", () => S(() => !!document.querySelector('[data-ec-graphlane="scale"] [data-gk="1"]')));
+  const gd = await page.locator('[data-ec-graphlane="scale"] [data-gk="1"]').boundingBox();
+  await page.mouse.move(gd.x + gd.width / 2, gd.y + gd.height / 2); await page.mouse.down(); await page.mouse.move(gd.x + gd.width / 2, gd.y + gd.height / 2 - 15, { steps: 6 }); await page.mouse.up();
+  await until("scale keys saved", () => ov().keyframes?.landscape?.["title:title-star"]?.scale);
+  const sc = ov().keyframes.landscape["title:title-star"].scale; assert.ok(sc[1].v > 1.02, "dragging the graph point up raised the value: " + JSON.stringify(sc));
+  console.log("keyframes: the scene's own keys per property ✓ · drag (frame snap), only that property overridden ✓ · stopwatch, value → key, Hold ✓ · bar keys, bake ✓ · keys follow the layer ✓ · reset, undo ✓ · playhead scrub, graph drag ✓");
   }
   assert.deepEqual(errors, []);
   console.log("OK");
