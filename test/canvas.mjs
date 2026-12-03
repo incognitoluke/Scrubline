@@ -29,6 +29,7 @@ const patch = (rel, from, to) => { const f = path.join(proj, rel), t = fs.readFi
 patch("compositions/03-outro.html", `window.__timelines = window.__timelines || {};`, `tl.to(["#outro-word", "#outro-url"], { opacity: 0, duration: 0.4, ease: "none" }, 2.6);
       window.__timelines = window.__timelines || {};`);
 patch("compositions/01-title.html", `window.__timelines = window.__timelines || {};`, `tl.fromTo("#title-eb", { fontSize: 30 }, { fontSize: 32, duration: 0.3 }, 0.3);
+      tl.set(".clip", { rotation: 12 }, 0);                                      // a class-selector tween: it finds the studio's inserts (none in the file)
       window.__timelines = window.__timelines || {};`);
 addVertical(proj);
 const writeOv = (o) => fs.writeFileSync(path.join(proj, "overrides.json"), JSON.stringify({ text: {}, styles: {}, tokens: {}, timing: {}, ...o }, null, 2));
@@ -304,6 +305,64 @@ try {
   await until("scale keys saved", () => ov().keyframes?.landscape?.["title:title-star"]?.scale);
   const sc = ov().keyframes.landscape["title:title-star"].scale; assert.ok(sc[1].v > 1.02, "dragging the graph point up raised the value: " + JSON.stringify(sc));
   console.log("keyframes: the scene's own keys per property ✓ · drag (frame snap), only that property overridden ✓ · stopwatch, value → key, Hold ✓ · bar keys, bake ✓ · keys follow the layer ✓ · reset, undo ✓ · playhead scrub, graph drag ✓");
+  }
+  // ---------------------------------------------------------------- inserts and requests to Claude (docs/studio-editor/07-structural-edits.md)
+  {
+  writeOv({}); await page.waitForTimeout(400); await open("?t=1.0");
+  // an image from Assets dropped on the picture: an inserts entry, and the element in the scene before its script ran (the
+  // fixture's tween on ".clip" turns it, so the script saw it)
+  const fr = await page.locator("#scrubline-frame").boundingBox(), kk = await S(() => window.scrubline.state.k);
+  await page.dragAndDrop('[data-asset="assets/icons/star.svg"]', "#scrubline-frame", { targetPosition: { x: 400 * kk, y: 300 * kk } });
+  await until("image insert saved", () => ov().inserts?.landscape?.["title:ins-1"]);
+  let ins = ov().inserts.landscape["title:ins-1"];
+  assert.equal(ins.kind, "image"); assert.equal(ins.src, "assets/icons/star.svg"); assert.ok(Math.abs(ins.at - 1) < 0.05 && ins.dur > 0, "from the playhead: " + JSON.stringify(ins));
+  assert.ok(Math.abs(ins.box.x + ins.box.w / 2 - 400) < 5 && Math.abs(ins.box.y + ins.box.h / 2 - 300) < 5, "centred where it was dropped: " + JSON.stringify(ins.box));
+  await until("inserted element", () => S(() => !!document.querySelector('#m-title [data-composition-id="title"] > img#ins-1[data-scrubline-insert="image"]')));
+  assert.ok(Math.abs(await S(() => gsap.getProperty(document.getElementById("ins-1"), "rotation")) - 12) < 0.01, "a class-selector tween in the scene's script animates the insert");
+  await until("an insert is a layer", () => S(() => window.scrubline.state.layers.some((g) => g.layers.some((l) => l.key === "title:ins-1"))));
+  assert.ok(await S(() => !!document.querySelector('.sl-tbar[data-key="title:ins-1"]')), "its bar on the timeline");
+  // a normal layer from then on: drag it in the picture → a layout edit keyed on it
+  await drag(await center("ins-1"), 60 * kk, 0);
+  await until("insert moved", () => Math.abs((ov().transform?.landscape?.["title:ins-1"]?.x || 0) - 60) < 3);
+  // the Text tool: T, click in the picture, type in place
+  await page.mouse.click(fr.x + 10, fr.y + fr.height - 10); await page.keyboard.press("t");
+  assert.ok(await S(() => document.getElementById("scrubline-frame").classList.contains("is-texting")), "T arms the text tool");
+  await page.mouse.click(fr.x + 900 * kk, fr.y + 800 * kk);
+  await until("text insert in place", () => S(() => document.querySelector("#ins-2[contenteditable]")));
+  await page.keyboard.type("Out now"); await page.keyboard.press("Enter");
+  await until("text insert saved", () => ov().inserts?.landscape?.["title:ins-2"]?.text === "Out now");
+  ins = ov().inserts.landscape["title:ins-2"];
+  assert.equal(ins.kind, "text"); assert.ok(ins.style && ins.style.fontSize && ins.style.color, "the project's font and a brand colour: " + JSON.stringify(ins.style));
+  await until("text element", () => S(() => document.getElementById("ins-2")?.textContent === "Out now" && !document.getElementById("ins-2").hasAttribute("contenteditable")));
+  // the bake writes both into the baked scene, before its script, with the same markup
+  let read = bake(); let scene = read("compositions/01-title.html");
+  assert.ok(/<img id="ins-1" class="clip" data-scrubline-insert="image" data-start="[\d.]+" data-duration="[\d.]+" style="position: absolute; left: [\d.]+px; top: [\d.]+px; width: [\d.]+px; height: [\d.]+px" src="assets\/icons\/star\.svg" alt="">/.test(scene), "the bake writes the image");
+  assert.ok(/<div id="ins-2"[^>]*>Out now<\/div>/.test(scene) && scene.indexOf('id="ins-2"') < scene.indexOf("<script>"), "the bake writes the text, before the script");
+  assert.equal(fs.readFileSync(path.join(proj, "compositions/01-title.html"), "utf8").includes("ins-1"), false, "the scene file in the project is untouched");
+  const attrsIn = await S(() => { const e = document.getElementById("ins-1"); return ["id", "class", "data-scrubline-insert", "data-start", "data-duration", "src"].map((a) => `${a}="${e.getAttribute(a)}"`); });
+  assert.ok(attrsIn.every((a) => scene.includes(a)), "the studio and the bake build the same element: " + attrsIn.join(" "));
+  // the server refuses a file outside the project, and a malformed request
+  const put = (o) => S((o) => fetch("/api/overrides", { method: "PUT", body: JSON.stringify(o) }).then((r) => r.status), o);
+  assert.equal(await put({ ...ov(), inserts: { landscape: { "title:ins-9": { kind: "image", src: "../secret.png" } } } }), 400, "an insert's src must be inside the project");
+  assert.equal(await S(() => fetch("/api/comments", { method: "POST", body: JSON.stringify({ t: 1, format: "landscape", text: "x", request: { type: "rm -rf" } }) }).then((r) => r.status)), 400, "a request must have a known type");
+  // Remove takes it out, with its layout edit; the scene is mounted again
+  await page.click('.sl-tl__lbl[data-key="title:ins-1"]'); await page.click("[data-ins-remove]");
+  await until("insert removed", () => !ov().inserts?.landscape?.["title:ins-1"] && !ov().transform?.landscape?.["title:ins-1"]);
+  await until("element gone", () => S(() => !document.getElementById("ins-1")));
+  console.log("inserts: an image dropped on the picture → inserts entry ✓ · in the scene before its script (class tween) ✓ · a layer, movable ✓ · Text tool, typed in place ✓ · baked, same markup, repo untouched ✓ · server checks ✓ · Remove ✓");
+  // a typed request: the scene's Ask Claude → the composer with new-scene, its fields filled; a ghost on the timeline
+  await page.click('.sl-scene[data-cid="features"]'); await page.click("[data-ask-scene]");
+  await until("composer with a request", () => S(() => document.getElementById("scrubline-req-type")?.value === "new-scene"));
+  assert.equal(await S(() => document.querySelector('[data-req="after"]').value), "features");
+  await page.fill('[data-req="purpose"]', "A short why"); await page.fill("#scrubline-compose-text", "A short 'why' scene before the outro");
+  await page.click("#scrubline-compose-send");
+  const cm = path.join(proj, ".scrubline", "comments.json");
+  await until("request saved", () => fs.existsSync(cm) && JSON.parse(fs.readFileSync(cm, "utf8")).some((c) => c.request));
+  const rq = JSON.parse(fs.readFileSync(cm, "utf8")).find((c) => c.request).request;
+  assert.deepEqual(rq, { type: "new-scene", after: "features", length: 3, purpose: "A short why" });
+  await until("ghost scene", () => S(() => !!document.querySelector(".scrubline-reqghost")));
+  assert.match(await S(() => document.querySelector(".scrubline-reqghost").textContent), /New scene · Waiting for Claude/);
+  console.log("requests: Ask Claude on a scene → new-scene with its fields ✓ · saved on the comment ✓ · a ghost scene on the timeline ✓");
   }
   assert.deepEqual(errors, []);
   console.log("OK");

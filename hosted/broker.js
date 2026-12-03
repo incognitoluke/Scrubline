@@ -396,6 +396,9 @@
       }
       if (Object.keys(fo).length) out.keyframes = fo;
     }
+    if (v.inserts != null) {                                             // inserted layers: { <format>: { "scene:ins-<n>": { kind, src, text, … } } }, files inside the project only
+      try { const ins = M().cleanInserts(v.inserts); if (Object.keys(ins).length) out.inserts = ins; } catch (e) { throw err(e.message, 400); }
+    }
     for (const k of ["duration", "audio"]) if (!Object.keys(out[k]).length) delete out[k];          // newer buckets: only when used
     return out;
   }
@@ -592,6 +595,7 @@
       const c = { id: rid(), t: num(v.t, "time", 0, 1e5), format: str(v.format, 60, "format"), scene: v.scene == null ? null : str(v.scene, 120, "scene"),
                   x: sound && v.x == null ? null : num(v.x, "x"), y: sound && v.y == null ? null : num(v.y, "y"), target, text: str(v.text, 4000, "comment"),
                   author: G.login || "you", status: "open", created: new Date().toISOString(), replies: [] };
+      if (v.request != null) { const r = M().cleanRequest(v.request); if (!r) throw err("Bad request to Claude.", 400); c.request = r; }   // a typed request (new scene, captions, …)
       return writeData("comments", (list) => { const n = { ...c, n: M().nextN(list) }; return { value: [...list, n], result: n }; }, `Scrubline: comment at ${c.t.toFixed(2)}s`);
     },
     "comment.update": async (v) => {

@@ -171,6 +171,19 @@ try {
   assert.ok(!(ov.duration && "features:feat-card-bolt" in ov.duration) && !ov.audio, "cleared");
   assert.ok(!ov.duration || Object.keys(ov.duration).length, "an emptied duration bucket isn't written");   // (the sample may carry length edits of its own)
   console.log("overrides: length and audio edits round-trip ✓");
+  // inserts (07 §2): set, read, refused outside the project, cleared
+  await call("scrubline_set_override", { kind: "insert", format: "landscape", key: "title:ins-1", value: JSON.stringify({ kind: "text", text: "Out now", at: 0.5, dur: 1, box: { x: 100, y: 200 } }) });
+  assert.deepEqual(json(await call("scrubline_overrides")).inserts, { landscape: { "title:ins-1": { kind: "text", text: "Out now", at: 0.5, dur: 1, box: { x: 100, y: 200 } } } });
+  const bad = await client.callTool({ name: "scrubline_set_override", arguments: { kind: "insert", format: "landscape", key: "title:ins-2", value: JSON.stringify({ kind: "image", src: "../../etc/passwd" }) } });
+  assert.ok(bad.isError && /inside the project/.test(bad.content[0].text), "an insert's file must be in the project");
+  await call("scrubline_set_override", { kind: "insert", format: "landscape", key: "title:ins-1" });
+  assert.ok(!json(await call("scrubline_overrides")).inserts, "insert cleared");
+  // a typed request from the studio's Ask Claude reaches scrubline_comments with its fields
+  const reqC = await (await fetch(origin + "/api/comments", { method: "POST", headers: { Cookie: ck, "Content-Type": "application/json" }, body: JSON.stringify({ t: 4.2, format: "landscape", scene: "features", x: null, y: null, text: "A short 'why' scene before the outro", request: { type: "new-scene", after: "features", length: 3 } }) })).json();
+  const withReq = JSON.parse((await call("scrubline_comments")).content[0].text).find((c) => c.id === reqC.id);
+  assert.deepEqual(withReq.request, { type: "new-scene", after: "features", length: 3 }, "the request reaches scrubline_comments");
+  await call("scrubline_reply", { id: reqC.id, reply: "Smoke: noted.", resolve: true });
+  console.log("inserts: set, read, refused outside the project, cleared ✓ · a new-scene request reaches scrubline_comments with its fields ✓");
 
   // an edit shows up as uncommitted, then as a commit on the branch
   const scene = path.join(repo, "video", proj.formats[0].scenes[0].file);

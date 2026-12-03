@@ -258,6 +258,16 @@ try {
   assert.match((await rpc({ id: 9005, op: "read", args: { kind: "../../package.json" } })).error, /Bad kind/);
   assert.match((await rpc({ id: 9006, op: "comment.add", args: { t: 1, format: "landscape", x: 0, y: 0, text: "" } })).error, /Bad comment/);
   assert.match((await rpc({ id: 9007, op: "overrides.put", args: { value: { text: { a: { evil: 1 } } } } })).error, /Bad/);
+  // inserts (07 §2): a file outside the project, markup, or an unknown field never reaches the branch; a typed request needs a known type
+  for (const [i, ins] of [{ kind: "image", src: "../../secret.png" }, { kind: "image", src: "https://evil.example/x.png" }, { kind: "text", text: "x", html: "<script>" }, { kind: "text", style: { color: "red; background: url(x)" } }].entries())
+    assert.match((await rpc({ id: 9010 + i, op: "overrides.put", args: { value: { inserts: { landscape: { "title:ins-1": ins } } } } })).error, /Bad insert/, JSON.stringify(ins));
+  assert.match((await rpc({ id: 9015, op: "comment.add", args: { t: 1, format: "landscape", x: 0, y: 0, text: "x", request: { type: "exec" } } })).error, /Bad request/);
+  { // two people's inserts merge key by key (the broker's held edits and the git driver share merge-core); the same id both ways is a conflict, never lost
+    const { mergeOverrides } = await import("../src/merge-core.js"), A = { inserts: { landscape: { "title:ins-1": { kind: "text", text: "A" } } } };
+    const r = mergeOverrides({}, A, { inserts: { landscape: { "title:ins-2": { kind: "image", src: "assets/icons/star.svg" } } } });
+    assert.deepEqual(Object.keys(r.merged.inserts.landscape).sort(), ["title:ins-1", "title:ins-2"]); assert.equal(r.conflicts.length, 0);
+    assert.equal(mergeOverrides({}, A, { inserts: { landscape: { "title:ins-1": { kind: "text", text: "B" } } } }).conflicts[0]?.bucket, "inserts");
+  }
   const hello = (await rpc({ id: 9008, op: "hello" })).result;
   assert.equal(hello.branch, BRANCH); assert.ok(!JSON.stringify(hello).includes(tok), "hello carries no token");
   // a message that isn't from the scenes frame is ignored (here: the broker page posting to itself)

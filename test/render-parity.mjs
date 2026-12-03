@@ -53,6 +53,10 @@ export const EDITS = {
     },
     "outro:outro-url": { color: [{ t: 0.4, v: "#F4EDE0", ease: "linear" }, { t: 1.6, v: "#E09378" }] },   // a colour change
   } },
+  inserts: { landscape: {                                                     // layers added in the studio (07 §2): in the scene before its script
+    "features:ins-1": { kind: "image", src: "assets/icons/star.svg", at: 0.4, dur: 3, box: { x: 1500, y: 80, w: 240, h: 240 }, z: "top" },
+    "outro:ins-2": { kind: "text", text: "Out now", style: { fontSize: "72px", fontWeight: "700", color: "#F4EDE0" }, at: 0.3, dur: 2.5, box: { x: 120, y: 120, w: 700 } },
+  } },
   scenes: { landscape: {
     "features": { duration: 4.2 },                                              // shorter: the outro moves up to 6.6 s
     "outro": { duration: 3.8, holdExit: true },                                 // longer, its exit (added below) at the new end
@@ -122,6 +126,13 @@ try {
   }
   for (const [sc, c] of Object.entries(changedIn)) assert.ok(c > 0.2, `the edits didn't change the render of ${sc}`);
   console.log(`parity: studio and render match with edits (worst extra difference ${worst.toFixed(2)} ≤ ${TOL}) ✓`);
+  // the inserts are in the render where the studio draws them (an image in Features, a text in the outro)
+  const region = (buf, x0, y0, x1, y1) => { let s = 0, n = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = (y * 1920 + x) * 3; s += buf[i] + buf[i + 1] + buf[i + 2]; n++; } return s / n / 3; };
+  for (const [t, box, what] of [[3.0, [1520, 100, 1720, 300], "image insert"], [7.6, [120, 120, 520, 210], "text insert"]]) {
+    const r = region(r1[t], ...box), b = region(r0[t], ...box), st = region(s1[t], ...box);
+    console.log(`${what} at ${t} s: render ${r.toFixed(1)} (without it ${b.toFixed(1)}), studio ${st.toFixed(1)}`);
+    assert.ok(Math.abs(r - b) > 4, `the ${what} isn't in the render`); assert.ok(Math.abs(r - st) < 4, `the studio and the render draw the ${what} differently`);
+  }
   // the exit plays at the outro's new end in the render too: at 10.0 s (3.4 s in) the words are still there, at 10.3 s they're fading
   const word = (buf) => { let s = 0, n = 0; for (let y = 520; y < 640; y++) for (let x = 560; x < 1360; x++) { const i = (y * 1920 + x) * 3; s += buf[i] + buf[i + 1] + buf[i + 2]; n++; } return s / n / 3; };
   console.log(`exit in the render: word brightness ${word(r1[10.0]).toFixed(1)} at 10.0 s, ${word(r1[10.3]).toFixed(1)} at 10.3 s (studio ${word(s1[10.0]).toFixed(1)} / ${word(s1[10.3]).toFixed(1)})`);
