@@ -145,13 +145,13 @@ try {
   // "NORTHSTAR" (outro-word) enters 0.6–1.2 s and, in this copy, exits 2.6–3.0 s with the URL (one tween for both)
   const word = (t) => S((t) => { window.scrubline.seek(t); const el = document.getElementById("outro-word"), w = el.parentElement.hasAttribute("data-scrubline-wrap") ? +getComputedStyle(el.parentElement).opacity : 1; return +getComputedStyle(el).opacity * w; }, t);
   await S(() => window.scrubline.seek(8)); await page.click('#scrubline-tl-labels [data-key="outro:outro-word"]');
-  await until("timing row", () => S(() => !!document.querySelector('[data-num="t-start"]')));
+  await until("time section", () => S(() => !!document.querySelector('[data-num="c-start"]')));
   assert.equal(await S(() => document.querySelectorAll('.sl-tbar[data-key="outro:outro-word"] .scrubline-ph').length), 2, "entrance and exit shaded on the bar");
-  assert.ok(await S(() => !document.querySelector('[data-num="tr-in"], [data-num="tr-out"]') && !/Entrance \d/.test(document.getElementById("scrubline-insp").textContent)), "no On screen fields: the bar's ends and keyframes do that now");
+  assert.deepEqual(await S(() => ["c-start", "c-in", "c-out", "c-speed"].map((p) => +document.querySelector(`[data-num="${p}"]`).value)), [7.8, 7.8, 10.2, 100], "the Time section: Start, In / Out (film seconds), Speed");
   // an on-screen time saved earlier (or by Claude) still plays and is named in the inspector
   writeOv({ trim: { landscape: { "outro:outro-word": { in: 0.2, out: 2.2 } } } }); await open("?t=8&format=landscape");
   await page.click('#scrubline-tl-labels [data-key="outro:outro-word"]');
-  await until("trim note", () => S(() => /On screen from 0\.20 s until 2\.20 s/.test(document.getElementById("scrubline-insp").textContent)));
+  await until("trim note", () => S(() => /on screen 7\.40–9\.40 s/.test(document.getElementById("scrubline-insp").textContent) && +document.querySelector('[data-num="c-in"]').value === 7.4));
   assert.ok(await word(7.2 + 0.15) < 0.05 && await word(7.2 + 0.85) > 0.95, "the entrance starts at in (0.2 s)");
   assert.ok(await word(7.2 + 1.75) > 0.95 && await word(7.2 + 2.21) < 0.05, "the exit ends at out (2.2 s)");
   // an item with no exit: dragging the right end of its bar hides it from there
@@ -287,7 +287,7 @@ try {
   assert.ok(/ScrublineRuntime\.install\("title", \{[^<]*"keyframes": \{"title-star": \{[^<]*"opacity"/.test(scene), "the bake installs the keyframes");
   // the layer moves on the timeline: its keys move with it
   await page.click('.sl-tl__lbl[data-key="title:title-star"]');
-  await page.fill('[data-num="t-start"]', "0.5"); await page.press('[data-num="t-start"]', "Enter");
+  await page.fill('[data-num="c-start"]', "0.5"); await page.press('[data-num="c-start"]', "Enter");
   await until("keys follow the layer", () => ov().keyframes.landscape["title:title-star"].opacity[0].t >= 0.49);
   op = ov().keyframes.landscape["title:title-star"].opacity; assert.ok(Math.abs(op[0].t - 0.5) < 1e-3, "keys moved with the layer: " + JSON.stringify(op));
   // reset a property: back to the scene's own animation; undo brings it back
@@ -299,11 +299,63 @@ try {
   // the value graph: dragging a point up raises its value, all through the drag (each move re-renders the panel)
   await page.click('[data-ec-graph="scale"]');
   await until("scale graph", () => S(() => !!document.querySelector('[data-ec-graphlane="scale"] [data-gk="1"]')));
+  await page.locator('[data-ec-graphlane="scale"]').scrollIntoViewIfNeeded();   // the Time section sits above Effect Controls now
   const gd = await page.locator('[data-ec-graphlane="scale"] [data-gk="1"]').boundingBox();
   await page.mouse.move(gd.x + gd.width / 2, gd.y + gd.height / 2); await page.mouse.down(); await page.mouse.move(gd.x + gd.width / 2, gd.y + gd.height / 2 - 15, { steps: 6 }); await page.mouse.up();
   await until("scale keys saved", () => ov().keyframes?.landscape?.["title:title-star"]?.scale);
   const sc = ov().keyframes.landscape["title:title-star"].scale; assert.ok(sc[1].v > 1.02, "dragging the graph point up raised the value: " + JSON.stringify(sc));
   console.log("keyframes: the scene's own keys per property ✓ · drag (frame snap), only that property overridden ✓ · stopwatch, value → key, Hold ✓ · bar keys, bake ✓ · keys follow the layer ✓ · reset, undo ✓ · playhead scrub, graph drag ✓");
+  }
+
+  // ---------------------------------------------------------------- the clip (docs/studio-editor/01-edit-model.md): each gesture writes one store
+  // The star (0–0.6 s in the title, no exit, so its bar runs to the scene's end) with keys of its own: they follow Start and Speed, not In / Out.
+  {
+  const K0 = [{ t: 0.1, v: 0 }, { t: 0.5, v: 1 }], key = "title:title-star";
+  writeOv({ keyframes: { landscape: { [key]: { opacity: K0 } } } }); await open("?t=2&format=landscape");
+  const stores = () => { const o = ov(); return { timing: o.timing || {}, duration: o.duration || {}, trim: (o.trim || {}).landscape || {}, keys: (((o.keyframes || {}).landscape || {})[key] || {}).opacity }; };
+  const bar = () => S((k) => { const b = document.querySelector(`.sl-tbar[data-key="${k}"]`).getBoundingClientRect(); return { l: b.left, r: b.right, y: b.top + b.height / 2 }; }, key);
+  const pps = await S(() => { const s = window.scrubline.state; return document.querySelector(".sl-tlrow").getBoundingClientRect().width / (s.v1 - s.v0); });
+  // a click on a bar selects it and leaves the playhead alone
+  let B = await bar(); await page.mouse.click(B.l + 40, B.y); await page.waitForTimeout(200);
+  assert.deepEqual(await S(() => [window.scrubline.state.sel, +window.scrubline.state.cur.toFixed(2)]), [key, 2], "a click selects the bar without seeking");
+  // move (the middle): timing only; the keys move with it
+  B = await bar(); await page.keyboard.down("Alt"); await page.mouse.move(B.l + 40, B.y); await page.keyboard.up("Alt");
+  await drag({ x: B.l + 40, y: B.y }, pps * 0.3, 0, 6);
+  await until("moved", () => stores().timing[key] > 0);
+  let st = stores(), dt = st.timing[key];
+  assert.ok(!Object.keys(st.duration).length && !Object.keys(st.trim).length, "a move writes only timing: " + JSON.stringify(st));
+  assert.ok(Math.abs(st.keys[0].t - (0.1 + dt)) < 2e-3 && Math.abs(st.keys[1].t - (0.5 + dt)) < 2e-3, `the keys moved with it (+${dt} s): ` + JSON.stringify(st.keys));
+  assert.ok(await S(() => /↔ \+0\.\d\d s/.test(document.querySelector('.sl-tlrow[data-key="title:title-star"] .scrubline-cbadge')?.textContent || "")), "a ↔ badge says it's moved");
+  // speed: the Speed field writes duration only, and the keys stretch from the clip's start
+  await page.fill('[data-num="c-speed"]', "50"); await page.press('[data-num="c-speed"]', "Enter");
+  await until("speed", () => stores().duration[key] > 1);
+  st = stores();
+  assert.ok(Math.abs(st.duration[key] - 1.2) < 1e-3 && st.timing[key] === dt && !Object.keys(st.trim).length, "Speed 50 % → duration 1.2 s (0.6 s ÷ 0.5), nothing else: " + JSON.stringify(st));
+  assert.ok(Math.abs(st.keys[0].t - (dt + 0.2)) < 2e-3 && Math.abs(st.keys[1].t - (dt + 1.0)) < 2e-3, "the keys stretched with the speed: " + JSON.stringify(st.keys));
+  assert.ok(await S(() => /⏱ 50 %/.test(document.querySelector('.sl-tlrow[data-key="title:title-star"] .scrubline-cbadge').textContent) && document.querySelector('[data-speed="50"]').getAttribute("aria-pressed") === "true"), "badge ⏱ 50 % and the preset lit");
+  // Alt-drag the right end: speed again (duration only)
+  B = await bar(); await page.keyboard.down("Alt"); await drag({ x: B.r - 2, y: B.y }, -pps * 0.3, 0, 6); await page.keyboard.up("Alt");
+  await until("faster", () => stores().duration[key] < 1.15);
+  st = stores(); assert.ok(st.timing[key] === dt && !Object.keys(st.trim).length && st.duration[key] > 0.7, "Alt on the right end changes speed only: " + JSON.stringify(st));
+  const keysAfterSpeed = st.keys;
+  // trim (the left end): trim only, and the keys stay put
+  B = await bar(); await drag({ x: B.l + 1, y: B.y }, pps * 0.2, 0, 6);
+  await until("trimmed", () => stores().trim[key]?.in != null);
+  st = stores(); assert.ok(st.timing[key] === dt && Object.keys(st.duration).length === 1, "a trim writes only trim: " + JSON.stringify(st));
+  assert.deepEqual(st.keys, keysAfterSpeed, "trimming doesn't move the keys");
+  // double-click: the playhead goes to the clip's in point
+  B = await bar(); await page.mouse.dblclick(B.l + 30, B.y); await page.waitForTimeout(200);
+  assert.ok(Math.abs(await S(() => window.scrubline.state.cur) - st.trim[key].in) < 0.02, "a double-click seeks to its in point");
+  // the layer menu: Reset time is one undo step and takes the keys back with the clip
+  await page.click('#scrubline-tl-labels [data-key="title:title-star"]', { button: "right" });
+  await until("layer menu", () => S(() => !!document.querySelector('.scrubline-lmenu [data-lm="time"]:not([disabled])')));
+  await page.waitForTimeout(700); await page.click('.scrubline-lmenu [data-lm="time"]');
+  await until("time reset", () => { const x = stores(); return !Object.keys(x.timing).length && !Object.keys(x.duration).length && !Object.keys(x.trim).length; });
+  st = stores(); assert.ok(Math.abs(st.keys[0].t - 0.1) < 2e-3 && Math.abs(st.keys[1].t - 0.5) < 2e-3, "the keys went back with the time: " + JSON.stringify(st.keys));
+  await page.waitForTimeout(700); await page.keyboard.press("Control+z");
+  await until("undo the reset", () => stores().trim[key]?.in != null && stores().timing[key] === dt);
+  assert.ok(await S(() => !document.querySelector('.scrubline-grp__reset')), "no group-level resets in the inspector");
+  console.log("clip: click selects without seeking ✓ · move → timing, speed (field, Alt-drag) → duration, trim → trim, one store each ✓ · keys follow move and speed, not trim ✓ · badges ✓ · double-click seeks to in ✓ · layer menu Reset time, one undo ✓");
   }
   assert.deepEqual(errors, []);
   console.log("OK");

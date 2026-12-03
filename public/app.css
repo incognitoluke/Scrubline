@@ -952,6 +952,15 @@ body.frame-mode .scrubline-canvas, .sl-studio.is-full .scrubline-canvas { displa
 .scrubline-lrow.is-peeked .sl-tl__lbl > :not(code) { opacity: .45; }
 .sl-tl.is-lbl-off .scrubline-eye { display: none; }
 .sl-tbar.is-peeked { opacity: .3; }
+/* the clip (docs/studio-editor/01-edit-model.md): badges for what's changed, a speed cursor on the right end with Alt, the Time section */
+.scrubline-cbadge { position: absolute; top: 50%; transform: translateY(-50%); display: inline-flex; gap: 4px; pointer-events: none; white-space: nowrap; z-index: 1; }
+.scrubline-cbadge > i { font: 500 10px/14px var(--sl-font-mono); font-style: normal; padding: 0 4px; border-radius: 2px; color: var(--sl-text-secondary); background: var(--sl-surface-2); box-shadow: inset 0 0 0 1px var(--sl-line-hair); pointer-events: auto; }
+.sl-tbar.is-grab .sl-rbar__h { cursor: col-resize; }
+.sl-studio.is-alt .sl-tbar.is-grab .sl-rbar__h--r { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cg fill='none' stroke='%23000' stroke-width='3'%3E%3Cpath d='M2 16h20M2 16l4-4M2 16l4 4M22 16l-4-4M22 16l-4 4'/%3E%3Ccircle cx='12' cy='6' r='4.5' fill='%23fff'/%3E%3C/g%3E%3Cg fill='none' stroke='%23fff' stroke-width='1.5'%3E%3Cpath d='M2 16h20M2 16l4-4M2 16l4 4M22 16l-4-4M22 16l-4 4'/%3E%3C/g%3E%3Cpath d='M12 3.5V6h2' fill='none' stroke='%23000' stroke-width='1.2'/%3E%3C/svg%3E") 12 16, ew-resize; }
+.scrubline-clen { flex: none; padding-left: 6px; }
+.scrubline-speeds { display: flex; width: fit-content; margin: 0 0 6px 80px; } .scrubline-speeds .sl-seg__opt { padding: 0 6px; font-size: 11px; }
+.scrubline-fadeout { display: flex; align-items: center; gap: 10px; margin: 2px 0 6px 80px; } .scrubline-fadeout .scrubline-num { max-width: 90px; }
+.scrubline-eh .scrubline-lmenu-b { margin-left: 4px; flex: none; }
 /* "Record a draft" (hosted): only the picture is on screen while the broker records this tab */
 .sl-studio.is-recording .scrubline-full, .sl-studio.is-recording #scrubline-canvas, .sl-studio.is-recording .sl-pin, .sl-studio.is-recording .scrubline-workstrip,
 .sl-studio.is-recording .scrubline-toasts { visibility: hidden !important; }
@@ -973,7 +982,6 @@ body.frame-mode .scrubline-canvas, .sl-studio.is-full .scrubline-canvas { displa
    key, its colour the property; hollow-ish = the scene's own key, solid = edited, burgundy ring = selected. ── */
 .scrubline-ec { --ec-row: 28px; --ec-props: 268px; min-width: 0; }
 /* the clip's span (Start · Length) heads Effect Controls */
-.scrubline-ec__clip { padding: 0 0 10px; margin-bottom: 10px; border-bottom: 1px solid var(--sl-line-hair); }
 .scrubline-trimnote { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .scrubline-ec__sub { margin: 0 0 6px; font-size: 11px; overflow-wrap: anywhere; }
 .scrubline-ec__grid { display: grid; grid-template-columns: var(--ec-props) minmax(120px, 1fr); border: 1px solid var(--sl-line-hair); border-radius: var(--sl-radius-4); overflow: hidden; outline: none; }
