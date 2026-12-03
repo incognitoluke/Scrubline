@@ -138,14 +138,19 @@ function statusWinner(a, b) {
 export function numbered(list) {
   if (!Array.isArray(list)) return list;
   const seen = new Set(); let max = 0;
-  for (const c of list) if (Number.isInteger(c?.n)) max = Math.max(max, c.n);
-  const order = list.map((c, i) => [c, i]).sort((x, y) => String(x[0]?.created || "").localeCompare(String(y[0]?.created || "")) || x[1] - y[1]);
+  for (const c of list) if (c?.kind === "marker") delete c.n; else if (Number.isInteger(c?.n)) max = Math.max(max, c.n);   // markers have no number
+  const order = list.filter((c) => c?.kind !== "marker").map((c, i) => [c, i]).sort((x, y) => String(x[0]?.created || "").localeCompare(String(y[0]?.created || "")) || x[1] - y[1]);
   for (const [c] of order) { if (!c || typeof c !== "object" || !Number.isInteger(c.n)) continue; if (seen.has(c.n)) c.n = ++max; seen.add(c.n); }
   for (const [c] of order) if (c && typeof c === "object" && !Number.isInteger(c.n)) c.n = ++max;
   return list;
 }
 /** The next display number for a new comment (after numbered() has run on the list). */
 export const nextN = (list) => { const l = Array.isArray(list) ? list : [];
-  return l.reduce((m, c) => Math.max(m, Number.isInteger(c?.n) ? c.n : 0), 0) + l.filter((c) => c && !Number.isInteger(c.n)).length + 1; };
+  return l.reduce((m, c) => Math.max(m, Number.isInteger(c?.n) ? c.n : 0), 0) + l.filter((c) => c && c.kind !== "marker" && !Number.isInteger(c.n)).length + 1; };
+/** A marker on the ruler (docs/studio-editor/02 §5.1): kept in comments.json with kind "marker", merged by id like a comment,
+ *  never numbered, never a review comment (scrubline_comments leaves markers out). The writable fields, cleaned. */
+export const MARKER_COLORS = ["yellow", "red", "orange", "green", "blue", "purple"];
+export const markerOf = (v) => ({ kind: "marker", t: +Math.max(0, Math.min(1e5, +v?.t || 0)).toFixed(3), format: String(v?.format ?? "").slice(0, 60), label: String(v?.label ?? "").slice(0, 80),
+  color: MARKER_COLORS.includes(v?.color) ? v.color : "yellow" });
 
-if (typeof window !== "undefined") window.ScrublineMerge = Object.freeze({ mergeOverrides, diffOverrides, mergeComments, numbered, nextN, getEdit, setEdit, BUCKETS, FORMAT_BUCKETS, STATUSES });
+if (typeof window !== "undefined") window.ScrublineMerge = Object.freeze({ mergeOverrides, diffOverrides, mergeComments, numbered, nextN, markerOf, getEdit, setEdit, BUCKETS, FORMAT_BUCKETS, STATUSES });

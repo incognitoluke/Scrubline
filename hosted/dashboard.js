@@ -256,7 +256,7 @@
           let title = "";
           if (has(pre + "meta.json")) { try { const m = JSON.parse(await fileText(info, commit, pre + "meta.json")); if (typeof m.name === "string") title = m.name.trim().slice(0, 120); } catch {} }
           let notes = null;
-          if (has(pre + ".scrubline/comments.json")) { try { const c = JSON.parse(await fileText(info, commit, pre + ".scrubline/comments.json")); if (Array.isArray(c)) notes = { total: c.length, open: c.filter((x) => x && x.status !== "resolved").length }; } catch {} }
+          if (has(pre + ".scrubline/comments.json")) { try { const c = JSON.parse(await fileText(info, commit, pre + ".scrubline/comments.json")); if (Array.isArray(c)) { const cs = c.filter((x) => x && x.kind !== "marker"); notes = { total: cs.length, open: cs.filter((x) => x.status !== "resolved").length }; } } catch {} }
           const mine = blobs.filter((e) => e.path.startsWith(pre) && !out.some((o) => o.dir && e.path.startsWith(o.dir + "/")));
           const tb = blobs.find((e) => e.path === pre + ".scrubline/thumb.jpg" && e.size > 0 && e.size < 2e6)   // a frame from the first five seconds, made by scrubline_checkpoint
             || posterOf(mine.filter((e) => !(e.path.slice(pre.length).startsWith(".scrubline/"))), pre);                 // else the project's own best image
@@ -768,8 +768,8 @@
     async function roundNotes(info, r, project) {
       return cached(`notes.${info.full}.${r.sha}.${project}`, async () => {
         try {
-          const c = JSON.parse((await fileText(info, r.sha, (project ? project + "/" : "") + ".scrubline/comments.json")) || "[]");
-          if (!Array.isArray(c)) return null;
+          let c = JSON.parse((await fileText(info, r.sha, (project ? project + "/" : "") + ".scrubline/comments.json")) || "[]");
+          if (!Array.isArray(c)) return null; c = c.filter((x) => x && x.kind !== "marker");   // markers on the ruler aren't notes
           const people = [...new Set(c.map((x) => x && x.author).filter((a) => typeof a === "string" && a && !/^claude$/i.test(a)))];
           return { open: c.filter((x) => x && x.status !== "resolved").length, total: c.length, people: people.slice(0, 6) };
         } catch { return null; }

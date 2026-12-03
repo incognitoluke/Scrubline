@@ -1001,7 +1001,7 @@ try {
     assert.ok(await sf.evaluate(() => { const a = document.querySelector("#scrubline-cmp-before").getBoundingClientRect(), b = document.getElementById("scrubline-frame").getBoundingClientRect();
       return Math.abs(a.width - b.width) < 2 && Math.abs(a.height - b.height) < 2 && a.right <= b.left; }), "two full frames of the same size, before on the left");
     await sf.evaluate(() => window.scrubline.seek(3.3));
-    await until("both sides on the same time", () => sf.evaluate(() => Math.abs(document.querySelector(".scrubline-pool iframe.is-shown").contentWindow.scrubline.state.cur - 3.3) < 0.01 && /00:03\.30/.test(document.getElementById("scrubline-cmp-tc").textContent)));
+    await until("both sides on the same time", () => sf.evaluate(() => Math.abs(document.querySelector(".scrubline-pool iframe.is-shown").contentWindow.scrubline.state.cur - 3.3) < 0.01 && /00:03:09/.test(document.getElementById("scrubline-cmp-tc").textContent)));
     await shot(pg, "6-5-compare");
     await sf.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     await until("compare closed, the picture back on the stage", () => sf.evaluate(() => !document.querySelector(".scrubline-cmp2") && document.getElementById("scrubline-frame").parentElement.id === "scrubline-stagewrap"));
@@ -1034,12 +1034,12 @@ try {
     await until("the picture refits bigger", async () => (await k()) > k0 + 0.005);
     await sf.click('.scrubline-rail[data-panel="left"]');
     await until("the assets panel is back", async () => (await box(".sl-studio__left")).w === 272 && Math.abs((await k()) - k0) < 0.002);
-    // the timeline collapses to its transport row with its key (\), and comes back
-    await sf.press("body", "Backslash");
+    // the timeline collapses to its transport row with its key (⇧\; \ alone fits the film), and comes back
+    await sf.press("body", "Shift+Backslash");
     await until("the timeline is its transport row", async () => (await box(".sl-studio__deck")).h === 49 && !(await sf.isVisible("#scrubline-tl")));
     assert.ok(await sf.isVisible("#scrubline-play") && await sf.isVisible("#scrubline-tc"), "play and the timecode stay");
-    assert.equal(await sf.getAttribute('.scrubline-collapse[data-panel="deck"]', "aria-label"), "Expand timeline (\\)");
-    await sf.press("body", "Backslash");
+    assert.equal(await sf.getAttribute('.scrubline-collapse[data-panel="deck"]', "aria-label"), "Expand timeline (⇧\\)");
+    await sf.press("body", "Shift+Backslash");
     await until("the timeline is back", async () => (await box(".sl-studio__deck")).h === 336);
     // drag the edges: each panel takes the new size; the picture refits; the timeline re-renders to the new width
     await drag(".scrubline-split--left", 80, 0);
@@ -1067,7 +1067,7 @@ try {
     await sf.dblclick(".scrubline-split--left");
     await until("reset", async () => (await box(".sl-studio__left")).w === 272);
     await c15.close();
-    console.log("15 panels: collapse to a rail and back ✓ · the timeline to its transport (\\) ✓ · drag resizes, the picture refits, the timeline re-renders ✓ · keys ✓ · remembered across a reload ✓");
+    console.log("15 panels: collapse to a rail and back ✓ · the timeline to its transport (⇧\\) ✓ · drag resizes, the picture refits, the timeline re-renders ✓ · keys ✓ · remembered across a reload ✓");
   }
 
 

@@ -164,3 +164,43 @@ keyboard equivalents (↑/↓ rows, →/← twirl, Enter select, ⌥K key, arrow
 time under the pointer fixed; loop playback wraps; markers write `kind: "marker"` comments; eye writes `hidden`, solo
 writes nothing. A 25 fps fixture: timecode frames and ←/→ steps are 1/25 s. Screenshots at 1280 and 1600 px.
 Performance budget: 40 layers × 6 animated properties, playback at ≥ 50 fps in Chromium on the test machine.
+
+## Built (pass 1: navigation, transport, shortcuts, markers, switches)
+
+- **Frame rate.** `FPS` is read at boot from the format's `data-fps` on its main composition (as `tools/export.mjs`
+  `formatsIn` does; 30 when absent) and drives ←/→ (`stepFrame`, on the frame grid), free snapping and the keyframe
+  nudges. Timecode is `MM:SS:FF` (`HH:` past an hour); a click cycles frames · seconds · beats (beats only with a beat
+  map), remembered in `localStorage` (`scrubline.tc`). The ruler's ticks go down to single frames and label in that mode
+  (beats: on the beat map's beats and bars).
+- **Navigation.** Wheel scrolls rows (native); Shift+wheel and sideways swipes pan; ⌘/Ctrl+wheel and pinch zoom about
+  the pointer (`zoomAt`); middle-drag and Space+drag pan (`panTo`). `=` / `−` zoom about the playhead. The transport's
+  − / slider (log scale) / + / ⤢ replace − / Fit / +. The view opens fitted, or at the view saved per project and
+  format (`scrubline.view.<project>.<format>`), and follows the playhead a page at a time while playing.
+- **`\` resolved:** `\` fits the film (the shortcut map, Premiere's habit); hiding the timeline moved to **⇧\\** (the
+  collapse button says so). `F` still fits, as an alias.
+- **Space** now toggles play on release, so Space+drag can pan without starting playback.
+- **Loop** (studio only, never saved): I / O at the playhead, drag on the ruler's top 6 px strip, ⟲ toggles (with no
+  range it loops the current scene), × or ⌥X clears; playback wraps in both directions.
+- **Speed and shuttle:** a 0.25× · 0.5× · 1× · 2× menu (`audio.preservesPitch`); J / K / L play backwards / stop /
+  forwards, pressed again 2× then 4× (backwards, the picture plays and the sound waits).
+- **Markers:** M adds one at the playhead; drag to move (snaps to the playhead, cuts, other markers and the beat grid;
+  ⌘/Ctrl inverts); double-click to name, colour or remove. Stored in `.scrubline/comments.json` as
+  `{ id, kind: "marker", t, format, label, color, author, created }`: no `n` (`numbered`/`nextN` in
+  `src/merge-core.js` skip markers), no status; merged by id like comments. Written by the local studio
+  (`POST /api/comments`, `PATCH`/`DELETE /api/comments/<id>`, markers only), the broker (`comment.add` with
+  `kind: "marker"`, `comment.update` with `marker` or `remove`, markers only: still only the two data files) and the
+  static demo. Left out of the Comments list (`S.comments` excludes them; `S.markers` holds them), of the dashboard's
+  counts, and of `scrubline_comments` / `scrubline_plan`. Bar edges snap to markers too.
+- **Shortcuts:** N / ⇧N comments (was J / K), ⇧M mute (M = marker), ↑ / ↓ previous / next edit point (the selected
+  layer's keyframes, else scene cuts, the focused scene's clip ends, markers and the loop), H hide in studio, S solo the
+  selection; the shortcuts dialog follows the map.
+- **Layer switches:** eye = in / out of the film (the saved `hidden` bucket, as Delete); S = solo (hides the rest of the
+  soloed layer's scene, studio only); lock (studio only) blocks selection and drags in the picture and the timeline (the
+  click goes to what's under it); H keeps today's hide-in-studio, shown as a dimmed eye-with-slash on the row (click to
+  show). Solo and lock live in `sessionStorage` per format. The layer id moved from the row to its tooltip.
+
+**Next pass** (not built here; they touch the other specs' areas): property rows and keyframes in the main timeline and
+removing the Effect Controls panel and `ecWide` (§5.3, with 03); the Properties panel restructure and Brand colours
+dialog (§6); whole-film scene groups, audio lanes at the bottom and incremental keyed row rendering (§5.2, build order
+1–2); picture zoom, guides and preview resolution (§7); a *Follow playhead* toggle; markers' *Ask Claude*; the treegrid
+keyboard model (§9); the 40 × 6 performance budget.
