@@ -11,7 +11,7 @@ import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as G from "./git.mjs";
-import { markerOf, nextN, numbered, STATUSES } from "./merge-core.js";
+import { markerOf, nextN, numbered, STATUSES, cleanInserts, cleanRequest } from "./merge-core.js";
 import { createExports } from "./exports.mjs";
 import { parseRoot, sceneSrc, tagsOf } from "./compositions.js";
 import { createUndo } from "./undo.mjs";
@@ -226,7 +226,13 @@ export async function createStudio({ project, repo = null, base = null, host = "
       if (p === "/api/assets") return send(res, 200, assets());
       if (p === "/api/overrides" && req.method === "GET") return send(res, 200, readJSON(OVERRIDES, { text: {}, styles: {}, tokens: {}, timing: {} }));
       if (p === "/api/overrides" && req.method === "PUT") { const v = await body(req); const o = { text: v.text || {}, styles: v.styles || {}, tokens: v.tokens || {}, timing: v.timing || {} };
-        for (const k of ["duration", "audio", "transform", "box", "hidden", "trim", "scenes", "keyframes"]) if (v[k] && typeof v[k] === "object" && !Array.isArray(v[k]) && Object.keys(v[k]).length) o[k] = v[k];   // newer buckets: only when used
+        for (const k of ["duration", "audio", "transform", "box", "hidden", "trim", "scenes", "keyframes", "inserts"]) if (v[k] && typeof v[k] === "object" && !Array.isArray(v[k]) && Object.keys(v[k]).length) o[k] = v[k];   // newer buckets: only when used
+        if (o.inserts) {                                                     // inserted layers: checked, and their files must be inside the project
+          try { o.inserts = cleanInserts(o.inserts); } catch (e) { return send(res, 400, { error: e.message }); }
+          const real = (f) => { try { return fs.realpathSync(f); } catch { return f; } }, top = real(PROJECT) + path.sep;
+          for (const m of Object.values(o.inserts)) for (const [k, x] of Object.entries(m)) if (x.src && !real(path.resolve(PROJECT, x.src)).startsWith(top)) return send(res, 400, { error: "Bad insert " + k + ": its file is outside the project." });
+          if (!Object.keys(o.inserts).length) delete o.inserts;
+        }
         writeJSON(OVERRIDES, o); return send(res, 200, { ok: true }); }
       if (p === "/api/comments" && req.method === "GET") return send(res, 200, readJSON(COMMENTS, []));
       if (p === "/api/work" && req.method === "GET") return send(res, 200, readJSON(WORK, null));   // Claude's work units (written by the MCP server)
@@ -235,9 +241,11 @@ export async function createStudio({ project, repo = null, base = null, host = "
         if (v.kind === "marker") { const mk = { id: crypto.randomUUID().slice(0, 8), ...markerOf(v), author: v.author || "you", created: new Date().toISOString() };   // a marker on the ruler
           fs.mkdirSync(path.dirname(COMMENTS), { recursive: true }); list.push(mk); writeJSON(COMMENTS, numbered(list)); return send(res, 200, mk); }
         const audioT = typeof v.target === "string" && v.target.startsWith("audio:");      // a comment on a sound has no point in the frame
+        const request = v.request == null ? null : cleanRequest(v.request);   // a typed request to Claude (new scene, captions, …)
+        if (v.request != null && !request) return send(res, 400, { error: "Bad request: type must be one of the request types, with short fields." });
         const under = Array.isArray(v.under) ? v.under.filter((x) => typeof x === "string" && x && x !== v.target).slice(0, 5).map((x) => x.slice(0, 120)) : [];
         const c = { id: crypto.randomUUID().slice(0, 8), n: nextN(list), t: +v.t, format: v.format, scene: v.scene, x: audioT && v.x == null ? null : v.x, y: audioT && v.y == null ? null : v.y, target: v.target || null,
-                    ...(under.length ? { under } : {}), text: String(v.text || "").slice(0, 4000), author: v.author || "you", status: "open", created: new Date().toISOString(), replies: [] };
+                    ...(under.length ? { under } : {}), ...(request ? { request } : {}), text: String(v.text || "").slice(0, 4000), author: v.author || "you", status: "open", created: new Date().toISOString(), replies: [] };
         fs.mkdirSync(path.dirname(COMMENTS), { recursive: true });
         numbered(list); list.push(c); writeJSON(COMMENTS, list); return send(res, 200, c);
       }

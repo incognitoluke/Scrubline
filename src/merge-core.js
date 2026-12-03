@@ -7,7 +7,7 @@ const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
 const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 export const BUCKETS = ["text", "styles", "tokens", "timing", "duration", "audio"];
 /** Layout and timeline edits, kept per format: { <bucket>: { <format id>: { "scene:id": value } } }; `hidden` holds a list per format. */
-export const FORMAT_BUCKETS = ["transform", "box", "hidden", "trim", "scenes", "keyframes"];
+export const FORMAT_BUCKETS = ["transform", "box", "hidden", "trim", "scenes", "keyframes", "inserts"];
 const isFB = (b) => FORMAT_BUCKETS.includes(b);
 /** A format bucket's entries for one format, as a map (a hidden list becomes { key: true }). */
 const entries = (o, bucket, fmt) => { const v = obj(obj(o)[bucket])[fmt]; return bucket === "hidden" ? Object.fromEntries((Array.isArray(v) ? v : []).filter((k) => typeof k === "string").map((k) => [k, true])) : obj(v); };
@@ -153,4 +153,71 @@ export const MARKER_COLORS = ["yellow", "red", "orange", "green", "blue", "purpl
 export const markerOf = (v) => ({ kind: "marker", t: +Math.max(0, Math.min(1e5, +v?.t || 0)).toFixed(3), format: String(v?.format ?? "").slice(0, 60), label: String(v?.label ?? "").slice(0, 80),
   color: MARKER_COLORS.includes(v?.color) ? v.color : "yellow" });
 
-if (typeof window !== "undefined") window.ScrublineMerge = Object.freeze({ mergeOverrides, diffOverrides, mergeComments, numbered, nextN, markerOf, getEdit, setEdit, BUCKETS, FORMAT_BUCKETS, STATUSES });
+// ---------------------------------------------------------------- inserts and requests (docs/studio-editor/07-structural-edits.md)
+/** Layers the studio adds to a scene, per format: inserts.<format>["<scene>:ins-<n>"] = { kind, src, text, style, at, dur, box, z }. */
+export const INSERT_KINDS = ["image", "video", "text", "shape"];
+export const INSERT_KEY = /^[\w-]+:ins-\d+(?:-[a-z0-9]+)?$/;
+/** The style properties an insert may set (camelCase → CSS), as the studio and tools/overrides.py write them. */
+export const INSERT_STYLE = { color: "color", fontFamily: "font-family", fontSize: "font-size", fontWeight: "font-weight", fontStyle: "font-style", letterSpacing: "letter-spacing",
+  lineHeight: "line-height", textAlign: "text-align", textTransform: "text-transform", backgroundColor: "background-color", borderRadius: "border-radius", objectFit: "object-fit", opacity: "opacity" };
+/** A project file's path, relative to the project's root and inside it: no scheme, no leading slash, no "..", no hidden folder (.git, .scrubline). */
+export const safeSrc = (s) => typeof s === "string" && s.length > 0 && s.length <= 300 && !/^[a-z][\w+.-]*:|^\/|\\|[\0-\x1f"<>]/i.test(s) && s.split("/").every((p) => p && p !== "." && p !== ".." && !p.startsWith("."));
+const cssOk = (v) => typeof v === "string" && !!v.trim() && v.length <= 200 && !/[;{}<>\\]|url\(|expression/i.test(v);
+const fin = (n, lo, hi) => typeof n === "number" && Number.isFinite(n) && n >= lo && n <= hi;
+/** One insert, checked: a clean copy, or null when anything in it is off (an unknown field, a path outside the project, …). */
+export function cleanInsert(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v) || !INSERT_KINDS.includes(v.kind)) return null;
+  const out = { kind: v.kind };
+  for (const [k, x] of Object.entries(v)) {
+    if (k === "kind") continue;
+    if (k === "src") { if (!safeSrc(x)) return null; out.src = x; }
+    else if (k === "text") { if (typeof x !== "string" || x.length > 2000) return null; out.text = x; }
+    else if (k === "at") { if (!fin(x, 0, 3600)) return null; out.at = x; }
+    else if (k === "dur") { if (!fin(x, 0.04, 3600)) return null; out.dur = x; }
+    else if (k === "z") { if (x !== "top" && x !== "bottom" && !(x && typeof x === "object" && typeof x.above === "string" && /^[\w-]{1,120}$/.test(x.above) && Object.keys(x).length === 1)) return null; out.z = x; }
+    else if (k === "box") {
+      if (!x || typeof x !== "object" || Array.isArray(x)) return null; out.box = {};
+      for (const [bk, n] of Object.entries(x)) { if (!["x", "y", "w", "h"].includes(bk) || !fin(n, bk === "w" || bk === "h" ? 1 : -1e5, 1e5)) return null; out.box[bk] = n; }
+    }
+    else if (k === "style") {
+      if (!x || typeof x !== "object" || Array.isArray(x)) return null; out.style = {};
+      for (const [sk, sv] of Object.entries(x)) { if (!(sk in INSERT_STYLE) || !cssOk(sv)) return null; out.style[sk] = sv; }
+    }
+    else return null;
+  }
+  if ((out.kind === "image" || out.kind === "video") && !out.src) return null;
+  return out;
+}
+/** The inserts bucket ({ <format>: { key: insert } }), checked; throws on anything that doesn't pass (the studio server and the broker refuse it). */
+export function cleanInserts(b) {
+  if (b == null) return {};
+  if (typeof b !== "object" || Array.isArray(b)) throw new Error("Bad inserts.");
+  const out = {};
+  for (const [fmt, m] of Object.entries(b)) {
+    if (!/^[\w-]{1,100}$/.test(fmt) || !m || typeof m !== "object" || Array.isArray(m)) throw new Error("Bad inserts format " + fmt + ".");
+    const fo = {};
+    for (const [key, v] of Object.entries(m)) { const c = INSERT_KEY.test(key) && cleanInsert(v); if (!c) throw new Error("Bad insert " + key + "."); fo[key] = c; }
+    if (Object.keys(fo).length) out[fmt] = fo;
+  }
+  return out;
+}
+/** Typed requests to Claude: a comment's optional `request` ({ type, ...fields }). */
+export const REQUEST_TYPES = ["new-scene", "edit-scene", "text-animation", "make-editable", "captions", "voice-over", "remove-background", "make-permanent", "variant"];
+/** A request, checked: a clean copy, or null. Fields are short strings, finite numbers, booleans or short lists of strings. */
+export function cleanRequest(r) {
+  if (!r || typeof r !== "object" || Array.isArray(r) || !REQUEST_TYPES.includes(r.type)) return null;
+  const out = { type: r.type }; let n = 0;
+  for (const [k, v] of Object.entries(r)) {
+    if (k === "type" || v == null || v === "") continue;
+    if (!/^[a-zA-Z]\w{0,23}$/.test(k) || ++n > 12) return null;
+    if (typeof v === "string") { if (v.length > 1000) return null; out[k] = v; }
+    else if (typeof v === "number") { if (!Number.isFinite(v)) return null; out[k] = v; }
+    else if (typeof v === "boolean") out[k] = v;
+    else if (Array.isArray(v) && v.length <= 50 && v.every((x) => typeof x === "string" && x.length <= 200)) out[k] = v.slice();
+    else return null;
+  }
+  return out;
+}
+
+if (typeof window !== "undefined") window.ScrublineMerge = Object.freeze({ mergeOverrides, diffOverrides, mergeComments, numbered, nextN, markerOf, getEdit, setEdit, BUCKETS, FORMAT_BUCKETS, STATUSES,
+  INSERT_KINDS, INSERT_KEY, INSERT_STYLE, REQUEST_TYPES, safeSrc, cleanInsert, cleanInserts, cleanRequest });

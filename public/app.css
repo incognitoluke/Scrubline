@@ -1190,3 +1190,20 @@ span.scrubline-ec__rs { cursor: default; }
 .scrubline-anim__f { display: flex; align-items: center; gap: 8px; }
 .scrubline-pchip { position: absolute; top: 50%; transform: translateY(-50%); height: 16px; padding: 0 6px; border: 0; border-radius: 2px; background: var(--sl-surface-3); color: var(--sl-text-primary); font: 500 10px/16px var(--sl-font-mono); white-space: nowrap; z-index: 2; cursor: pointer; }
 .scrubline-pchip:hover { background: var(--sl-select); color: var(--sl-p-ink-975); }
+
+/* ── Inserts and requests to Claude (docs/studio-editor/07-structural-edits.md) ── */
+.sl-frame.is-texting { cursor: text; box-shadow: 0 0 0 2px var(--sl-action-primary); }
+.sl-frame.is-dropping, .sl-tl__tracks.is-dropping { outline: 2px dashed var(--sl-action-primary); outline-offset: -2px; }
+#stage [data-scrubline-insert][contenteditable] { outline: 2px solid var(--sl-action-primary); outline-offset: 4px; cursor: text; }
+#stage [data-scrubline-missing] { outline: 2px dashed var(--sl-status-conflict, #e5484d); background: repeating-linear-gradient(135deg, rgba(229,72,77,.18) 0 8px, transparent 8px 16px); min-width: 40px; min-height: 40px; }
+.scrubline-req { display: grid; gap: 6px; margin-bottom: 8px; }
+.scrubline-req:empty { display: none; }
+.scrubline-reqrow { display: grid; grid-template-columns: 96px 1fr; gap: 8px; align-items: center; }
+.scrubline-reqrow .sl-input { min-width: 0; width: 100%; }
+.scrubline-reqghost { position: absolute; top: 3px; bottom: 3px; z-index: 3; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+  border: 1px dashed var(--sl-status-claude, #d97757); border-radius: var(--sl-radius-2, 2px); background: color-mix(in srgb, var(--sl-status-claude, #d97757) 14%, transparent); color: var(--sl-text-primary); font: 500 10px/1 var(--sl-font-mono); text-align: left; }
+.sl-tbar.is-request { outline: 1.5px dashed var(--sl-status-claude, #d97757); outline-offset: 2px; }
+.scrubline-reqchip { position: absolute; top: 4px; height: 18px; z-index: 3; max-width: 240px; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+  border: 1px dashed var(--sl-status-claude, #d97757); border-radius: 2px; background: var(--sl-surface-1); color: var(--sl-text-secondary); font: 500 10px/16px var(--sl-font-mono); }
+.scrubline-reqghost.is-fixed, .scrubline-reqchip.is-fixed { border-style: solid; }
+.scrubline-reqline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 2px 0 6px 32px; color: var(--sl-text-secondary); }

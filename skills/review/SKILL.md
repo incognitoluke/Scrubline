@@ -21,6 +21,22 @@ done, not all at once at the end.
    file (`compositions/…`), plus `overrides.json` if it needs a studio edit. If two comments need the same file, either
    make them one unit, or give the later one `after: ["<earlier id>"]` (the plan is refused otherwise). A comment
    that needs no change (a question) is a unit too: reply and finish it.
+4. A comment with a `request` (`{ type, …fields }`) is a typed request from the studio's **Ask Claude**. Its unit, by type:
+   - `new-scene` (`after`, `length`, `purpose`): a skeleton unit owning `index.html` and the new
+     `compositions/<id>.html`, mounted right after the `after` scene for `length` seconds (later scenes shift); fill it
+     in the same or a following unit.
+   - `edit-scene` (`scene`): that scene's file, the comment's text says what to change.
+   - `text-animation` (`layer`, `preset`): the layer's scene file; split its text into word or letter spans with stable
+     ids (`<id>-w0`, …) and animate them in the scene's timeline.
+   - `make-editable` (`layer`, `reason`): the scene file; turn a CSS transform string, a CSS animation or a scripted
+     value into GSAP properties on the element (or register the 3D objects), so the studio can edit it.
+   - `captions` (`lane`, `style`) and `voice-over` (`text`, `voice`, `at`): the Hyperframes media tools (transcribe,
+     speech), then a captions overlay scene or a sound in the scene or root; the new files belong to the unit.
+   - `remove-background` (`layer`): process the asset into a new file next to it and point the element at it.
+   - `make-permanent` (`layers`, none = all edits): move those overrides (inserts too, ids unchanged) into the scene
+     HTML and delete them (`scrubline_set_override` with no value) in the same unit.
+   - `variant` (`format`): a new format folder (README, "More formats").
+   Reply on the comment as usual; the studio's dashed ghost for it turns into the real thing when the unit lands.
 
 ## 2. Work the units
 
@@ -64,8 +80,9 @@ branch first, and each unit is pushed when it's done, so the hosted studio shows
 
 Studio edits the user made by hand are in `scrubline_overrides`: text, colours and fonts, retiming, sound, and per
 format (the format id first) the layout and the timeline: items moved, resized or rotated on the frame (`transform`),
-text boxes (`box`), hidden items (`hidden`), how long items stay on screen (`trim`), and scene lengths or deleted scenes
-(`scenes`). Read them before you change an element, and never undo a reviewer's hand edit unless a comment asks. To make
+text boxes (`box`), hidden items (`hidden`), how long items stay on screen (`trim`), scene lengths or deleted scenes
+(`scenes`), and layers they added from the project's files or typed in (`inserts`: `<scene>:ins-<n>`, put into the scene
+before its scripts run; keep their ids). Read them before you change an element, and never undo a reviewer's hand edit unless a comment asks. To make
 one permanent, move it into the scene HTML and delete the override (`scrubline_set_override` with no value) in the same
 commit, so nothing applies twice. If you rename or remove an element an override points at, the studio lists that edit
 as "No longer applies"; say so in your reply. Edits the reviewer hasn't saved yet stay in their browser and are merged

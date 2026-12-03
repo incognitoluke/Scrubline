@@ -57,6 +57,7 @@
     <div class="sl-viewbar">
       <nav class="sl-seg" id="scrubline-formats" aria-label="Format"></nav>
       <div class="scrubline-viewacts">
+        <button class="sl-btn sl-btn--sm" id="scrubline-text-tool" type="button" aria-pressed="false" title="Add text: click in the picture, then type (T)"><span class="sl-i sm i-font" aria-hidden="true"></span>Text <span class="sl-kbd">T</span></button>
         <button class="sl-btn sl-btn--sm" id="scrubline-comment-mode" type="button" aria-pressed="false" title="Click the frame to pin a comment (C)"><span class="sl-i sm i-pin" aria-hidden="true"></span>Comment <span class="sl-kbd">C</span></button>
         <button class="sl-btn sl-btn--sm sl-btn--quiet" id="scrubline-compare-btn" type="button" aria-pressed="false" hidden><span class="sl-i sm i-split" aria-hidden="true"></span>Compare</button>
         <button class="sl-btn sl-btn--sm" id="scrubline-preview-btn" type="button" title="Full-screen preview (P)"><span class="sl-i sm i-eye" aria-hidden="true"></span>Preview <span class="sl-kbd">P</span></button>
@@ -73,6 +74,7 @@
       </div>
       <div class="sl-compose scrubline-compose" id="scrubline-compose" role="dialog" aria-label="New comment" hidden>
         <div class="sl-compose__where" id="scrubline-compose-where"></div>
+        <div class="scrubline-req" id="scrubline-compose-req"></div>
         <label class="vh" for="scrubline-compose-text">Comment</label>
         <textarea id="scrubline-compose-text" class="sl-input sl-textarea" rows="3" placeholder="What should change here?"></textarea>
         <div class="scrubline-row"><span class="t-caption c-3" id="scrubline-compose-note">Pinned to this frame and spot</span><button class="sl-btn sl-btn--sm sl-btn--quiet scrubline-ml" id="scrubline-compose-cancel" type="button">Cancel</button><button class="sl-btn sl-btn--sm sl-btn--primary" id="scrubline-compose-send" type="button" disabled>Post <span class="sl-kbd scrubline-kbd-bare">⌘↵</span></button></div>
@@ -156,6 +158,7 @@
         <dt><span class="sl-kbd">=</span> <span class="sl-kbd">−</span> · <span class="sl-kbd">\</span></dt><dd>Zoom the timeline in / out · fit the whole film</dd>
         <dt><span class="sl-kbd">⌘</span>/<span class="sl-kbd">Ctrl</span> + wheel, pinch</dt><dd>Zoom the timeline about the pointer. <span class="sl-kbd">⇧</span> + wheel, a sideways swipe, middle-drag: pan</dd>
         <dt><span class="sl-kbd">H</span> · <span class="sl-kbd">S</span></dt><dd>Hide the selected layer in this studio only · solo it (neither is saved)</dd>
+        <dt><span class="sl-kbd">T</span></dt><dd>Text: click in the picture, then type (drag images and videos from Assets onto the picture or the timeline)</dd>
         <dt><span class="sl-kbd">P</span></dt><dd>Full-screen preview</dd>
         <dt><span class="sl-kbd">Alt</span></dt><dd>While dragging a bar: free timing, no snapping</dd>
         <dt>Click / <span class="sl-kbd">Alt</span>-click</dt><dd>Select what's under the cursor / the next thing stacked under it</dd>
