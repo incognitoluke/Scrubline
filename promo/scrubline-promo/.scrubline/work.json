@@ -245,9 +245,9 @@
         "compositions/01-install.html"
       ],
       "after": [],
-      "state": "queued",
-      "owner": null,
-      "started": null,
+      "state": "working",
+      "owner": "claude",
+      "started": "2026-12-03T23:58:56.366Z",
       "finished": null
     },
     {
@@ -373,5 +373,5 @@
       "finished": null
     }
   ],
-  "updated": "2026-12-03T23:58:54.488Z"
+  "updated": "2026-12-03T23:58:56.366Z"
 }
