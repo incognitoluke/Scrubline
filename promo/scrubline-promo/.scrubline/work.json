@@ -189,7 +189,21 @@
       "owner": null,
       "started": null,
       "finished": null
+    },
+    {
+      "id": "studio-kit",
+      "title": "Shared look: studio window, timeline, panels",
+      "comment_ids": [],
+      "scenes": [],
+      "files": [
+        "assets/brand/promo.css"
+      ],
+      "after": [],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
     }
   ],
-  "updated": "2026-12-03T23:14:03.000Z"
+  "updated": "2026-12-03T23:14:42.581Z"
 }
