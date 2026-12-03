@@ -203,7 +203,175 @@
       "owner": "claude",
       "started": "2026-12-03T23:14:44.577Z",
       "finished": "2026-12-03T23:15:20.335Z"
+    },
+    {
+      "id": "r2-capture",
+      "title": "Capture kit: the Lumen launch film (3D, four scenes), the real-studio recorder and the music generator",
+      "comment_ids": [],
+      "scenes": [],
+      "files": [
+        "capture"
+      ],
+      "after": [],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "r2-media",
+      "title": "Real studio recordings, the rendered Lumen film, a harder-hitting track and a 30 s timeline",
+      "comment_ids": [],
+      "scenes": [],
+      "files": [
+        "assets/video",
+        "assets/audio/scrubline-drive.mp3",
+        "index.html"
+      ],
+      "after": [],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "r2-install",
+      "title": "Install: the terminal swings in 3D, no captions",
+      "comment_ids": [],
+      "scenes": [
+        "install"
+      ],
+      "files": [
+        "compositions/01-install.html"
+      ],
+      "after": [],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "r2-prompt",
+      "title": "Prompt: ask for a Lumen promo in a 3D terminal, dive into the studio link",
+      "comment_ids": [],
+      "scenes": [
+        "prompt"
+      ],
+      "files": [
+        "compositions/02-prompt.html"
+      ],
+      "after": [],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "r2-studio",
+      "title": "Studio: the real studio opens in 3D; zoom into Claude's work strip and the canvas",
+      "comment_ids": [],
+      "scenes": [
+        "studio"
+      ],
+      "files": [
+        "compositions/03-studio.html"
+      ],
+      "after": [
+        "r2-media"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "r2-comments",
+      "title": "Comments: zoom into the composer, then Claude's reply card lifting out",
+      "comment_ids": [],
+      "scenes": [
+        "comments"
+      ],
+      "files": [
+        "compositions/04-comments.html"
+      ],
+      "after": [
+        "r2-media"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "r2-versions",
+      "title": "Versions: rounds panel, Restore dialog and the restored film in 3D",
+      "comment_ids": [],
+      "scenes": [
+        "versions"
+      ],
+      "files": [
+        "compositions/05-versions.html"
+      ],
+      "after": [
+        "r2-media"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "r2-refine",
+      "title": "Refine: free transform, keyframes, copy and assets, each panel lifting toward the camera",
+      "comment_ids": [],
+      "scenes": [
+        "refine"
+      ],
+      "files": [
+        "compositions/06-refine.html"
+      ],
+      "after": [
+        "r2-media"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "r2-export",
+      "title": "Export: /scrubline:export, then the rendered Lumen film flies out and plays",
+      "comment_ids": [],
+      "scenes": [
+        "export"
+      ],
+      "files": [
+        "compositions/07-export.html"
+      ],
+      "after": [
+        "r2-media"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "r2-outro",
+      "title": "Outro: the wordmark flips up in 3D",
+      "comment_ids": [],
+      "scenes": [
+        "outro"
+      ],
+      "files": [
+        "compositions/08-outro.html"
+      ],
+      "after": [],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
     }
   ],
-  "updated": "2026-12-03T23:23:13.185Z"
+  "updated": "2026-12-03T23:58:46.182Z"
 }
