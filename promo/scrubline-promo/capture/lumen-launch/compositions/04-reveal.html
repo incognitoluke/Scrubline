@@ -1,0 +1,31 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #rev-stage { position: absolute; left: 960px; top: 470px; width: 0; height: 0; transform-style: preserve-3d; }
+    #rev-torus { position: absolute; left: 0; top: 0; transform-style: preserve-3d; }
+    .rev-r { position: absolute; left: -260px; top: -260px; width: 520px; height: 520px; border-radius: 50%; border: 3px solid rgba(92,225,230,.75); box-shadow: 0 0 18px rgba(139,92,246,.6); }
+    .rev-r:nth-child(3n) { border-color: rgba(255,77,157,.8); } .rev-r:nth-child(3n+1) { border-color: rgba(255,200,87,.7); }
+    #rev-word { top: 380px; font-size: 230px; }
+    #rev-sub { top: 760px; font-size: 44px; }
+    #rev-flash { position: absolute; inset: 0; background: #fff; opacity: 0; }
+  </style>
+  <div id="root" data-composition-id="reveal" data-width="1920" data-height="1080" class="lm-scene">
+    <div class="lm-stars" id="rev-stars"></div>
+    <div id="rev-stage"><div id="rev-torus"><i class="rev-r" id="rev-r0" style="transform: rotateY(0deg)"></i><i class="rev-r" id="rev-r1" style="transform: rotateY(10deg)"></i><i class="rev-r" id="rev-r2" style="transform: rotateY(20deg)"></i><i class="rev-r" id="rev-r3" style="transform: rotateY(30deg)"></i><i class="rev-r" id="rev-r4" style="transform: rotateY(40deg)"></i><i class="rev-r" id="rev-r5" style="transform: rotateY(50deg)"></i><i class="rev-r" id="rev-r6" style="transform: rotateY(60deg)"></i><i class="rev-r" id="rev-r7" style="transform: rotateY(70deg)"></i><i class="rev-r" id="rev-r8" style="transform: rotateY(80deg)"></i><i class="rev-r" id="rev-r9" style="transform: rotateY(90deg)"></i><i class="rev-r" id="rev-r10" style="transform: rotateY(100deg)"></i><i class="rev-r" id="rev-r11" style="transform: rotateY(110deg)"></i><i class="rev-r" id="rev-r12" style="transform: rotateY(120deg)"></i><i class="rev-r" id="rev-r13" style="transform: rotateY(130deg)"></i><i class="rev-r" id="rev-r14" style="transform: rotateY(140deg)"></i><i class="rev-r" id="rev-r15" style="transform: rotateY(150deg)"></i><i class="rev-r" id="rev-r16" style="transform: rotateY(160deg)"></i><i class="rev-r" id="rev-r17" style="transform: rotateY(170deg)"></i></div></div>
+    <h2 class="lm-big lm-grad" id="rev-word">LUMEN</h2>
+    <div class="lm-line" id="rev-sub">Available now</div>
+    <div id="rev-flash"></div>
+  </div>
+  <script>
+    (() => {
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#rev-torus", { rotationX: 70, rotationZ: 0, scale: 2.4 }, { rotationX: 20, rotationZ: 120, scale: 1, duration: 3, ease: "power3.out" }, 0);
+      tl.fromTo(".rev-r", { opacity: 0 }, { opacity: 1, duration: 0.3, stagger: 0.03 }, 0);
+      tl.fromTo("#rev-flash", { opacity: 0.8 }, { opacity: 0, duration: 0.5, ease: "power2.out" }, 0);
+      tl.fromTo("#rev-word", { opacity: 0, scale: 2.6, filter: "blur(30px)" }, { opacity: 1, scale: 1, filter: "blur(0px)", duration: 0.7, ease: "power4.out" }, 0.5);
+      tl.fromTo("#rev-sub", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" }, 1.2);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["reveal"] = tl;
+    })();
+  </script>
+</template>

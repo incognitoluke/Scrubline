@@ -1,0 +1,33 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #orb-stage { position: absolute; left: 960px; top: 560px; width: 0; height: 0; transform-style: preserve-3d; }
+    #orb-ring { position: absolute; left: 0; top: 0; transform-style: preserve-3d; }
+    .orb-card { position: absolute; left: -130px; top: -170px; width: 260px; height: 340px; border-radius: 26px; padding: 22px;
+                background: linear-gradient(160deg, hsl(calc(250deg + var(--h)) 90% 66% / .9), hsl(calc(190deg + var(--h)) 90% 52% / .75));
+                border: 2px solid rgba(255,255,255,.55); box-shadow: 0 0 50px rgba(139,92,246,.45); backface-visibility: visible; }
+    .orb-card i { display: block; width: 90px; height: 90px; border-radius: 50%; background: rgba(255,255,255,.85); margin-bottom: 26px; }
+    .orb-card b { display: block; height: 18px; border-radius: 9px; background: rgba(255,255,255,.7); margin-bottom: 14px; }
+    .orb-card b.s { width: 60%; }
+    #orb-head { top: 110px; font-size: 150px; }
+    #orb-floor { position: absolute; left: 360px; top: 830px; width: 1200px; height: 200px; border-radius: 50%; background: radial-gradient(ellipse, rgba(92,225,230,.45), transparent 70%); }
+  </style>
+  <div id="root" data-composition-id="orbit" data-width="1920" data-height="1080" class="lm-scene">
+    <div class="lm-stars" id="orb-stars"></div>
+    <div id="orb-floor"></div>
+    <div id="orb-stage"><div id="orb-ring"><div class="orb-card" id="orb-c0" style="transform: rotateY(0deg) translateZ(620px); --h:0deg"><i></i><b></b><b class="s"></b></div><div class="orb-card" id="orb-c1" style="transform: rotateY(36deg) translateZ(620px); --h:36deg"><i></i><b></b><b class="s"></b></div><div class="orb-card" id="orb-c2" style="transform: rotateY(72deg) translateZ(620px); --h:72deg"><i></i><b></b><b class="s"></b></div><div class="orb-card" id="orb-c3" style="transform: rotateY(108deg) translateZ(620px); --h:108deg"><i></i><b></b><b class="s"></b></div><div class="orb-card" id="orb-c4" style="transform: rotateY(144deg) translateZ(620px); --h:144deg"><i></i><b></b><b class="s"></b></div><div class="orb-card" id="orb-c5" style="transform: rotateY(180deg) translateZ(620px); --h:180deg"><i></i><b></b><b class="s"></b></div><div class="orb-card" id="orb-c6" style="transform: rotateY(216deg) translateZ(620px); --h:216deg"><i></i><b></b><b class="s"></b></div><div class="orb-card" id="orb-c7" style="transform: rotateY(252deg) translateZ(620px); --h:252deg"><i></i><b></b><b class="s"></b></div><div class="orb-card" id="orb-c8" style="transform: rotateY(288deg) translateZ(620px); --h:288deg"><i></i><b></b><b class="s"></b></div><div class="orb-card" id="orb-c9" style="transform: rotateY(324deg) translateZ(620px); --h:324deg"><i></i><b></b><b class="s"></b></div></div></div>
+    <h2 class="lm-big" id="orb-head">Light, shaped.</h2>
+  </div>
+  <script>
+    (() => {
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#orb-ring", { rotationX: -14, rotationY: 60 }, { rotationX: -8, rotationY: -150, duration: 3, ease: "power1.inOut" }, 0);
+      tl.fromTo("#orb-stage", { z: -900, opacity: 0 }, { z: -300, opacity: 1, duration: 0.8, ease: "power3.out" }, 0);
+      tl.fromTo("#orb-floor", { scaleX: 0.4, opacity: 0 }, { scaleX: 1, opacity: 1, duration: 0.8, ease: "power2.out" }, 0.1);
+      tl.fromTo("#orb-head", { opacity: 0, z: 400, filter: "blur(20px)" }, { opacity: 1, z: 0, filter: "blur(0px)", duration: 0.6, ease: "power3.out" }, 0.5);
+      tl.fromTo("#orb-stars", { x: 0 }, { x: -120, duration: 3, ease: "none" }, 0);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["orbit"] = tl;
+    })();
+  </script>
+</template>

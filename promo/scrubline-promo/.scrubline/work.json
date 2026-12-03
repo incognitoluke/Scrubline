@@ -213,10 +213,10 @@
         "capture"
       ],
       "after": [],
-      "state": "working",
+      "state": "done",
       "owner": "claude",
       "started": "2026-12-03T23:58:52.494Z",
-      "finished": null
+      "finished": "2026-12-03T23:59:04.166Z"
     },
     {
       "id": "r2-media",
@@ -373,5 +373,5 @@
       "finished": null
     }
   ],
-  "updated": "2026-12-03T23:58:58.419Z"
+  "updated": "2026-12-03T23:59:04.166Z"
 }

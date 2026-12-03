@@ -1,0 +1,39 @@
+<!doctype html>
+<!-- Lumen launch: a fictional product film, the project Claude builds inside the Scrubline promo. 12 s, 120 BPM, four scenes, CSS 3D. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="assets/vendor/gsap.min.js"></script>
+    <style>
+      @font-face { font-family: 'Archivo Black'; src: url('assets/fonts/ArchivoBlack-400.woff2') format('woff2'); font-weight: 400; font-display: block; }
+      @font-face { font-family: 'Inter'; src: url('assets/fonts/Inter-Variable.woff2') format('woff2'); font-weight: 400 700; font-display: block; }
+      :root { --lm-night: #07060F; --lm-cyan: #5CE1E6; --lm-violet: #8B5CF6; --lm-pink: #FF4D9D; --lm-gold: #FFC857; --lm-paper: #F4F1FF; }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--lm-night); }
+      #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: Inter, system-ui, sans-serif; color: var(--lm-paper); }
+      .lm-scene { position: absolute; inset: 0; overflow: hidden; background: radial-gradient(ellipse at 50% 40%, #1A1440 0%, #07060F 62%); perspective: 1400px; }
+      .lm-stars { position: absolute; inset: 0; opacity: .5;
+        background-image: radial-gradient(1.5px 1.5px at 12% 22%, #fff, transparent), radial-gradient(1px 1px at 72% 14%, #fff, transparent), radial-gradient(1.5px 1.5px at 84% 64%, #fff, transparent),
+          radial-gradient(1px 1px at 34% 78%, #fff, transparent), radial-gradient(1px 1px at 58% 44%, #fff, transparent), radial-gradient(1.5px 1.5px at 22% 58%, #fff, transparent),
+          radial-gradient(1px 1px at 92% 32%, #fff, transparent), radial-gradient(1px 1px at 6% 88%, #fff, transparent), radial-gradient(1.5px 1.5px at 46% 10%, #fff, transparent); }
+      .lm-big { position: absolute; left: 0; right: 0; text-align: center; font: 400 190px/1 'Archivo Black', sans-serif; letter-spacing: .02em; transform-style: preserve-3d; }
+      .lm-big span { display: inline-block; }
+      .lm-grad { background: linear-gradient(90deg, var(--lm-cyan), var(--lm-violet) 50%, var(--lm-pink)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+      .lm-line { position: absolute; left: 0; right: 0; text-align: center; font: 500 40px Inter, sans-serif; letter-spacing: .02em; color: rgba(244,241,255,.78); }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="12" data-width="1920" data-height="1080">
+      <audio id="music" src="assets/audio/lumen-pulse.mp3" data-start="0" data-duration="12" data-volume="1" data-fade-out="0.8"></audio>
+      <div id="m-core" data-composition-id="core" data-composition-src="compositions/01-core.html" data-start="0" data-duration="3" data-track-index="1" data-width="1920" data-height="1080"></div>
+      <div id="m-orbit" data-composition-id="orbit" data-composition-src="compositions/02-orbit.html" data-start="3" data-duration="3" data-track-index="1" data-width="1920" data-height="1080"></div>
+      <div id="m-field" data-composition-id="field" data-composition-src="compositions/03-field.html" data-start="6" data-duration="3" data-track-index="1" data-width="1920" data-height="1080"></div>
+      <div id="m-reveal" data-composition-id="reveal" data-composition-src="compositions/04-reveal.html" data-start="9" data-duration="3" data-track-index="1" data-width="1920" data-height="1080"></div>
+    </div>
+    <script>
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = gsap.timeline({ paused: true });
+    </script>
+  </body>
+</html>
