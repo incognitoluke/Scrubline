@@ -199,11 +199,11 @@
         "assets/brand/promo.css"
       ],
       "after": [],
-      "state": "queued",
-      "owner": null,
-      "started": null,
+      "state": "working",
+      "owner": "claude",
+      "started": "2026-12-03T23:14:44.577Z",
       "finished": null
     }
   ],
-  "updated": "2026-12-03T23:14:42.581Z"
+  "updated": "2026-12-03T23:14:44.577Z"
 }
