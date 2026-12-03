@@ -33,6 +33,14 @@
     { h: "Any browser", t: "Desktop for editing, a phone for watching and notes. Nothing to install." },
   ];
 
+  // Install in Claude Code (README "Quick start"): each command has its own copy button
+  const INSTALL = [
+    { n: "Add the marketplace", c: "/plugin marketplace add incognitoluke/Scrubline" },
+    { n: "Install the plugin", c: "/plugin install scrubline@scrubline" },
+    { n: "Then, in your video’s repository", c: "/scrubline:open" },
+  ];
+  const COPY_ICON = '<svg class="mm-copy__ico mm-copy__ico--copy" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="1.5"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg><svg class="mm-copy__ico mm-copy__ico--done" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5"/></svg>';
+
   const beam = () => `<svg class="mm-beam" viewBox="0 0 1429 1035" preserveAspectRatio="none" aria-hidden="true">
       <defs>
         <clipPath id="mm-beamclip"><polygon points="392,604 1429,298 1429,458 392,632"/></clipPath>
@@ -109,8 +117,12 @@
   <section id="how" class="mm-wrap mm-fig">
     <div class="mm-fig__head"><h2>The studio, after Claude’s reply.</h2></div>
     <div class="mm-fig__frame"><img src="/art/studio-replied.jpg" width="1440" height="900" loading="lazy" alt="The Scrubline studio on the sample film: a numbered note pinned to the frame, the layered timeline below, and the note with Claude’s reply on the right."></div>
+    <div class="mm-install" aria-labelledby="mm-install-h">
+      <span id="mm-install-h" class="mm-smallcaps mm-c-burgundy">Install in Claude Code</span>
+      <ol class="mm-install__list">${INSTALL.map((s) => `<li class="mm-install__row"><span class="mm-install__note">${s.n}</span><code class="mm-install__cmd">${esc(s.c)}</code><button class="mm-copy" type="button" data-copy="${esc(s.c)}" aria-label="Copy ${esc(s.c)}" title="Copy">${COPY_ICON}</button></li>`).join("")}</ol>
+      <p class="mm-install__status" role="status" aria-live="polite"></p>
+    </div>
   </section>
-
 
   <section class="mm-wrap mm-fine">${FINE.map((f) => `<div><span class="mm-smallcaps mm-c-burgundy">${f.h}</span><p>${f.t}</p></div>`).join("")}</section>
 
@@ -124,6 +136,18 @@
     main.scrollTop = 0;
     for (const b of main.querySelectorAll("[data-signin]")) b.addEventListener("click", (e) => { e.preventDefault(); signIn(); });
     for (const b of main.querySelectorAll("[data-token]")) b.addEventListener("click", (e) => { e.preventDefault(); if (tokenSignIn) tokenSignIn(); });
+    const status = main.querySelector(".mm-install__status");
+    for (const b of main.querySelectorAll("[data-copy]")) b.addEventListener("click", async () => {
+      const text = b.dataset.copy;
+      let ok = false;
+      try { await navigator.clipboard.writeText(text); ok = true; } catch {
+        const code = b.parentElement.querySelector("code"), r = document.createRange();   // no clipboard: select it for Ctrl+C
+        r.selectNodeContents(code); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      }
+      status.textContent = ok ? `Copied ${text}. Paste it into Claude Code.` : "Selected. Press Ctrl+C (⌘C on a Mac) to copy.";
+      if (!ok) return;
+      b.classList.add("is-done"); clearTimeout(b._t); b._t = setTimeout(() => b.classList.remove("is-done"), 1600);
+    });
     // in-page anchors scroll the landing's own scroller (main), not the window, and keep the URL's hash for the dashboard
     for (const a of main.querySelectorAll('a[href^="#"]')) a.addEventListener("click", (e) => {
       const t = main.querySelector(a.getAttribute("href")); if (!t) return;
