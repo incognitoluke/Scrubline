@@ -587,6 +587,8 @@
     },
     "comment.add": async (v) => {
       await flush("comment");                                               // Claude sees the comment and the edits together
+      if (v.kind === "marker") { const mk = { id: rid(), ...M().markerOf({ t: num(v.t, "time", 0, 1e5), format: str(v.format, 60, "format"), label: v.label == null ? "" : str(v.label, 80, "label", { empty: true }), color: v.color }), author: G.login || "you", created: new Date().toISOString() };
+        return writeData("comments", (list) => ({ value: [...list, mk], result: mk }), `Scrubline: marker at ${mk.t.toFixed(2)}s`); }   // a marker on the ruler (no number, never a review comment)
       const target = v.target == null ? null : str(v.target, 200, "target");
       const sound = !!target && target.startsWith("audio:");               // a comment on a sound has no point in the frame
       const c = { id: rid(), t: num(v.t, "time", 0, 1e5), format: str(v.format, 60, "format"), scene: v.scene == null ? null : str(v.scene, 120, "scene"),
@@ -599,6 +601,12 @@
       const id = str(v.id, 40, "id"); if (!/^[\w-]+$/.test(id)) throw err("Bad id.", 400);
       if (v.status != null && !M().STATUSES.includes(v.status)) throw err("Bad status.", 400);
       const reply = v.reply == null ? null : str(v.reply, 4000, "reply");
+      if (v.marker || v.remove) return writeData("comments", (list) => {                // a marker: moved, renamed, recoloured or removed (markers only)
+        const c = list.find((x) => x && x.id === id); if (!c || c.kind !== "marker") throw err("No such marker (it may have been removed).", 404);
+        if (v.remove) return { value: list.filter((x) => x !== c), result: c };
+        const w = v.marker || {}; Object.assign(c, M().markerOf({ ...c, ...(w.t != null ? { t: num(w.t, "time", 0, 1e5) } : {}), ...(w.label != null ? { label: str(w.label, 80, "label", { empty: true }) } : {}), ...(w.color != null ? { color: w.color } : {}) }));
+        return { value: list, result: c };
+      }, `Scrubline: ${v.remove ? "remove" : "change"} marker ${id}`);
       return writeData("comments", (list) => {
         const c = list.find((x) => x && x.id === id);
         if (!c) throw err("No such comment (it may have been removed).", 404);

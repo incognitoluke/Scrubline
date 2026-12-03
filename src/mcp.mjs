@@ -425,7 +425,7 @@ server.tool("scrubline_plan", {
   return gitLock(async () => {
     const cur = readWork(s), keep = append && cur ? cur.units : [];
     if (!append && cur && cur.units.some((u) => u.state === "working")) throw new Error(`Units are still working (${cur.units.filter((u) => u.state === "working").map((u) => u.id).join(", ")}): finish them, or pass append: true.`);
-    const comments = await call("comments").catch(() => []);
+    const comments = (await call("comments").catch(() => [])).filter((c) => c.kind !== "marker");
     const ids = new Set(keep.map((u) => u.id)), next = [];
     for (const u of units) {
       if (!UNIT_ID.test(String(u.id || ""))) throw new Error(`Unit id "${u.id}" must be short: letters, digits, - _ . (up to 64).`);
@@ -611,9 +611,10 @@ server.tool("scrubline_comments", {
 }, async ({ status = "open", claim }) => {
   need(); await syncIn(true);
   // a reviewer's reply after Claude's fix is a follow-up ("it's still there"): the studio reopens the comment, and one that
-  // is still "fixed" (an older studio, or a reply written into the file) is counted as open too, so it's never missed
+  // is still "fixed" (an older studio, or a reply written into the file) is counted as open too, so it's never missed.
+  // Markers on the ruler (kind "marker", in the same file) are the reviewer's own navigation, never review comments.
   const followUp = (c) => c.status === "fixed" && !/claude|codex/i.test((c.replies || []).at(-1)?.author || "claude");
-  const list = (await call("comments")).filter((c) => status === "all" || (status === "open" ? c.status === "open" || followUp(c) : c.status === status && !(status === "fixed" && followUp(c))))
+  const list = (await call("comments")).filter((c) => c.kind !== "marker").filter((c) => status === "all" || (status === "open" ? c.status === "open" || followUp(c) : c.status === status && !(status === "fixed" && followUp(c))))
     .sort((a, b) => a.t - b.t);
   if (!list.length) return text(status === "open" ? "No open comments." : "No comments.");
   const toClaim = claim ? list.filter((c) => c.status === "open" && !c.claim) : [];

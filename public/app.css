@@ -942,15 +942,24 @@ body.frame-mode .scrubline-canvas, .sl-studio.is-full .scrubline-canvas { displa
 .cv-box.is-also { outline: 1.5px dashed var(--sl-select); }
 .scrubline-frame { touch-action: none; }
 
-/* ── The eye on a layer: hide it in this studio only ── */
+/* ── Layer switches (docs/studio-editor/02 §2.5): eye = in the film (saved), solo, lock, and hidden in this studio only (H) ── */
 .scrubline-lrow { position: relative; }
-.scrubline-eye { position: absolute; left: 6px; top: 50%; transform: translateY(-50%); z-index: 1; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px;
-  padding: 0; border: 0; border-radius: var(--sl-radius-2); background: none; color: var(--sl-text-tertiary); cursor: pointer; opacity: .55; }
-.scrubline-lrow:hover .scrubline-eye, .scrubline-eye:focus-visible { opacity: 1; }
-.scrubline-eye:hover { background: var(--sl-surface-3); color: var(--sl-text-primary); }
-.scrubline-lrow.is-peeked .scrubline-eye { opacity: 1; color: var(--sl-text-primary); }
-.scrubline-lrow.is-peeked .sl-tl__lbl > :not(code) { opacity: .45; }
-.sl-tl.is-lbl-off .scrubline-eye { display: none; }
+.scrubline-lsw { position: absolute; left: 4px; top: 50%; transform: translateY(-50%); z-index: 1; display: flex; gap: 1px; }
+.scrubline-sw { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--sl-radius-2); background: none;
+  color: var(--sl-text-tertiary); cursor: pointer; opacity: .55; font: 600 10px/1 var(--sl-font-mono); }
+.scrubline-lrow:hover .scrubline-sw, .scrubline-sw:focus-visible { opacity: 1; }
+.scrubline-sw:hover { background: var(--sl-surface-3); color: var(--sl-text-primary); }
+.scrubline-sw:disabled { cursor: default; background: none; }
+.scrubline-eye[aria-pressed="false"] { opacity: 1; color: var(--sl-status-unsaved); }
+.scrubline-solo[aria-pressed="true"] { opacity: 1; background: var(--sl-p-ochre-500); color: var(--sl-p-ink-975); }
+.scrubline-lock[aria-pressed="true"] { opacity: 1; color: var(--sl-text-primary); background: var(--sl-surface-3); }
+.scrubline-peek { opacity: .8; }
+.scrubline-lrow .sl-tl__lbl.is-sub { padding-left: 66px; }
+.scrubline-lrow.is-peeked .sl-tl__lbl.is-sub { padding-left: 85px; }
+.scrubline-lrow.is-peeked .sl-tl__lbl > :not(code), .scrubline-lrow.is-locked .sl-tl__lbl > * { opacity: .45; }
+.scrubline-lrow.is-locked .sl-tl__lbl { cursor: not-allowed; }
+.sl-tl.is-lbl-off .scrubline-lsw { display: none; }
+.sl-tl.is-lbl-off .scrubline-lrow .sl-tl__lbl.is-sub { padding-left: 7px; }
 .sl-tbar.is-peeked { opacity: .3; }
 /* "Record a draft" (hosted): only the picture is on screen while the broker records this tab */
 .sl-studio.is-recording .scrubline-full, .sl-studio.is-recording #scrubline-canvas, .sl-studio.is-recording .sl-pin, .sl-studio.is-recording .scrubline-workstrip,
@@ -1092,3 +1101,35 @@ span.scrubline-ec__rs { cursor: default; }
 .scrubline-kfm.is-out { clip-path: path("M4.5 0 A4.5 4.5 0 0 1 4.5 9 L0 4.5Z"); }
 /* the inspector widens for Effect Controls: its group spans the panel */
 .sl-studio--kf .scrubline-grp[data-grp="kf"] > .scrubline-grp__b { padding: 6px 10px 12px; }
+
+/* ── Workspace (docs/studio-editor/02): timecode modes, loop range, speed, zoom slider, markers on the ruler ── */
+.i-loop{--i:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><path d='M4 11V9a3 3 0 0 1 3-3h12l-3-3M20 13v2a3 3 0 0 1-3 3H5l3 3'/></svg>")}
+.sl-transport button.sl-tc { padding: 4px 6px; border: 0; border-radius: var(--sl-radius-2); background: none; color: inherit; cursor: pointer; }
+.sl-transport button.sl-tc:hover { background: var(--sl-surface-2); }
+.scrubline-loopctl { display: flex; align-items: center; }
+.scrubline-loopctl #scrubline-loop-range:empty { display: none; }
+.scrubline-loopctl #scrubline-loop-range { font-size: 11px; }
+#scrubline-loop[aria-pressed="true"] { color: var(--sl-p-ochre-500); }
+.scrubline-rate { appearance: none; -webkit-appearance: none; padding: 0 8px; min-width: 48px; text-align: center; }
+.scrubline-rate.is-shuttle { color: var(--sl-p-ochre-500); }
+.scrubline-zoomctl { display: flex; align-items: center; gap: 2px; }
+.scrubline-zoomctl .sl-range { width: 96px; }
+.sl-ruler > .scrubline-loopstrip { position: absolute; left: 0; right: 0; top: 0; height: 6px; cursor: col-resize; }
+.sl-ruler > .scrubline-loopstrip:hover { background: color-mix(in srgb, var(--sl-p-ochre-500) 18%, transparent); }
+.sl-ruler > .scrubline-loopband { position: absolute; top: 0; height: 6px; background: color-mix(in srgb, var(--sl-text-tertiary) 45%, transparent); cursor: col-resize; }
+.sl-ruler > .scrubline-loopband.is-on { background: color-mix(in srgb, var(--sl-p-ochre-500) 70%, transparent); }
+.scrubline-marker { position: absolute; top: 14px; height: 14px; min-width: 9px; margin-left: -4.5px; padding: 0; border: 0; background: none; cursor: grab; z-index: 2; display: flex; align-items: flex-start; --mk: var(--sl-p-ochre-500); }
+.scrubline-marker::before { content: ""; width: 9px; height: 9px; flex: none; background: var(--mk); clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%); }
+.scrubline-marker::after { content: ""; position: absolute; left: 4px; top: 9px; width: 1px; height: 6px; background: var(--mk); }
+.scrubline-marker > span { margin-left: 3px; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 10px/9px var(--sl-font-ui); color: var(--sl-text-secondary); }
+.scrubline-marker:focus-visible { outline: 2px solid var(--sl-focus-ring); }
+.mk-yellow { --mk: var(--sl-p-ochre-500); } .mk-red { --mk: #D9534F; } .mk-orange { --mk: #E08A3C; } .mk-green { --mk: var(--sl-p-pine-400); } .mk-blue { --mk: #4F8FD9; } .mk-purple { --mk: #9B6BD3; }
+.scrubline-mkedit { position: absolute; z-index: 60; width: 240px; padding: 10px; display: grid; gap: 8px; background: var(--sl-surface-1); border: 1px solid var(--sl-line-strong); border-radius: var(--sl-radius-3, 6px); box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.scrubline-mkcols { display: flex; gap: 6px; }
+.scrubline-mkcol { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: var(--mk); cursor: pointer; }
+.scrubline-mkcol[aria-checked="true"] { box-shadow: 0 0 0 2px var(--sl-surface-1), 0 0 0 3.5px var(--sl-text-primary); }
+/* the transport keeps to one row as the deck narrows (it spans the picture only when the comments panel is open) */
+.sl-transport { container-type: inline-size; }
+@container (max-width: 1100px) { .scrubline-loopctl #scrubline-loop-range, .scrubline-beat { display: none; } .scrubline-zoomctl .sl-range { width: 64px; } .scrubline-vol .sl-range { width: 48px; } }
+@container (max-width: 860px) { .scrubline-vol .sl-range, .sl-transport .sl-tc span { display: none; } #scrubline-snap { font-size: 0; gap: 0; } }
+@container (max-width: 720px) { .scrubline-zoomctl .sl-range, #scrubline-prev, #scrubline-next { display: none; } }

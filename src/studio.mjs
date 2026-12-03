@@ -11,7 +11,7 @@ import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as G from "./git.mjs";
-import { nextN, numbered, STATUSES } from "./merge-core.js";
+import { markerOf, nextN, numbered, STATUSES } from "./merge-core.js";
 import { createExports } from "./exports.mjs";
 import { parseRoot, sceneSrc, tagsOf } from "./compositions.js";
 import { createUndo } from "./undo.mjs";
@@ -232,6 +232,8 @@ export async function createStudio({ project, repo = null, base = null, host = "
       if (p === "/api/work" && req.method === "GET") return send(res, 200, readJSON(WORK, null));   // Claude's work units (written by the MCP server)
       if (p === "/api/comments" && req.method === "POST") {
         const v = await body(req); const list = readJSON(COMMENTS, []);
+        if (v.kind === "marker") { const mk = { id: crypto.randomUUID().slice(0, 8), ...markerOf(v), author: v.author || "you", created: new Date().toISOString() };   // a marker on the ruler
+          fs.mkdirSync(path.dirname(COMMENTS), { recursive: true }); list.push(mk); writeJSON(COMMENTS, numbered(list)); return send(res, 200, mk); }
         const audioT = typeof v.target === "string" && v.target.startsWith("audio:");      // a comment on a sound has no point in the frame
         const under = Array.isArray(v.under) ? v.under.filter((x) => typeof x === "string" && x && x !== v.target).slice(0, 5).map((x) => x.slice(0, 120)) : [];
         const c = { id: crypto.randomUUID().slice(0, 8), n: nextN(list), t: +v.t, format: v.format, scene: v.scene, x: audioT && v.x == null ? null : v.x, y: audioT && v.y == null ? null : v.y, target: v.target || null,
@@ -240,9 +242,12 @@ export async function createStudio({ project, repo = null, base = null, host = "
         numbered(list); list.push(c); writeJSON(COMMENTS, list); return send(res, 200, c);
       }
       const cm = p.match(/^\/api\/comments\/([\w-]+)$/);
-      if (cm && req.method === "PATCH") {
-        const v = await body(req); const list = readJSON(COMMENTS, []); const c = list.find((x) => x.id === cm[1]);
+      if (cm && (req.method === "PATCH" || req.method === "DELETE")) {
+        const v = req.method === "PATCH" ? await body(req) : {}; const list = readJSON(COMMENTS, []); const c = list.find((x) => x.id === cm[1]);
         if (!c) return send(res, 404, { error: "no such comment" });
+        if (c.kind === "marker") { if (req.method === "DELETE") list.splice(list.indexOf(c), 1); else Object.assign(c, markerOf({ ...c, ...v }));   // a marker: moved, renamed, recoloured or removed
+          writeJSON(COMMENTS, list); return send(res, 200, c); }
+        if (req.method === "DELETE") return send(res, 400, { error: "only a marker can be deleted" });
         if (v.status && !STATUSES.includes(v.status)) return send(res, 400, { error: "status must be " + STATUSES.join(", ") });
         const now = new Date().toISOString();
         // a person's reply on a fixed comment ("it's still there") reopens it, so the agent sees it again with the open ones

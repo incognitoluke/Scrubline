@@ -298,7 +298,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
 /* </scrubline-runtime> */
 
 (() => {
-  const FPS = 30;
+  let FPS = 30;                                      // the format's frame rate (data-fps on its main composition, as tools/export.mjs reads it), set at boot
   window.__scrublineLive = true;   // scene files carry baked retiming for renders; the studio applies it live instead
   const $ = (id) => document.getElementById(id);
   const qs = new URLSearchParams(location.search);
@@ -314,25 +314,39 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
               openRound: null, snap: true, vol: 0.8, muted: false, cmp: null, full: false, saveState: "saved", lastClaude: null, mute: {} };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const res = (u) => (/^(https?:)?\/\//.test(u) ? u : (S.fmt.res ?? S.fmt.base) + u);
-  const fmtTC = (t) => { const m = Math.floor(t / 60), s = t - m * 60; return String(m).padStart(2, "0") + ":" + s.toFixed(2).padStart(5, "0"); };
+  /** Timecode in the mode a click on it chose (S.tc): frames MM:SS:FF (HH:MM:SS:FF past an hour, the default) · seconds 00:05.12 · beats Bar 3 · 2. */
+  const fmtTC = (t, mode = S.tc) => {
+    if (mode === "beats" && S.beats.length) { const i = beatAt(t); return "Bar " + (Math.floor(i / 4) + 1) + " · " + (i % 4 + 1); }
+    if (mode === "seconds") { const m = Math.floor(t / 60), s = t - m * 60; return String(m).padStart(2, "0") + ":" + s.toFixed(2).padStart(5, "0"); }
+    const r = Math.round(FPS) || 30, f = Math.round(t * FPS + 1e-6), s = Math.floor(f / FPS + 1e-9), p = (n) => String(n).padStart(2, "0");
+    return (s >= 3600 ? p(Math.floor(s / 3600)) + ":" : "") + p(Math.floor(s / 60) % 60) + ":" + p(s % 60) + ":" + p(Math.min(r - 1, Math.round(f - s * FPS)));
+  };
   const fmtT = (t) => { const m = Math.floor(t / 60), s = t - m * 60; return m + ":" + s.toFixed(2).padStart(5, "0"); };   // 0:03.30, as in a thread
   const STATIC = !!window.SCRUBLINE_STATIC;          // hosted demo: no server; edits and comments live in this browser
   const HOSTED = () => !!window.SCRUBLINE_API;
   const store = { get(k, d) { try { const v = localStorage.getItem("scrubline." + k); return v ? JSON.parse(v) : d; } catch { return d; } },
                   set(k, v) { try { localStorage.setItem("scrubline." + k, JSON.stringify(v)); } catch {} } };
   const ss = { get(k) { try { return sessionStorage.getItem(k); } catch { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch {} }, del(k) { try { sessionStorage.removeItem(k); } catch {} } };
+  // workspace (docs/studio-editor/02): timecode mode, playback rate (speed menu × J/K/L shuttle; negative plays backwards), loop range, solo, lock
+  Object.assign(S, { tc: store.get("tc", "frames"), speed: 1, rate: 1, loop: null, markers: [], solo: [], locks: [] });
+  { let list = [];   // .scrubline/comments.json holds the ruler's markers too (kind "marker"): S.comments is the review comments only, S.markers the markers
+    Object.defineProperty(S, "comments", { enumerable: true, get: () => list, set: (l) => { l = Array.isArray(l) ? l : []; list = l.filter((c) => c && c.kind !== "marker"); S.markers = l.filter((c) => c && c.kind === "marker"); } }); }
+  const MARKER_COLORS = ["yellow", "red", "orange", "green", "blue", "purple"];          // as src/merge-core.js markerOf()
+  const markerOf = (v) => ({ kind: "marker", t: +clamp(+v.t || 0, 0, 1e5).toFixed(3), format: String(v.format || "").slice(0, 60), label: String(v.label || "").slice(0, 80), color: MARKER_COLORS.includes(v.color) ? v.color : "yellow" });
   async function staticApi(p, o) {
     const m = (o.method || "GET").toUpperCase(), seed = async (k) => store.get(k, null) ?? (await (await fetch("api/" + k + ".json")).json());
     if (p === "project" || p === "assets") return (await fetch("api/" + p + ".json")).json();
     if (p === "overrides") { if (m === "PUT") { store.set("overrides", JSON.parse(o.body)); return { ok: true }; } return seed("overrides"); }
     if (p === "comments") {
       const list = await seed("comments"); if (m !== "POST") return list;
+      if (JSON.parse(o.body).kind === "marker") { const c = { id: Math.random().toString(36).slice(2, 10), ...markerOf(JSON.parse(o.body)), author: "you", created: new Date().toISOString() }; list.push(c); store.set("comments", list); return c; }
       const v = JSON.parse(o.body), n = list.reduce((a, c) => Math.max(a, Number.isInteger(c.n) ? c.n : 0), 0) + list.filter((c) => !Number.isInteger(c.n)).length + 1;
       const c = { id: Math.random().toString(36).slice(2, 10), n, ...v, author: "you", status: "open", created: new Date().toISOString(), replies: [] };
       list.push(c); store.set("comments", list); return c;
     }
     const cm = p.match(/^comments\/(.+)$/);
     if (cm) { const list = await seed("comments"), c = list.find((x) => x.id === cm[1]), v = JSON.parse(o.body || "{}");
+      if (c && c.kind === "marker") { if (m === "DELETE") list.splice(list.indexOf(c), 1); else Object.assign(c, markerOf({ ...c, ...v })); store.set("comments", list); return c; }
       if (c) { if (v.status) { c.status = v.status; c.statusAt = new Date().toISOString(); delete c.claim; } if (v.reply) (c.replies ||= []).push({ author: v.author || "you", text: v.reply, at: new Date().toISOString() }); store.set("comments", list); } return c; }
     return {};
   }
@@ -370,7 +384,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     const OFF = { left: 30, right: 30, deck: 49, labels: 28 };        // a rail; the deck keeps its transport row (48 + its edge)
     const STAGE_W = 360, STAGE_H = 200, TRACKS_W = 240, SNAP = 48, STEP = 16, BIG = 64;
     const NAMES = { left: "assets panel", right: "comments panel", deck: "timeline", labels: "layer names" };
-    const KEYS = { left: "[", right: "]", deck: "\\" };
+    const KEYS = { left: "[", right: "]", deck: "⇧\\" };
     const tl = $("scrubline-tl"), viewEl = $("scrubline-view"), handles = [...document.querySelectorAll(".scrubline-split[data-panel]")];
     const saved = store.get("panels", null) || {}, num = (v, d) => (Number.isFinite(v) ? v : d);
     const P = { off: {} }, E = {};                                     // P: what the person chose; E: what fits right now
@@ -502,6 +516,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     const n = S.fmt.scenes.length, steps = () => S.fmt.scenes.map((m) => !!m.done);
     loading(`Loading scenes · 0 of ${n}`, steps(), "");
     const doc = new DOMParser().parseFromString(await (await fetch(S.fmt.base + "index.html")).text(), "text/html");
+    FPS = +(doc.querySelector('[data-composition-id="main"]') || { getAttribute: () => 0 }).getAttribute("data-fps") || 30;   // as tools/export.mjs formatsIn()
     // load the project's own head resources (stylesheets, then scripts one by one, in document order)
     const ui = document.querySelector("link[data-scrubline-ui]"), addCss = (css) => { const st = document.createElement("style"); st.textContent = css; ui ? ui.before(st) : document.head.prepend(st); };
     for (const l of doc.querySelectorAll('head link[rel="stylesheet"]')) {   // scoped to the stage, so the film's rules never restyle the studio
@@ -551,6 +566,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (FRAME_MODE) { seek(t); requestAnimationFrame(() => requestAnimationFrame(() => { window.__scrublineReady = true; })); return; }
     try { S.mute = JSON.parse(sessionStorage.getItem("scrubline.lanes") || "{}") || {}; } catch { S.mute = {}; }
     try { S.peek = JSON.parse(sessionStorage.getItem("scrubline.peek." + S.fmt.id) || "[]") || []; } catch { S.peek = []; }
+    for (const k of ["solo", "locks"]) try { S[k] = JSON.parse(ss.get(`scrubline.${k}.${S.fmt.id}`) || "[]") || []; } catch { S[k] = []; }
     applyPeek();
     S.vol = clamp(+store.get("vol", 0.8), 0, 1); $("scrubline-vol").value = Math.round(S.vol * 100);
     loadAssets(); if (!STATIC) api("git").then((g) => { renderGit(g); afterReload(); }).catch(() => {});
@@ -558,7 +574,9 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     loadUndo();
     if (STATIC) setLive("demo"); else live();
     S.filter = store.get("filter." + S.project.name, "open");
-    seek(t); renderTimeline(); renderInspector(); renderComments(); renderBar(); renderSave(); syncCompareBtn(); loadWork();
+    const sv = store.get(viewKey(), null);                                   // the timeline opens fitted, or at the view saved for this project
+    if (sv && sv.v1 > sv.v0 && sv.v1 <= S.fmt.duration + 1e-6) { S.v0 = sv.v0; S.v1 = sv.v1; } else { S.v0 = 0; S.v1 = S.fmt.duration; }
+    seek(t); renderTimeline(); renderInspector(); renderComments(); renderBar(); renderSave(); syncCompareBtn(); loadWork(); renderTransport();
     setInterval(renderWork, 30000);                                          // "· 2 min ago", and hiding a finished plan after 10 minutes
     for (const l of S.lanes) loadPeaks(l);
     S.booted = true; schedulePreload();                                       // then warm the last few versions for Compare
@@ -915,10 +933,22 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   function applyPeek() {
     let st = document.getElementById("scrubline-peek");
     if (!st) { st = document.createElement("style"); st.id = "scrubline-peek"; document.head.appendChild(st); }
-    const els = FRAME_MODE ? [] : (S.peek || []).map((k) => { const i = k.indexOf(":"), m = S.mounts.find((x) => x.cid === k.slice(0, i)); return m && m.el ? m.el.querySelector("#" + CSS.escape(k.slice(i + 1))) : null; }).filter(Boolean);
+    const elOf = (k) => { const i = k.indexOf(":"), m = S.mounts.find((x) => x.cid === k.slice(0, i)); return m && m.el ? m.el.querySelector("#" + CSS.escape(k.slice(i + 1))) : null; };
+    const keys = [...(S.peek || [])], so = FRAME_MODE ? [] : S.solo || [], se = so.map(elOf).filter(Boolean), scs = new Set(so.map((k) => k.slice(0, k.indexOf(":"))));
+    if (se.length) for (const l of allLayers()) if (l.el && scs.has(l.scene) && !so.includes(l.key) && !se.some((e) => e.contains(l.el) || l.el.contains(e))) keys.push(l.key);   // solo: the rest of its scene hides
+    const els = FRAME_MODE ? [] : keys.map(elOf).filter(Boolean);
     // never in a recorded draft (the studio is .is-recording then): the eye is for looking, not for the film
     st.textContent = els.length ? els.map((el) => ".sl-studio:not(.is-recording) #" + CSS.escape(el.id)).join(",") + "{visibility:hidden!important}" : "";
     S.peekEls = els;
+  }
+  const isLocked = (k) => (S.locks || []).includes(k);
+  /** Solo (S) and lock: studio only, kept for the tab (sessionStorage), per format. */
+  function toggleSwitch(kind, key) {
+    const l = new Set(S[kind] || []); if (l.has(key)) l.delete(key); else l.add(key);
+    S[kind] = [...l]; ss.set(`scrubline.${kind}.${S.fmt.id}`, JSON.stringify(S[kind]));
+    if (kind === "locks" && l.has(key) && (S.sel === key || (S.multi || []).includes(key))) { if (S.sel === key) S.sel = null; S.multi = (S.multi || []).filter((k) => k !== key); renderInspector(); }
+    if (kind === "solo") { applyPeek(); const t = S.cur; S.cur = -1; seek(t); }
+    renderTimeline(); drawSel();
   }
   function togglePeek(key) {
     const l = new Set(S.peek || []); if (l.has(key)) l.delete(key); else l.add(key);
@@ -982,15 +1012,16 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         if (off !== c.el.hasAttribute("data-scrubline-off")) c.el.toggleAttribute("data-scrubline-off", off);
       }
     }
+    const fwd = S.playing && S.rate > 0;                                     // backwards (J) the picture scrubs and the sound waits
     for (const xm of S.videos.concat(S.media)) {
       const local = S.cur - xm.m.start - xm.at;
       if (local < 0 || local > xm.dur || xm.m.el.hidden || (S.hiddenEls || []).concat(S.peekEls || []).some((h) => h.contains(xm.v))) { if (!xm.v.paused) xm.v.pause(); continue; }
       const want = xm.from + local;
-      if (S.playing) { if (xm.v.paused) xm.v.play().catch(() => {}); if (Math.abs(xm.v.currentTime - want) > 0.25) xm.v.currentTime = want; }
+      if (fwd) { if (xm.v.playbackRate !== S.rate) xm.v.playbackRate = S.rate; if (xm.v.paused) xm.v.play().catch(() => {}); if (Math.abs(xm.v.currentTime - want) > 0.25) xm.v.currentTime = want; }
       else { if (!xm.v.paused) xm.v.pause(); if (Math.abs(xm.v.currentTime - want) > 0.02) xm.v.currentTime = want; }
     }
     const off = +musicOv().offset || 0;
-    if (S.playing && audio.src) { if (S.cur < off) { if (!audio.paused) audio.pause(); } else if (audio.paused && !audio.ended) { try { audio.currentTime = S.cur - off; } catch {} audio.play().catch(() => {}); } }
+    if (fwd && audio.src) { if (S.cur < off) { if (!audio.paused) audio.pause(); } else if (audio.paused && !audio.ended) { try { audio.currentTime = S.cur - off; } catch {} audio.play().catch(() => {}); } }
     applyGain();
     if (S.cmp && S.cmp.win) try { S.cmp.win.scrubline.seek(S.cur); } catch {}
     if (S.cmp) { const tc = $("scrubline-cmp-tc"); if (tc) tc.textContent = fmtTC(S.cur); }
@@ -999,6 +1030,9 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     ss.set("scrubline.t", S.cur.toFixed(3));
     $("scrubline-tc").textContent = fmtTC(S.cur);
     $("scrubline-beat").textContent = (S.beats.length ? "Beat " + beatAt(S.cur) + " · " : "") + (now ? sceneName(now.cid) : "");
+    if (S.playing && (S.cur > S.v1 + 1e-6 || S.cur < S.v0 - 1e-6) && S.v1 - S.v0 < S.fmt.duration - 1e-6) {   // the view follows the playhead: a page at a time
+      const sp = S.v1 - S.v0, a = clamp(S.rate < 0 ? S.cur - sp : S.cur, 0, S.fmt.duration - sp); S.v0 = a; S.v1 = a + sp; renderTimeline();
+    }
     $("scrubline-head").style.left = x(S.cur) + "px";
     if (!S.focus || S.focus !== (now && now.cid)) { if (!S.pinnedFocus) { S.focus = now && now.cid; renderTimeline(); renderLeft(); } }
     document.querySelectorAll(".sl-scene[data-cid]").forEach((e) => e.classList.toggle("is-current", e.dataset.cid === (now && now.cid)));
@@ -1007,19 +1041,58 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   function loop() {
     if (!S.playing) return;
     const off = +musicOv().offset || 0;
-    const fromAudio = !audio.paused && audio.readyState >= 2 && !audio.ended;
-    const t = fromAudio ? audio.currentTime + off : (performance.now() - S.clock0) / 1000;
-    if (fromAudio) S.clock0 = performance.now() - t * 1000;
+    const fromAudio = S.rate > 0 && !audio.paused && audio.readyState >= 2 && !audio.ended;
+    const t = fromAudio ? audio.currentTime + off : (performance.now() - S.clock0) / 1000 * S.rate;
+    if (fromAudio) S.clock0 = performance.now() - t * 1000 / S.rate;
+    const L = loopOn();                                                      // a loop range wraps, either way
+    if (L && !S.drafting && (S.rate > 0 ? t >= L.b : t <= L.a)) { jumpTo(S.rate > 0 ? L.a : L.b); return requestAnimationFrame(loop); }
     if (t >= S.fmt.duration) { seek(S.fmt.duration); pause(); if (S.drafting) draftEnded(); return; }
+    if (t <= 0 && S.rate < 0) { seek(0); pause(); return; }
     seek(t); requestAnimationFrame(loop);
+  }
+  /** Carry on playing from t (a loop wrapping): the clock and the music jump there. */
+  function jumpTo(t) {
+    S.clock0 = performance.now() - t * 1000 / S.rate; const off = +musicOv().offset || 0;
+    if (S.rate > 0 && audio.src) { if (t >= off) { try { audio.currentTime = t - off; } catch {} } else audio.pause(); }
+    seek(t);
   }
   function play() {
     ensureAudioGraph(); if (ac && ac.state === "suspended") ac.resume().catch(() => {});
-    if (S.cur >= S.fmt.duration - 0.02) seek(0); S.playing = true; playBtn(true); S.clock0 = performance.now() - S.cur * 1000;
-    const off = +musicOv().offset || 0; if (S.cur >= off) { try { audio.currentTime = S.cur - off; } catch {} audio.play().catch(() => {}); }
+    const L = S.drafting ? null : loopOn();
+    if (S.rate > 0 && (L ? S.cur < L.a - 1e-3 || S.cur >= L.b - 0.02 : S.cur >= S.fmt.duration - 0.02)) seek(L ? L.a : 0);
+    if (S.rate < 0 && (L ? S.cur > L.b + 1e-3 || S.cur <= L.a + 0.02 : S.cur <= 0.02)) seek(L ? L.b : S.fmt.duration);
+    S.playing = true; playBtn(true); S.clock0 = performance.now() - S.cur * 1000 / S.rate;
+    audio.playbackRate = Math.abs(S.rate); audio.preservesPitch = true;     // the speed menu and J/L keep the pitch
+    const off = +musicOv().offset || 0; if (S.rate > 0 && S.cur >= off) { try { audio.currentTime = S.cur - off; } catch {} audio.play().catch(() => {}); }
     requestAnimationFrame(loop);
   }
-  function pause() { S.playing = false; audio.pause(); playBtn(false); seek(S.cur); }
+  function pause() { S.playing = false; S.rate = S.speed; audio.pause(); playBtn(false); seek(S.cur); renderTransport(); }
+  /** Play at this rate (negative: backwards) from where the playhead is. */
+  function setRate(r) {
+    S.rate = r; audio.playbackRate = Math.abs(r); audio.preservesPitch = true;
+    if (!S.playing) return renderTransport();
+    S.clock0 = performance.now() - S.cur * 1000 / r; if (r < 0) audio.pause(); seek(S.cur); renderTransport();
+  }
+  /** J / L: play backwards / forwards at the chosen speed; pressed again the same way: 2×, then 4× (K stops). */
+  function shuttle(d) {
+    const r = S.playing && Math.sign(S.rate) === d ? d * Math.min(Math.abs(S.rate) * 2, 4 * S.speed) : d * S.speed;
+    if (S.playing) setRate(r); else { S.rate = r; play(); renderTransport(); }
+  }
+  const stepFrame = (d) => seek((Math.round(S.cur * FPS + 1e-6) + d) / FPS);   // one frame of this format, on the frame grid
+  const loopOn = () => (S.loop && S.loop.on && S.loop.b > S.loop.a + 1e-3 ? S.loop : null);
+  /** The loop range (I / O, the ruler's top strip, ⟲): { a, b } or null to clear (⌥X). Studio only, never saved. */
+  function setLoop(v) { S.loop = v && v.b > v.a + 1e-3 ? { a: clamp(v.a, 0, S.fmt.duration), b: clamp(v.b, 0, S.fmt.duration), on: v.on !== false } : null; renderTimeline(); renderTransport(); }
+  const loopIn = (t) => setLoop({ a: t, b: S.loop && S.loop.b > t + 1e-3 ? S.loop.b : S.fmt.duration }), loopOut = (t) => setLoop({ a: S.loop && S.loop.a < t - 1e-3 ? S.loop.a : 0, b: t });
+  /** ⟲: loop the range set, or with none the scene under the playhead. */
+  function toggleLoop() { if (S.loop) { S.loop.on = !S.loop.on; renderTimeline(); return renderTransport(); } const m = sceneAt(S.cur); setLoop(m && !m.root ? { a: m.start, b: m.start + m.dur } : { a: 0, b: S.fmt.duration }); }
+  function renderTransport() {
+    if (FRAME_MODE || !S.fmt) return;
+    const L = S.loop, lb = $("scrubline-loop"), tcb = $("scrubline-tcmode"), rt = $("scrubline-rate");
+    if (tcb) tcb.title = `Timecode in ${S.tc === "beats" && !S.beats.length ? "frames" : S.tc}, ${Math.round(FPS * 100) / 100} fps · click for ${S.tc === "frames" ? "seconds" : S.tc === "seconds" && S.beats.length ? "beats" : "frames"}`;
+    $("scrubline-tc").textContent = fmtTC(S.cur); $("scrubline-dur").textContent = "/ " + fmtTC(S.fmt.duration);
+    if (lb) { lb.setAttribute("aria-pressed", !!loopOn()); lb.title = L ? `Loop ${fmtTC(L.a)}–${fmtTC(L.b)} ${L.on ? "on" : "off"} (I / O to change, ⌥X to clear)` : "Loop the scene (or set a range: I / O, or drag on the ruler's top edge)"; $("scrubline-loop-range").textContent = L ? fmtTC(L.a) + "–" + fmtTC(L.b) : ""; $("scrubline-loop-x").hidden = !L; lb.parentElement.classList.toggle("has-range", !!L); }
+    if (rt) { rt.value = String(S.speed); const sh = S.playing && S.rate !== S.speed; rt.title = sh ? `Playing at ${S.rate < 0 ? "−" : ""}${Math.abs(S.rate)}× (J / K / L)` : "Playback speed (studio only; the pitch stays)"; rt.classList.toggle("is-shuttle", sh); }
+  }
   function stepBeat(dir) { if (!S.beats.length) return seek(S.cur + dir * 0.5); const i = beatAt(S.cur), on = Math.abs(S.beats[i] - S.cur) < 0.02; seek(S.beats[clamp(dir > 0 ? (S.cur < S.beats[0] - 1e-3 ? 0 : i + 1) : on ? i - 1 : i, 0, S.beats.length - 1)]); }
 
   // ------------------------------------------------------------ timeline
@@ -1028,9 +1101,90 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   const tAt = (px) => S.v0 + (px / trackW()) * (S.v1 - S.v0);
   const pos = (a, b) => `left:${x(a).toFixed(1)}px;width:${Math.max(4, x(b) - x(a)).toFixed(1)}px`;
   const zoomLabel = () => { const z = S.fmt.duration / (S.v1 - S.v0); return z < 1.02 ? "Fit" : Math.round(z * 100) + "%"; };
-  function setZoom(v0, v1) { S.v0 = clamp(v0, 0, S.fmt.duration); S.v1 = clamp(v1, S.v0 + 0.2, S.fmt.duration); renderTimeline(); }
-  function zoomBy(f) { const span = clamp((S.v1 - S.v0) / f, 0.4, S.fmt.duration); const c = clamp(S.cur, S.v0, S.v1); let a = c - (c - S.v0) * span / (S.v1 - S.v0); a = clamp(a, 0, S.fmt.duration - span); setZoom(a, a + span); }
-  function fitAll() { S.v0 = 0; S.v1 = S.fmt.duration; S.pinnedFocus = false; renderTimeline(); }
+  const MIN_SPAN = 0.25;                                                     // the closest zoom: a few frames across the track
+  function setZoom(v0, v1) { S.v0 = clamp(v0, 0, S.fmt.duration); S.v1 = clamp(v1, S.v0 + Math.min(MIN_SPAN, S.fmt.duration), S.fmt.duration); saveView(); renderTimeline(); }
+  /** Zoom by f about time c, which stays under the same pixel (the playhead for = and −, the pointer for ⌘/Ctrl+wheel and pinch). */
+  function zoomAt(f, c = clamp(S.cur, S.v0, S.v1)) { const span = clamp((S.v1 - S.v0) / f, Math.min(MIN_SPAN, S.fmt.duration), S.fmt.duration); let a = c - (c - S.v0) * span / (S.v1 - S.v0); a = clamp(a, 0, S.fmt.duration - span); setZoom(a, a + span); }
+  const zoomBy = (f) => zoomAt(f);
+  /** Pan the view to start at v0, keeping its span (Shift+wheel, a horizontal swipe, middle-drag, Space+drag). */
+  function panTo(v0) { const sp = S.v1 - S.v0, a = clamp(v0, 0, Math.max(0, S.fmt.duration - sp)); if (Math.abs(a - S.v0) > 1e-9) setZoom(a, a + sp); }
+  function fitAll() { S.v0 = 0; S.v1 = S.fmt.duration; S.pinnedFocus = false; saveView(); renderTimeline(); }
+  const viewKey = () => "view." + S.project.name + "." + S.fmt.id;
+  let viewT = 0;
+  const saveView = () => { clearTimeout(viewT); viewT = setTimeout(() => store.set(viewKey(), S.v1 - S.v0 >= S.fmt.duration - 1e-6 ? null : { v0: +S.v0.toFixed(3), v1: +S.v1.toFixed(3) }), 300); };
+  /** The zoom slider (log scale, 0 = the whole film, 1000 = the closest zoom), both ways. */
+  const zoomPos = () => { const lo = Math.min(MIN_SPAN, S.fmt.duration) / S.fmt.duration; return lo >= 1 ? 0 : Math.round(Math.log((S.v1 - S.v0) / S.fmt.duration) / Math.log(lo) * 1000); };
+  const spanAt = (v) => S.fmt.duration * Math.pow(Math.min(MIN_SPAN, S.fmt.duration) / S.fmt.duration, v / 1000);
+  /** The ruler's ticks and labels, down to single frames, in the timecode mode chosen (beats: on the beat map's beats and bars). */
+  function rulerTicks() {
+    const span = S.v1 - S.v0, pps = trackW() / span; let rh = "";
+    if (S.tc === "beats" && S.beats.length > 1) {
+      const bl = beatLen() * pps, k = [1, 2, 4, 8, 16, 32, 64].find((n) => n * bl >= 64) || 64;
+      S.beats.forEach((b, i) => { if (b < S.v0 - 1e-6 || b > S.v1 + 1e-6) return;
+        if (i % k === 0) rh += `<span style="left:${x(b)}px">${k >= 4 ? "Bar " + (Math.floor(i / 4) + 1) : Math.floor(i / 4) + 1 + "." + (i % 4 + 1)}</span>`; else if (bl >= 7) rh += `<i class="scrubline-tick" style="left:${x(b)}px"></i>`; });
+      return rh;
+    }
+    const C = [1, 2, 5, 10].map((n) => n / FPS).concat([0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800]).sort((a, b) => a - b), mult = (a, b) => Math.abs(a / b - Math.round(a / b)) < 1e-6;
+    const step = C.find((c) => c * pps >= 7) || C.at(-1), maj = C.find((c) => c * pps >= 64 && mult(c, step)) || step * Math.ceil(64 / (step * pps));
+    const lbl = (t) => S.tc === "seconds" ? +t.toFixed(2) + "s" : maj >= 1 - 1e-6 ? fmtTC(t, "frames").slice(0, -3) : fmtTC(t, "frames");
+    for (let i = Math.ceil(S.v0 / step - 1e-6); i * step <= S.v1 + 1e-6; i++) { const t = i * step; rh += mult(t, maj) ? `<span style="left:${x(t)}px">${lbl(t)}</span>` : `<i class="scrubline-tick" style="left:${x(t)}px"></i>`; }
+    return rh;
+  }
+  // ---- markers on the ruler (M; docs/studio-editor/02 §5.1): comments.json entries with kind "marker", never review comments
+  const fmtMarkers = () => S.markers.filter((m) => m.format === S.fmt.id);
+  async function addMarker() {
+    if (!S.canComment) return toast({ icon: "i-lock", title: "You can watch, but not add markers yet", text: S.cantWhy || "Sign in to add markers." });
+    const t = Math.round(S.cur * FPS) / FPS;
+    if (fmtMarkers().some((m) => Math.abs(m.t - t) < 0.5 / FPS)) return;
+    try { await api("comments", { method: "POST", body: JSON.stringify({ kind: "marker", t, format: S.fmt.id }) }); S.comments = await api("comments"); renderTimeline(); }
+    catch (e) { toast({ icon: "i-alert", title: "Marker not saved", text: e.message }); }
+  }
+  async function setMarker(id, patch) {                                     // patch: { t, label, color }, or null to remove it
+    const mk = S.markers.find((m) => m.id === id); if (!mk) return;
+    if (patch) Object.assign(mk, patch); else S.markers = S.markers.filter((m) => m !== mk);
+    renderTimeline();
+    try { await api("comments/" + id, patch ? { method: "PATCH", body: JSON.stringify(patch) } : { method: "DELETE" }); } catch (e) { toast({ icon: "i-alert", title: "Marker not saved", text: e.message }); }
+    S.comments = await api("comments").catch(() => S.comments.concat(S.markers)); renderTimeline();
+  }
+  /** Double-click a marker: name it, colour it, or remove it. */
+  function editMarker(id) {
+    const mk = S.markers.find((m) => m.id === id), b = tracks.querySelector(`[data-mid="${CSS.escape(id)}"]`); if (!mk || !b) return;
+    if (!S.canComment) return;
+    let box = $("scrubline-mkedit"); if (box) box.remove();
+    box = document.createElement("div"); box.id = "scrubline-mkedit"; box.className = "scrubline-mkedit"; box.setAttribute("role", "dialog"); box.setAttribute("aria-label", "Marker");
+    box.innerHTML = `<label class="vh" for="scrubline-mkname">Marker name</label><input id="scrubline-mkname" class="sl-input" maxlength="80" placeholder="Name this marker" value="${esc(mk.label || "")}">
+      <div class="scrubline-mkcols" role="radiogroup" aria-label="Colour">${MARKER_COLORS.map((c) => `<button type="button" role="radio" class="scrubline-mkcol mk-${c}" data-mkcol="${c}" aria-checked="${(mk.color || "yellow") === c}" aria-label="${c}"></button>`).join("")}</div>
+      <div class="scrubline-row"><span class="t-caption c-3">${esc(fmtTC(mk.t))}</span><button type="button" class="sl-btn sl-btn--sm sl-btn--quiet scrubline-ml" data-mkdel>Remove</button><button type="button" class="sl-btn sl-btn--sm sl-btn--primary" data-mkok>Done</button></div>`;
+    root.appendChild(box);
+    const r = b.getBoundingClientRect(), rr = root.getBoundingClientRect();
+    box.style.left = clamp(r.left - rr.left - 20, 8, rr.width - box.offsetWidth - 8) + "px"; box.style.top = Math.max(8, r.top - rr.top - box.offsetHeight - 6) + "px";
+    const inp = box.querySelector("input"), close = () => { box.remove(); document.removeEventListener("pointerdown", away, true); };
+    const done = () => { const label = inp.value.trim(); close(); if (label !== (mk.label || "")) setMarker(id, { label }); };
+    const away = (e) => { if (!box.contains(e.target)) done(); };
+    setTimeout(() => document.addEventListener("pointerdown", away, true), 0);
+    box.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") done(); if (e.key === "Escape") close(); });
+    box.addEventListener("click", (e) => {
+      const c = e.target.closest("[data-mkcol]"); if (c) { box.querySelectorAll("[data-mkcol]").forEach((y) => y.setAttribute("aria-checked", y === c)); return setMarker(id, { color: c.dataset.mkcol }); }
+      if (e.target.closest("[data-mkdel]")) { close(); return setMarker(id, null); }
+      if (e.target.closest("[data-mkok]")) done();
+    });
+    inp.focus(); inp.select();
+  }
+  // ---- ↑ / ↓: the previous / next edit point (the selected layer's keyframes, else scene cuts, clip ends, markers, the loop)
+  function editPoints() {
+    const ly = S.sel && allLayers().find((l) => l.key === S.sel);
+    if (ly && ly.el) { const m = S.mounts.find((y) => y.cid === ly.scene), ks = Object.values(kfTracks(ly)).flatMap((tr) => tr.keys.map((k) => (m ? m.start : 0) + k.t)); if (ks.length) return ks; }
+    const pts = [0, S.fmt.duration];
+    for (const m of S.mounts) if (!m.root) pts.push(m.start, m.start + m.dur);
+    for (const l of allLayers()) if (l.scene === S.focus) pts.push(l.a, l.b);
+    for (const mk of fmtMarkers()) pts.push(mk.t);
+    if (S.loop) pts.push(S.loop.a, S.loop.b);
+    return pts;
+  }
+  function stepEdit(d) {
+    const fr = 0.5 / FPS, pts = [...new Set(editPoints().map((t) => +t.toFixed(4)))].sort((a, b) => a - b);
+    const t = d > 0 ? pts.find((p) => p > S.cur + fr) : [...pts].reverse().find((p) => p < S.cur - fr); if (t != null) seek(t);
+  }
   const isClaude = (a) => /claude/i.test(a || "");
   const statusOf = (c) => {
     if (c.status === "resolved") return "resolved";
@@ -1056,15 +1210,13 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   function renderTimeline() {
     if (!S.fmt || FRAME_MODE) return;
     const labels = $("scrubline-tl-labels"), rows = $("scrubline-rows"), ruler = $("scrubline-ruler");
-    $("scrubline-zoom").textContent = zoomLabel();
+    const zs = $("scrubline-zslider"); if (zs) { zs.value = zoomPos(); zs.setAttribute("aria-valuetext", zoomLabel()); zs.title = "Zoom · " + zoomLabel(); }
     tracks.style.setProperty("--beat", S.beats.length > 1 ? (beatLen() / (S.v1 - S.v0) * 100) + "%" : "100%");
-    // ruler: seconds + comment markers
-    const span = S.v1 - S.v0, step = span > 20 ? 1 : span > 6 ? 0.5 : 0.25, maj = span > 20 ? 5 : span > 3 ? 1 : 0.5;
-    let rh = "";
-    for (let s = Math.ceil(S.v0 / step - 1e-6) * step; s <= S.v1 + 1e-6; s += step) {
-      const isMaj = Math.abs(s / maj - Math.round(s / maj)) < 1e-6;
-      rh += isMaj ? `<span style="left:${x(s)}px">${+s.toFixed(2)}s</span>` : `<i class="scrubline-tick" style="left:${x(s)}px"></i>`;
-    }
+    // ruler: ticks, the loop strip (top 6 px) and range, markers, comment pins
+    let rh = rulerTicks() + `<i class="scrubline-loopstrip" title="Drag here to set the loop range (I / O)"></i>`;
+    if (S.loop) rh += `<i class="scrubline-loopband${loopOn() ? " is-on" : ""}" style="${pos(S.loop.a, S.loop.b)}"></i>`;
+    for (const mk of fmtMarkers().filter((m) => m.t >= S.v0 - 1e-6 && m.t <= S.v1 + 1e-6))
+      rh += `<button type="button" class="scrubline-marker mk-${esc(MARKER_COLORS.includes(mk.color) ? mk.color : "yellow")}" data-mid="${esc(mk.id)}" style="left:${x(mk.t)}px" title="${esc(mk.label || "Marker")} · ${esc(fmtTC(mk.t))} · drag to move, double-click to name" aria-label="Marker${mk.label ? " " + esc(mk.label) : ""} at ${esc(fmtTC(mk.t))}">${mk.label ? `<span>${esc(mk.label)}</span>` : ""}</button>`;
     for (const c of fmtComments().filter((c) => c.t >= S.v0 && c.t <= S.v1 && !audioTarget(c) && markShown(c)))
       rh += `<button type="button" class="sl-tlmark${c.status === "resolved" ? " sl-tlmark--resolved" : ""}${S.selComment === c.id ? " is-sel" : ""}" data-cid="${esc(c.id)}" style="left:${x(c.t)}px" title="#${nOf(c)} · ${esc(c.text)}" aria-label="Comment ${nOf(c)} at ${fmtT(c.t)}">${nOf(c)}</button>`;
     ruler.innerHTML = rh;
@@ -1107,7 +1259,12 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         const edited = !!ly.el && (ly.el.id in T || ly.el.id in (S.overrides.styles || {}) || ly.key in (S.overrides.timing || {}) || ly.key in (S.overrides.duration || {}) || ly.key in fov("transform") || ly.key in fov("box") || ly.key in fov("trim") || ly.key in fov("keyframes") || hid || [...ly.el.querySelectorAll("[id]")].some((c) => c.id in T));
         const sel = S.sel === ly.key, k = KIND[ly.kind] || KIND.shape;
         const peeked = (S.peek || []).includes(ly.key);
-        lh += `<div class="scrubline-lrow${peeked ? " is-peeked" : ""}">${ly.el ? `<button type="button" class="scrubline-eye" data-peek="${esc(ly.key)}" aria-pressed="${peeked}" aria-label="${peeked ? "Show" : "Hide"} ${esc(ly.name)} in the studio" title="${peeked ? "Show" : "Hide"} in the studio only (not saved, not in the film)">${icon(peeked ? "i-eye-off" : "i-eye")}</button>` : ""}<button type="button" data-key="${esc(ly.key)}" class="sl-tl__lbl is-sub${sel ? " is-sel" : ""}" title="${esc(ly.name)} · ${esc(ly.id)}"><span class="sl-i sm ${k[0]}" aria-hidden="true" style="color:${k[1]}"></span><span class="scrubline-lname">${esc(ly.name)}</span>${edited ? `<span class="sl-dot sl-dot--hollow" style="color:var(--sl-status-unsaved)" title="Edited"></span>` : ""}<code>${esc(ly.id)}</code></button></div>`;
+        const solo = S.solo.includes(ly.key), lock = isLocked(ly.key), nm = esc(ly.name), ek = esc(ly.key);   // the switches: eye (saved), solo, lock, hidden in the studio
+        const sw = ly.el ? `<span class="scrubline-lsw"><button type="button" class="scrubline-sw scrubline-eye" data-eye="${ek}" aria-pressed="${!hid}"${S.canEdit ? "" : " disabled"} aria-label="${hid ? "Put " + nm + " back in" : "Remove " + nm + " from"} the film" title="${hid ? "Removed from the film in this format (saved): click to put it back" : "In the film: click to remove it in this format (saved; Restore brings it back)"}">${icon(hid ? "i-eye-off" : "i-eye")}</button>`
+          + `<button type="button" class="scrubline-sw scrubline-solo" data-solo="${ek}" aria-pressed="${solo}" aria-label="Solo ${nm} in the studio" title="Solo (S): show only this in its scene, in this studio (not saved)">S</button>`
+          + `<button type="button" class="scrubline-sw scrubline-lock" data-lock="${ek}" aria-pressed="${lock}" aria-label="Lock ${nm}" title="${lock ? "Locked: can't be selected or dragged (this studio only). Click to unlock" : "Lock: can't be selected or dragged (this studio only)"}">${icon("i-lock")}</button>`
+          + (peeked ? `<button type="button" class="scrubline-sw scrubline-peek" data-peek="${ek}" aria-label="Show ${nm} in the studio" title="Hidden in this studio only (H; not saved, still in the film): click to show">${icon("i-eye-off")}</button>` : "") + `</span>` : "";
+        lh += `<div class="scrubline-lrow${peeked ? " is-peeked" : ""}${lock ? " is-locked" : ""}${solo ? " is-solo" : ""}">${sw}<button type="button" data-key="${ek}" class="sl-tl__lbl is-sub${sel ? " is-sel" : ""}" title="${nm} · ${esc(ly.id)}"><span class="sl-i sm ${k[0]}" aria-hidden="true" style="color:${k[1]}"></span><span class="scrubline-lname">${esc(ly.name)}</span>${edited ? `<span class="sl-dot sl-dot--hollow" style="color:var(--sl-status-unsaved)" title="Edited"></span>` : ""}</button></div>`;
         const grab = isRetimable(ly) && S.canEdit, moved = isRetimable(ly) && S.touched.has(ly.key) && (ly.key in (S.overrides.timing || {}) || ly.key in (S.overrides.duration || {}));
         const onEnd = grab ? onScreenEnd(ly) : ly.b;                           // an item with no exit stays on screen after its animation: the bar runs on, lighter
         let bar = `<span class="sl-tbar sl-tbar--${ly.kind}${sel ? " is-sel" : ""}${moved ? " is-moved" : ""}${grab ? " is-grab" : ""}${hid ? " is-hidden" : ""}${(S.multi || []).includes(ly.key) ? " is-multi" : ""}${peeked ? " is-peeked" : ""}" data-key="${esc(ly.key)}" style="${pos(ly.a, onEnd)}"${grab ? ` tabindex="0" role="slider" aria-label="${esc(ly.name)}, ${esc(ly.id)}" aria-valuemin="0" aria-valuemax="${S.fmt.duration}" aria-valuenow="${ly.a.toFixed(2)}" aria-valuetext="starts ${ly.a.toFixed(2)} seconds, length ${(ly.b - ly.a).toFixed(2)} seconds"` : isRetimable(ly) ? "" : ` title="Driven by script: ask Claude to change it"`}>`
@@ -2972,8 +3129,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         <p class="t-caption scrubline-full-hint">The tools fade after 2 s without movement · move the mouse or press any key to bring them back · Space play · ← → frame · C pin · Esc exit</p></div>`;
     $("scrubline-full-exit").addEventListener("click", exitFull);
     $("scrubline-full-play").addEventListener("click", () => { S.playing ? pause() : play(); renderFull(); });
-    $("scrubline-full-fb").addEventListener("click", () => { if (S.playing) pause(); seek(S.cur - 1 / FPS); });
-    $("scrubline-full-ff").addEventListener("click", () => { if (S.playing) pause(); seek(S.cur + 1 / FPS); });
+    $("scrubline-full-fb").addEventListener("click", () => { if (S.playing) pause(); stepFrame(-1); });
+    $("scrubline-full-ff").addEventListener("click", () => { if (S.playing) pause(); stepFrame(1); });
     $("scrubline-full-mute").addEventListener("click", () => { toggleMute(); renderFull(); });
     const bx = $("scrubline-bubble-x"); if (bx) bx.addEventListener("click", () => { S.fullOpen = null; renderFull(); });
     el.querySelectorAll("[data-fcid]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); const c = S.comments.find((y) => y.id === b.dataset.fcid); S.fullOpen = c.id; S.selComment = c.id; seek(c.t); renderFull(); }));
@@ -3146,15 +3303,19 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   }
 
   // ------------------------------------------------------------ input
-  function toggleMute() { S.muted = !S.muted; const b = $("scrubline-mute"); b.innerHTML = icon(S.muted ? "i-mute" : "i-volume"); b.setAttribute("aria-label", (S.muted ? "Unmute" : "Mute") + " studio sound (M)"); applyGain(); }
+  function toggleMute() { S.muted = !S.muted; const b = $("scrubline-mute"); b.innerHTML = icon(S.muted ? "i-mute" : "i-volume"); b.setAttribute("aria-label", (S.muted ? "Unmute" : "Mute") + " studio sound (⇧M)"); applyGain(); }
   if (!FRAME_MODE) {
     $("scrubline-play").addEventListener("click", () => (S.playing ? pause() : play()));
     $("scrubline-prev").addEventListener("click", () => { if (S.playing) pause(); stepBeat(-1); });
     $("scrubline-next").addEventListener("click", () => { if (S.playing) pause(); stepBeat(1); });
-    $("scrubline-fprev").addEventListener("click", () => { if (S.playing) pause(); seek(S.cur - 1 / FPS); });
-    $("scrubline-fnext").addEventListener("click", () => { if (S.playing) pause(); seek(S.cur + 1 / FPS); });
-    $("scrubline-fit").addEventListener("click", fitAll); $("scrubline-zoom").addEventListener("click", fitAll);
+    $("scrubline-fprev").addEventListener("click", () => { if (S.playing) pause(); stepFrame(-1); });
+    $("scrubline-fnext").addEventListener("click", () => { if (S.playing) pause(); stepFrame(1); });
+    $("scrubline-fit").addEventListener("click", fitAll);
     $("scrubline-zin").addEventListener("click", () => zoomBy(2)); $("scrubline-zout").addEventListener("click", () => zoomBy(0.5));
+    $("scrubline-zslider").addEventListener("input", (e) => zoomAt((S.v1 - S.v0) / spanAt(+e.target.value)));
+    $("scrubline-tcmode").addEventListener("click", () => { const m = ["frames", "seconds", ...(S.beats.length ? ["beats"] : [])]; S.tc = m[(m.indexOf(S.tc) + 1) % m.length]; store.set("tc", S.tc); renderTransport(); renderTimeline(); });
+    $("scrubline-rate").addEventListener("change", (e) => { S.speed = +e.target.value || 1; setRate(S.playing && S.rate < 0 ? -S.speed : S.speed); e.target.blur(); });
+    $("scrubline-loop").addEventListener("click", toggleLoop); $("scrubline-loop-x").addEventListener("click", () => setLoop(null));
     $("scrubline-snap").addEventListener("click", () => { S.snap = !S.snap; $("scrubline-snap").setAttribute("aria-pressed", S.snap); });
     $("scrubline-mute").addEventListener("click", toggleMute);
     $("scrubline-vol").addEventListener("input", (e) => { S.vol = +e.target.value / 100; store.set("vol", S.vol); applyGain(); });
@@ -3219,8 +3380,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       if (e.shiftKey && S.canEdit) { const host = hostsAt(e.clientX, e.clientY)[0], key = host && kOf(host); if (key) { e.preventDefault(); toggleMulti(key); swallowClick = true; setTimeout(() => { swallowClick = false; }, 0); } return; }
       if (!S.canEdit) return;
       const it = selItem();
-      if (!e.altKey && it && editKind(it.el) && !isHidden(it.key) && inSel(e.clientX, e.clientY)) return startGesture(e, "move");
-      const host = hostsAt(e.clientX, e.clientY)[0], key = host && kOf(host);
+      if (!e.altKey && it && editKind(it.el) && !isHidden(it.key) && !isLocked(it.key) && inSel(e.clientX, e.clientY)) return startGesture(e, "move");
+      const host = hostsAt(e.clientX, e.clientY).find((h) => !isLocked(kOf(h))), key = host && kOf(host);
       if (!e.altKey && key && editKind(host)) { S.sel = key; S.selLane = null; drawSel(); startGesture(e, "move"); }
     });
     frame.addEventListener("dragstart", (e) => e.preventDefault());           // an <img> would start a native drag (and cancel the pointer)
@@ -3239,11 +3400,12 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         setCommenting(false); return openCompose(px, py, target);
       }
       if (S.full) return;
-      if (e.altKey && hosts.length) {                                          // Alt-click: cycle through what's stacked under the cursor
-        const keys = hosts.map(kOf).filter(Boolean), i = keys.indexOf(S.sel);
+      const free = hosts.filter((h) => !isLocked(kOf(h)));                    // a locked layer can't be selected: the click goes to what's under it
+      if (e.altKey && free.length) {                                           // Alt-click: cycle through what's stacked under the cursor
+        const keys = free.map(kOf).filter(Boolean), i = keys.indexOf(S.sel);
         return selectLayer(keys[(i + 1) % keys.length], { noSeek: true });
       }
-      const key = host && kOf(host);
+      const key = free[0] && kOf(free[0]);
       if (key && !(S.multi || []).includes(key)) clearMulti();
       if (key) selectLayer(key, { noSeek: true });
       else if (S.sel) { S.sel = null; clearMulti(); renderTimeline(); renderInspector(); drawSel(); }
@@ -3259,12 +3421,35 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       const thr = 8 / trackW() * (S.v1 - S.v0), sc = sceneOfKey(key), m = S.mounts.find((x) => x.cid === sc), c = [S.cur];
       if (m) c.push(m.start, m.start + m.dur);
       for (const l of allLayers()) if (l.key !== key && l.scene === sc) c.push(l.a, l.b);
+      for (const mk of fmtMarkers()) c.push(mk.t);
       let best = null;
       for (const p of c) for (const [o, k] of [[0, t], ...(len != null ? [[len, t + len]] : [])]) { const d = Math.abs(p - k); if (d <= thr && (!best || d < best.d)) best = { d, t: p - o }; }
       return best ? best.t : snapT(t, false);
     };
     const snapT = (t, free) => { if (free || !S.snap) return Math.round(t * FPS) / FPS; const q = beatLen() / 4, b0 = S.beats.length ? S.beats[0] : 0; return b0 + Math.round((t - b0) / q) * q; };
+    /** A marker dragged on the ruler: it snaps like an edge (the playhead, scene cuts, the other markers, the beat grid); ⌘/Ctrl inverts snapping. */
+    const snapMarker = (t, inv, id) => {
+      if (!S.snap === !inv) return Math.round(t * FPS) / FPS;
+      const thr = 8 / trackW() * (S.v1 - S.v0), c = [S.cur, ...S.mounts.filter((m) => !m.root).flatMap((m) => [m.start, m.start + m.dur]), ...fmtMarkers().filter((m) => m.id !== id).map((m) => m.t)];
+      const best = c.reduce((b, p) => (Math.abs(p - t) <= thr && (b == null || Math.abs(p - t) < Math.abs(b - t)) ? p : b), null);
+      return clamp(best != null ? best : snapT(t, false), 0, S.fmt.duration);
+    };
+    tracks.addEventListener("wheel", (e) => {          // ⌘/Ctrl+wheel and pinch: zoom about the pointer · Shift+wheel, a sideways swipe: pan · the wheel: rows
+      const px = e.clientX - tracks.getBoundingClientRect().left;
+      if (e.ctrlKey || e.metaKey) { e.preventDefault(); return zoomAt(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0025)), tAt(px)); }
+      const dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX; if (!dx || (!e.shiftKey && Math.abs(e.deltaX) < Math.abs(e.deltaY))) return;
+      e.preventDefault(); panTo(S.v0 + dx * (e.deltaMode ? 16 : 1) / trackW() * (S.v1 - S.v0));
+    }, { passive: false });
+    tracks.addEventListener("auxclick", (e) => { if (e.button === 1) e.preventDefault(); });
     tracks.addEventListener("pointerdown", (e) => {
+      if (e.button === 1 || (e.button === 0 && S.spaceHeld)) {                // middle-drag, Space+drag: pan
+        e.preventDefault(); if (S.spaceHeld) S.spaceHeld.used = true; S.pan = { x0: e.clientX, v0: S.v0 }; tracks.setPointerCapture(e.pointerId); return;
+      }
+      const mkb = e.target.closest("[data-mid]");
+      if (mkb && e.button === 0) { e.preventDefault(); const mk = S.markers.find((m) => m.id === mkb.dataset.mid); if (mk) { S.mdrag = { mk, x0: e.clientX, t0: mk.t, moved: false }; tracks.setPointerCapture(e.pointerId); } return; }
+      if (e.button === 0 && e.target.closest(".scrubline-loopstrip, .scrubline-loopband")) {   // the ruler's top strip: drag a loop range
+        e.preventDefault(); S.ldrag = { x0: e.clientX, t0: snapMarker(tAt(e.clientX - tracks.getBoundingClientRect().left), e.metaKey || e.ctrlKey), was: S.loop, moved: false }; tracks.setPointerCapture(e.pointerId); return;
+      }
       if (e.target.closest("[data-sdel], [data-srestore], [data-restore-bar], [data-untime-bar]")) return;    // buttons on the track: their click does it
       const sh = e.target.closest("[data-sh]");
       if (sh && S.canEdit) {                                                  // a scene's right edge: lengthen or shorten it
@@ -3278,7 +3463,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       const lane = e.target.closest(".sl-tlrow--audio[data-lane]");
       if (lane && S.commenting) { setCommenting(false); seek(tAt(e.clientX - tracks.getBoundingClientRect().left)); openCompose(null, null, "audio:" + lane.dataset.lane); return; }
       if (lane && e.target.closest(".sl-wave")) selectLane(lane.dataset.lane);
-      const bar = e.target.closest(".sl-tbar[data-key]");
+      const bar0 = e.target.closest(".sl-tbar[data-key]"), bar = bar0 && !isLocked(bar0.dataset.key) ? bar0 : null;   // a locked layer's bar can't be selected or dragged
       if (bar && e.shiftKey) { e.preventDefault(); return toggleMulti(bar.dataset.key); }
       if (bar && !(S.multi || []).includes(bar.dataset.key)) clearMulti();
       if (bar) {
@@ -3299,6 +3484,10 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       seek(tAt(e.clientX - tracks.getBoundingClientRect().left));
     });
     tracks.addEventListener("pointermove", (e) => {
+      if (S.pan) return panTo(S.pan.v0 - (e.clientX - S.pan.x0) / trackW() * (S.v1 - S.v0));
+      if (S.mdrag) { const D = S.mdrag; if (Math.abs(e.clientX - D.x0) > 3) D.moved = true; if (!D.moved) return; D.mk.t = snapMarker(D.t0 + (e.clientX - D.x0) / trackW() * (S.v1 - S.v0), e.metaKey || e.ctrlKey, D.mk.id); return renderTimeline(); }
+      if (S.ldrag) { const D = S.ldrag; if (Math.abs(e.clientX - D.x0) > 3) D.moved = true; if (!D.moved) return; const t = snapMarker(tAt(e.clientX - tracks.getBoundingClientRect().left), e.metaKey || e.ctrlKey);
+        S.loop = { a: Math.min(D.t0, t), b: Math.max(D.t0, t), on: true }; renderTimeline(); return renderTransport(); }
       if (S.srz) {
         const Z = S.srz, dx = e.clientX - Z.x0; if (Math.abs(dx) > 2) Z.moved = true; if (!Z.moved) return;
         const end = snapT(Z.m.start + Z.dur0 + (dx / trackW()) * (S.v1 - S.v0), e.altKey), dur = Math.max(MIN_SCENE, end - Z.m.start);
@@ -3336,6 +3525,10 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       if (drag) seek(tAt(e.clientX - tracks.getBoundingClientRect().left));
     });
     const end = (e) => {
+      if (S.pan) { S.pan = null; return; }
+      if (S.mdrag) { const D = S.mdrag, now = performance.now(), dbl = !D.moved && S.mkClick && S.mkClick.id === D.mk.id && now - S.mkClick.at < 450; S.mdrag = null;   // (the pointer is captured: a double-click is counted here)
+        S.mkClick = D.moved || dbl ? null : { id: D.mk.id, at: now }; if (D.moved) setMarker(D.mk.id, { t: D.mk.t }); else if (dbl) editMarker(D.mk.id); else seek(D.mk.t); return; }
+      if (S.ldrag) { const D = S.ldrag; S.ldrag = null; if (D.moved) setLoop(S.loop); else { S.loop = D.was; seek(D.t0); renderTimeline(); } return; }
       if (S.srz) { const Z = S.srz; S.srz = null; setTimeout(() => { tip.hidden = true; }, 900); if (Z.moved) { saveOverrides(); afterSceneResize(Z.m.cid); } renderTimeline(); renderInspector(); return; }
       if (S.sceneClick && e && Math.abs(e.clientX - S.sceneClick.x0) < 4 && !S.rt) { S.selScene = S.sceneClick.cid; S.sel = null; S.selLane = null; renderTimeline(); renderInspector(); drawSel(); if (S.canEdit) showTab("insp"); }
       S.sceneClick = null;
@@ -3360,10 +3553,14 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     $("scrubline-tl-labels").addEventListener("click", (e) => {
       const pk = e.target.closest("[data-peek]");
       if (pk) { e.stopPropagation(); return togglePeek(pk.dataset.peek); }
+      const ey = e.target.closest("[data-eye]");                              // the eye: in or out of the film (saved, the hidden bucket; Delete does the same)
+      if (ey) { e.stopPropagation(); if (S.canEdit) setHidden([ey.dataset.eye], !isHidden(ey.dataset.eye)); return; }
+      const so = e.target.closest("[data-solo], [data-lock]");
+      if (so) { e.stopPropagation(); return so.dataset.solo ? toggleSwitch("solo", so.dataset.solo) : toggleSwitch("locks", so.dataset.lock); }
       const ms = e.target.closest("[data-ms]");
       if (ms) { e.stopPropagation(); const k = ms.dataset.lane, v = ms.dataset.ms; if (S.mute[k] === v) delete S.mute[k]; else S.mute[k] = v; try { sessionStorage.setItem("scrubline.lanes", JSON.stringify(S.mute)); } catch {} applyGain(); renderTimeline(); return; }
       const ln = e.target.closest("[data-lane]"); if (ln) return selectLane(ln.dataset.lane);
-      const d = e.target.closest("[data-key]"); if (d) selectLayer(d.dataset.key);
+      const d = e.target.closest("[data-key]"); if (d && !isLocked(d.dataset.key)) selectLayer(d.dataset.key);
     });
     $("scrubline-tl-labels").addEventListener("keydown", (e) => {
       const ln = e.target.closest(".is-audio[data-lane]"); if (!ln || e.target.closest("[data-ms]")) return;
@@ -3381,7 +3578,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     document.addEventListener("keydown", (e) => {
       if (e.target.matches("input, textarea, select")) return;
       if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === "z" || e.key === "Z") && S.canEdit && !FRAME_MODE) { e.preventDefault(); return stepHistory(e.shiftKey ? 1 : -1); }
-      const it = S.sel && !S.full && !S.commenting ? selItem() : null, canv = it && S.canEdit && editKind(it.el) && !isHidden(it.key);
+      const it = S.sel && !S.full && !S.commenting ? selItem() : null, canv = it && S.canEdit && editKind(it.el) && !isHidden(it.key) && !isLocked(it.key);
       if (canv && !e.metaKey && !e.ctrlKey && !e.altKey) {
         if (e.key.startsWith("Arrow") && document.activeElement === frame) {      // nudge: 1 px, Shift 10 px
           e.preventDefault(); const d = e.shiftKey ? 10 : 1, t = fov("transform")[it.key] || {};
@@ -3391,18 +3588,29 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); return hideSelection(); }
         if (e.key === "r" || e.key === "R") { e.preventDefault(); const T = { ...fov("transform") }; if (!T[it.key]) return; delete T[it.key]; setFov("transform", T); saveOverrides(); drawSel(); renderInspector(); return; }
       }
+      if (e.altKey && !e.metaKey && !e.ctrlKey && e.code === "KeyX" && !FRAME_MODE) { e.preventDefault(); return setLoop(null); }   // ⌥X: clear the loop range
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === " ") { if (e.target.closest("button") && e.target !== document.body) return; e.preventDefault(); S.playing ? pause() : play(); if (S.full) renderFull(); }
-      else if (e.key === "ArrowRight" || e.key === "ArrowLeft") { if (e.target.closest(".sl-tbar, .scrubline-cmp-h")) return; e.preventDefault(); if (S.playing) pause(); const d = e.key === "ArrowRight" ? 1 : -1; e.shiftKey ? stepBeat(d) : seek(S.cur + d / FPS); }
-      else if (e.key === "c" || e.key === "C") setCommenting(!S.commenting);
-      else if (e.key === "j" || e.key === "J") stepComment(-1);
-      else if (e.key === "k" || e.key === "K") stepComment(1);
-      else if (e.key === "f" || e.key === "F") fitAll();
-      else if (e.key === "m" || e.key === "M") toggleMute();
-      else if (e.key === "p" || e.key === "P") (S.full ? exitFull() : enterFull());
+      const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;              // the shortcut map: docs/studio-editor/README.md §6
+      if (e.key === " ") { if (e.target.closest("button") && e.target !== document.body) return; e.preventDefault(); if (!e.repeat) S.spaceHeld = { used: false }; }   // play / pause on release, unless Space+drag panned
+      else if (e.key === "ArrowRight" || e.key === "ArrowLeft") { if (e.target.closest(".sl-tbar, .scrubline-cmp-h")) return; e.preventDefault(); if (S.playing) pause(); const d = e.key === "ArrowRight" ? 1 : -1; e.shiftKey ? stepBeat(d) : stepFrame(d); }
+      else if (e.key === "ArrowUp" || e.key === "ArrowDown") { if (e.target.closest(".sl-panel__body, .scrubline-cmp-h, [role=separator]")) return; e.preventDefault(); if (S.playing) pause(); stepEdit(e.key === "ArrowDown" ? 1 : -1); }
+      else if (k === "c") setCommenting(!S.commenting);
+      else if (k === "n") stepComment(e.shiftKey ? -1 : 1);
+      else if (k === "j") shuttle(-1);
+      else if (k === "k") { if (S.playing) pause(); }
+      else if (k === "l") shuttle(1);
+      else if (k === "i") loopIn(S.cur);
+      else if (k === "o") loopOut(S.cur);
+      else if (k === "f") fitAll();
+      else if (k === "m") e.shiftKey ? toggleMute() : addMarker();
+      else if (k === "h") { if (S.sel && selItem()) togglePeek(S.sel); }
+      else if (k === "s") { if (S.sel && selItem()) toggleSwitch("solo", S.sel); }
+      else if (e.key === "=" || e.key === "+") zoomBy(2);
+      else if (e.key === "-" || e.key === "_") zoomBy(0.5);
+      else if (k === "p") (S.full ? exitFull() : enterFull());
       else if (e.key === "[") panels.toggle("left");
       else if (e.key === "]") panels.toggle("right");
-      else if (e.key === "\\") panels.toggle("deck");
+      else if (e.code === "Backslash" || e.key === "\\" || e.key === "|") e.shiftKey ? panels.toggle("deck") : fitAll();   // \: fit the film (Premiere); ⇧\: hide / show the timeline
       else if (e.key === "?") { $("scrubline-keys").hidden = false; $("scrubline-keys-close").focus(); }
       else if (e.key === "Escape") {
         if (!$("scrubline-keys").hidden) { $("scrubline-keys").hidden = true; return; }
@@ -3414,6 +3622,12 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         if (S.sel || clearMulti()) { S.sel = null; S.multi = []; renderTimeline(); renderInspector(); drawSel(); }
       }
     });
+    document.addEventListener("keyup", (e) => {           // Space: play / pause on release (held, it pans the timeline with a drag)
+      if (e.key !== " " || !S.spaceHeld) return; const used = S.spaceHeld.used; S.spaceHeld = null;
+      if (used || e.target.matches("input, textarea, select") || (e.target.closest("button") && e.target !== document.body)) return;
+      S.playing ? pause() : play(); if (S.full) renderFull();
+    });
+    addEventListener("blur", () => { S.spaceHeld = null; });
     document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && S.full) exitFull(); else setTimeout(fit, 50); });
   }
   window.scrubline = { seek, state: S };   // used by the MCP frame grabber

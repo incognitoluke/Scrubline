@@ -205,8 +205,11 @@
     if (p === "overrides" && m === "GET") return rpc("read", { kind: "overrides" });
     if (p === "overrides" && m === "PUT") return rpc("overrides.put", { value: v });
     if (p === "comments" && m === "GET") return rpc("read", { kind: "comments" });
+    if (p === "comments" && m === "POST" && v.kind === "marker") return rpc("comment.add", { kind: "marker", t: +v.t, format: v.format, label: v.label ?? "", color: v.color ?? null });
     if (p === "comments" && m === "POST") return rpc("comment.add", { t: +v.t, format: v.format, scene: v.scene ?? null, x: v.x == null ? null : +v.x, y: v.y == null ? null : +v.y, target: v.target ?? null, text: v.text });
     const cm = p.match(/^comments\/([\w-]+)$/);
+    if (cm && m === "PATCH" && (v.t != null || v.label != null || v.color != null)) return rpc("comment.update", { id: cm[1], marker: { t: v.t, label: v.label, color: v.color } });   // a marker
+    if (cm && m === "DELETE") return rpc("comment.update", { id: cm[1], remove: true });
     if (cm && m === "PATCH") return rpc("comment.update", { id: cm[1], status: v.status ?? null, reply: v.reply ?? null });
     throw new Error("Not available in the hosted studio: " + p);
   }

@@ -31,6 +31,7 @@ patch("compositions/03-outro.html", `window.__timelines = window.__timelines || 
 patch("compositions/01-title.html", `window.__timelines = window.__timelines || {};`, `tl.fromTo("#title-eb", { fontSize: 30 }, { fontSize: 32, duration: 0.3 }, 0.3);
       window.__timelines = window.__timelines || {};`);
 addVertical(proj);
+patch("vertical/index.html", `data-composition-id="main"`, `data-composition-id="main" data-fps="25"`);   // a 25 fps format: frame steps and timecode follow it
 const writeOv = (o) => fs.writeFileSync(path.join(proj, "overrides.json"), JSON.stringify({ text: {}, styles: {}, tokens: {}, timing: {}, ...o }, null, 2));
 writeOv({});
 
@@ -219,18 +220,77 @@ try {
   assert.deepEqual((await film()).scenes, [["title", 0, 2.4], ["features", 2.4, 4], ["outro", 6.4, 3]], "9:16 has the copied scene length");
   assert.ok(await S(() => !document.querySelector("[data-scrubline-wrap] > #title-w1")), "and not the 16:9 move");
   console.log("formats: Apply to all formats copies the timeline edits to 9:16 ✓ · the 16:9 layout edit stays in 16:9 ✓");
-  // ---------------------------------------------------------------- the eye on a layer: hidden in this studio only, never saved or rendered
-  await open("?t=1.9");
+  // ---------------------------------------------------------------- layer switches (docs/studio-editor/02 §2.5): the eye is saved (the hidden bucket); H, solo and lock are studio only
+  await open("?t=1.9&format=landscape");
   const vis = (id) => S((id) => getComputedStyle(document.getElementById(id)).visibility, id);
+  await page.click('[data-eye="title:title-glow"]');
+  await until("the eye removes it from the film", () => (ov().hidden?.landscape || []).includes("title:title-glow"));
+  assert.equal(await S(() => window.scrubline.state.sel), null, "the eye doesn't select the layer");
+  await page.click('[data-eye="title:title-glow"]');
+  await until("and puts it back", () => !(ov().hidden?.landscape || []).includes("title:title-glow"));
+  await page.waitForTimeout(400);
   const before = JSON.stringify(ov());
-  await page.click('[data-peek="title:title-glow"]');
-  assert.equal(await vis("title-glow"), "hidden"); assert.equal(await S(() => window.scrubline.state.sel), null, "the eye doesn't select the layer");
+  await page.click('.sl-tl__lbl[data-key="title:title-glow"]'); await page.keyboard.press("h");
+  assert.equal(await vis("title-glow"), "hidden", "H hides the selection in the studio");
   await page.waitForTimeout(400); assert.equal(JSON.stringify(ov()), before, "nothing saved");
   const fp = await browser.newPage(); await fp.goto(`${studio.origin}/studio/?frame=1&t=1.9`); await fp.waitForFunction(() => window.__scrublineReady === true);
   assert.equal(await fp.evaluate(() => getComputedStyle(document.getElementById("title-glow")).visibility), "visible", "frames (scrubline_frame, exports) still show it"); await fp.close();
   await page.reload(); await page.waitForFunction(() => window.scrubline?.state?.layers?.length > 0); assert.equal(await vis("title-glow"), "hidden", "kept for this tab");
   await page.click('[data-peek="title:title-glow"]'); assert.equal(await vis("title-glow"), "visible");
-  console.log("eye: a layer hides in the studio only (not saved, not in frames or exports), kept for the tab, shown again ✓");
+  await page.click('[data-solo="title:title-star"]');
+  assert.equal(await vis("title-glow"), "hidden", "solo: the rest of the scene hides"); assert.equal(await vis("title-star"), "visible");
+  await page.waitForTimeout(400); assert.equal(JSON.stringify(ov()), before, "solo writes nothing");
+  await page.click('[data-solo="title:title-star"]'); assert.equal(await vis("title-glow"), "visible");
+  await page.keyboard.press("Escape"); await page.click('[data-lock="title:title-glow"]');
+  await page.click('.sl-tl__lbl[data-key="title:title-glow"]'); assert.equal(await S(() => window.scrubline.state.sel), null, "a locked layer can't be selected");
+  await page.click('[data-lock="title:title-glow"]');
+  console.log("layer switches: the eye removes from the film and puts back (saved) ✓ · H hides in the studio only (not saved, not in frames), kept for the tab ✓ · solo writes nothing ✓ · lock blocks selection ✓");
+
+  // ---------------------------------------------------------------- navigation, loop, markers, frame rate (docs/studio-editor/02 §4–5)
+  await open("?t=1&format=landscape");
+  const st = () => S(() => { const s = window.scrubline.state; return { v0: s.v0, v1: s.v1, cur: s.cur, loop: s.loop, dur: s.fmt.duration }; });
+  assert.deepEqual([(await st()).v0, (await st()).v1], [0, (await st()).dur], "opens fitted");
+  assert.equal(await page.textContent("#scrubline-tc"), "00:01:00", "timecode in frames by default");
+  const tr = await page.locator("#scrubline-tl-tracks").boundingBox(), px = tr.x + 300, tUnder = async () => { const v = await st(); return v.v0 + (300 / tr.width) * (v.v1 - v.v0); };
+  const t0 = await tUnder();
+  await page.mouse.move(px, tr.y + 60); await page.keyboard.down("Control"); await page.mouse.wheel(0, -300); await page.keyboard.up("Control");
+  await until("wheel zoom", async () => (await st()).v1 - (await st()).v0 < (await st()).dur * 0.8);
+  assert.ok(Math.abs((await tUnder()) - t0) < 0.02, `⌘/Ctrl+wheel zooms about the pointer: ${t0.toFixed(3)} stays under it (${(await tUnder()).toFixed(3)})`);
+  const z1 = await st(); await page.keyboard.down("Shift"); await page.mouse.wheel(0, 200); await page.keyboard.up("Shift");
+  await until("shift+wheel pans", async () => (await st()).v0 > z1.v0 + 0.01); assert.ok(Math.abs(((await st()).v1 - (await st()).v0) - (z1.v1 - z1.v0)) < 1e-6, "panning keeps the span");
+  await page.waitForTimeout(500); const z2 = await st(); await page.reload(); await page.waitForFunction(() => window.scrubline?.state?.layers?.length > 0);
+  assert.ok(Math.abs((await st()).v0 - z2.v0) < 0.01 && Math.abs((await st()).v1 - z2.v1) < 0.01, "the view is saved for this project");
+  await page.keyboard.press("Backslash"); assert.equal((await st()).v1 - (await st()).v0, (await st()).dur, "\\ fits the film");
+  await page.keyboard.press("Equal"); assert.ok((await st()).v1 - (await st()).v0 < (await st()).dur - 0.1, "= zooms in"); await page.keyboard.press("Backslash");
+  // loop range: I / O, playback wraps inside it; ⌥X clears
+  await S(() => window.scrubline.seek(0.5)); await page.keyboard.press("i"); await S(() => window.scrubline.seek(1.1)); await page.keyboard.press("o");
+  assert.deepEqual((await st()).loop, { a: 0.5, b: 1.1, on: true });
+  await page.keyboard.press("l"); await page.waitForTimeout(1500);
+  const lc = await st(); assert.ok(lc.cur >= 0.5 - 1e-3 && lc.cur <= 1.1 + 0.05, "looping playback stays in the range: " + lc.cur); await page.keyboard.press("k");
+  assert.equal(await S(() => window.scrubline.state.playing), false, "K stops");
+  await page.keyboard.press("Alt+KeyX"); assert.equal((await st()).loop, null, "⌥X clears the loop");
+  // markers: M adds one (a comments.json entry with kind "marker", no number, not in the Comments list); drag moves it; double-click → Remove
+  const cfile = () => { try { return JSON.parse(fs.readFileSync(path.join(proj, ".scrubline", "comments.json"), "utf8")); } catch { return []; } };
+  await S(() => window.scrubline.seek(1)); await page.keyboard.press("m");
+  await until("a marker", () => cfile().some((c) => c.kind === "marker"));
+  const mk = cfile().find((c) => c.kind === "marker"); assert.ok(mk.t === 1 && mk.format === "landscape" && mk.n == null && mk.status == null, "a marker: " + JSON.stringify(mk));
+  assert.equal(await S(() => window.scrubline.state.comments.length), cfile().filter((c) => c.kind !== "marker").length, "markers aren't review comments");
+  await until("on the ruler", () => S(() => !!document.querySelector(".scrubline-marker[data-mid]")));
+  const mb = await page.locator(".scrubline-marker").boundingBox(); await page.keyboard.down("Control");   // ⌘/Ctrl: no snapping
+  await drag({ x: mb.x + mb.width / 2, y: mb.y + 4 }, 80, 0); await page.keyboard.up("Control");
+  await until("moved", () => cfile().find((c) => c.kind === "marker").t > 1.05);
+  await page.dblclick(".scrubline-marker"); await page.fill("#scrubline-mkname", "Drop"); await page.keyboard.press("Enter");
+  await until("named", () => cfile().find((c) => c.kind === "marker").label === "Drop");
+  await page.dblclick(".scrubline-marker"); await page.click("[data-mkdel]");
+  await until("removed", () => !cfile().some((c) => c.kind === "marker"));
+  console.log("navigation: opens fitted ✓ · ⌘/Ctrl+wheel zooms about the pointer ✓ · Shift+wheel pans ✓ · the view is saved ✓ · \\ fits, = zooms ✓ · loop I/O wraps playback, K stops, ⌥X clears ✓ · markers: M, drag, name, remove ✓");
+  await open("?format=vertical&t=1");
+  await S(() => document.activeElement && document.activeElement.blur()); await page.keyboard.press("ArrowRight");
+  assert.ok(Math.abs((await st()).cur - 1.04) < 1e-6, "25 fps: → steps 1/25 s: " + (await st()).cur); assert.equal(await page.textContent("#scrubline-tc"), "00:01:01");
+  await page.click("#scrubline-tcmode"); assert.equal(await page.textContent("#scrubline-tc"), "00:01.04", "a click: seconds");
+  await page.click("#scrubline-tcmode"); assert.match(await page.textContent("#scrubline-tc"), /^Bar 1 · \d$/, "again: beats (bar · beat, from the beat map)");
+  await page.click("#scrubline-tcmode"); assert.equal(await page.textContent("#scrubline-tc"), "00:01:01", "and back to frames");
+  console.log("frame rate: a 25 fps format steps 1/25 s and shows frames of 25 ✓ · the timecode cycles frames · seconds · beats ✓");
 
   // ---------------------------------------------------------------- Effect Controls: keyframes per property (docs/keyframe-editor.md)
   // The star's own tween: fromTo opacity 0 → 1, scale 0.4 → 1, rotation -90 → 0 over 0–0.6 s (back.out). Its keys are read from
