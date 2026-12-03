@@ -1,16 +1,50 @@
 <template>
   <style>
     #root { position: absolute; inset: 0; }
+    .ty { display: inline-block; overflow: hidden; white-space: nowrap; vertical-align: bottom; width: 0; }
+    #ins-term { left: 300px; top: 340px; width: 1320px; height: 380px; }
+    #ins-logo { position: absolute; left: 736px; top: 120px; width: 96px; height: 96px; border-radius: 22px; }
+    #ins-brand { position: absolute; left: 852px; top: 116px; font: 400 96px/1 var(--font-display); }
+    #ins-x { position: absolute; left: 0; right: 0; top: 248px; text-align: center; font: 500 24px var(--font-mono); letter-spacing: .3em; color: var(--brand-ochre); text-transform: uppercase; }
+    .line { height: 50px; } .term .line.ok, .term .line.dim { padding-left: 38px; }
   </style>
   <div id="root" data-composition-id="install" data-width="1920" data-height="1080" class="scene">
-    <div class="bg-glow" id="install-glow"></div>
-    <div class="kicker" id="install-kicker" style="top: 420px">Scene 1 · 0–3.5 s</div>
-    <h1 class="headline" id="install-title" style="top: 480px">Install the plugin</h1>
+    <div class="bg-grid" id="ins-grid"></div>
+    <div class="bg-glow" id="ins-glow"></div>
+    <img id="ins-logo" src="assets/brand/logo.svg" alt="" />
+    <div id="ins-brand">Scrubline</div>
+    <div id="ins-x">a plugin for Claude Code</div>
+    <div class="win" id="ins-term">
+      <div class="win-bar"><i class="dot r"></i><i class="dot y"></i><i class="dot g"></i><span class="win-title">~/driftwood — claude</span></div>
+      <div class="term">
+        <div class="line"><span class="p">&gt; </span><span class="ty" id="ins-t1">/plugin marketplace add incognitoluke/Scrubline</span></div>
+        <div class="line ok" id="ins-o1">✓ Marketplace "scrubline" added</div>
+        <div class="line"><span class="p" id="ins-p2">&gt; </span><span class="ty" id="ins-t2">/plugin install scrubline@scrubline</span></div>
+        <div class="line ok" id="ins-o2">✓ Installed scrubline · MCP server connected</div>
+        <div class="line dim" id="ins-o3">15 tools ready: scrubline_open, scrubline_plan, scrubline_frame…</div>
+      </div>
+    </div>
   </div>
   <script>
     (() => {
       const tl = gsap.timeline({ paused: true });
-      tl.fromTo("#install-title", { opacity: 0, y: 30, filter: "blur(12px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.4, ease: "power3.out" }, 0);
+      const type = (id, n, at, dur) => tl.fromTo(id, { width: "0ch" }, { width: n + "ch", duration: dur, ease: "steps(" + n + ")" }, at);
+      const pop = (id, at) => tl.fromTo(id, { opacity: 0, x: -24, filter: "blur(8px)" }, { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.22, ease: "power3.out" }, at);
+      tl.fromTo("#ins-glow", { scale: 0.8, opacity: 0.4 }, { scale: 1.15, opacity: 1, duration: 3.5, ease: "sine.inOut" }, 0);
+      tl.fromTo("#ins-grid", { y: 0 }, { y: 60, duration: 3.5, ease: "none" }, 0);
+      tl.fromTo("#ins-logo", { opacity: 0, scale: 0.4, rotation: -20, filter: "blur(14px)" }, { opacity: 1, scale: 1, rotation: 0, filter: "blur(0px)", duration: 0.45, ease: "back.out(1.8)" }, 0);
+      tl.fromTo("#ins-brand", { opacity: 0, x: 40, filter: "blur(16px)" }, { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.45, ease: "power3.out" }, 0.1);
+      tl.fromTo("#ins-x", { opacity: 0, y: 16, filter: "blur(10px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.5, ease: "power3.out" }, 0.25);
+      tl.fromTo("#ins-term", { opacity: 0, y: 120, scale: 0.9, filter: "blur(20px)" }, { opacity: 1, y: 0, scale: 1, filter: "blur(0px)", duration: 0.5, ease: "power4.out" }, 0.2);
+      type("#ins-t1", 47, 0.55, 0.7);
+      pop("#ins-o1", 1.35);
+      tl.fromTo(["#ins-p2", "#ins-t2"], { opacity: 0 }, { opacity: 1, duration: 0.01 }, 1.45);
+      type("#ins-t2", 35, 1.5, 0.55);
+      pop("#ins-o2", 2.15);
+      pop("#ins-o3", 2.35);
+      // whip out toward the prompt: zoom through the terminal with a blur
+      tl.to("#ins-term", { scale: 1.6, y: -40, opacity: 0, filter: "blur(24px)", duration: 0.45, ease: "power3.in" }, 3.05);
+      tl.to(["#ins-logo", "#ins-brand", "#ins-x"], { y: -120, opacity: 0, filter: "blur(16px)", duration: 0.4, ease: "power3.in" }, 3.05);
       tl.set({}, {}, 3.5);
       window.__timelines = window.__timelines || {};
       window.__timelines["install"] = tl;
