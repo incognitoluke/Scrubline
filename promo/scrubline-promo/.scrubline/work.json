@@ -185,10 +185,10 @@
       "after": [
         "skeleton"
       ],
-      "state": "working",
+      "state": "done",
       "owner": "claude",
       "started": "2026-12-03T23:22:32.689Z",
-      "finished": null
+      "finished": "2026-12-03T23:23:13.185Z"
     },
     {
       "id": "studio-kit",
@@ -205,5 +205,5 @@
       "finished": "2026-12-03T23:15:20.335Z"
     }
   ],
-  "updated": "2026-12-03T23:22:32.689Z"
+  "updated": "2026-12-03T23:23:13.185Z"
 }
