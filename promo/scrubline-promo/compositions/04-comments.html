@@ -1,16 +1,94 @@
 <template>
   <style>
     #root { position: absolute; inset: 0; }
+    .tl-row .lbl i { --c: #C9D1D1; } .tl-row .lbl i.clay { --c: #E09378; } .tl-row .lbl i.ochre { --c: #D8AE2C; } .tl-row .lbl i.pine { --c: #78C48C; }
+    .st-side .st-tabs { gap: 15px; font-size: 17px; } .df-sea::before { display: none; } .df-sea { border-radius: 60% 60% 0 0 / 34px 34px 0 0; }
+    .df.night { background: #101A33; } .df.night .df-title { color: #ECEFEE; } .df.night .df-sub { color: #A9B4B2; } .df.night .df-sea { background: #1C2C5A; } .df.night .df-sun { background: #D8D2C0; }
+    .ty { display: inline-block; overflow: hidden; white-space: nowrap; vertical-align: bottom; width: 0; }
+    .pin { position: absolute; left: 14px; top: 92px; width: 34px; height: 34px; border-radius: 50% 50% 50% 4px; background: #D8AE2C; color: #0E1312;
+           font: 600 17px/34px var(--font-ui); text-align: center; box-shadow: 0 4px 12px rgba(0,0,0,.3); z-index: 5; }
+    .composer { position: absolute; left: 80px; top: 40px; width: 430px; height: 64px; border-radius: 12px; background: #141A19; border: 1px solid #D8AE2C;
+                display: flex; align-items: center; padding: 0 16px; font: 400 19px var(--font-mono); color: #ECEFEE; z-index: 6; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+    .composer .cc { width: 9px; height: 22px; background: #ECEFEE; margin-left: 2px; }
+    .composer .post { margin-left: auto; font: 600 15px var(--font-ui); background: #9E3343; color: #fff; border-radius: 6px; padding: 6px 12px; }
+    #cm-title2 { opacity: 0; font-size: 84px; }
+    .card { position: absolute; left: 20px; right: 20px; top: 70px; padding: 18px; border-radius: 10px; background: #141A19; border: 1px solid #26302E; }
+    .card .meta { display: flex; align-items: center; gap: 10px; font: 400 15px var(--font-mono); color: #A9B4B2; }
+    .num { width: 26px; height: 26px; border-radius: 50%; background: #D8AE2C; color: #0E1312; font: 600 14px/26px var(--font-ui); text-align: center; font-style: normal; }
+    .card .txt { margin: 12px 0 14px; font: 400 21px/1.4 var(--font-ui); color: #ECEFEE; }
+    .tags { position: relative; height: 40px; }
+    .tags .tag { position: absolute; left: 0; top: 0; font-size: 17px; }
+    .reply { margin-top: 14px; padding: 14px; border-radius: 8px; background: #1B2321; font: 400 18px/1.45 var(--font-ui); color: #C9D1D1; }
+    .reply b { display: block; color: var(--brand-clay); font-weight: 500; margin-bottom: 4px; }
+    .ripple { position: absolute; width: 80px; height: 80px; border-radius: 50%; border: 3px solid #D8AE2C; z-index: 49; }
+    #cm-cap { left: 470px; top: 870px; }
   </style>
   <div id="root" data-composition-id="comments" data-width="1920" data-height="1080" class="scene">
+    <div class="bg-grid"></div>
     <div class="bg-glow" id="comments-glow"></div>
-    <div class="kicker" id="comments-kicker" style="top: 420px">Scene 4 · 11–14.5 s</div>
-    <h1 class="headline" id="comments-title" style="top: 480px">Comment and redirect</h1>
+    <div class="win studio-win" id="cm-win">
+      <div class="win-bar"><i class="dot r"></i><i class="dot y"></i><i class="dot g"></i><span class="url">🔒 scrubline.video/?repo=you/driftwood&amp;branch=scrubline/driftwood-promo</span></div>
+      <div class="studio">
+        <div class="st-head"><img src="assets/brand/logo.svg" alt="" /><span class="brand">Scrubline</span><span class="crumb">/ driftwood-promo</span><span class="branch">⎇ scrubline/driftwood-promo</span><span class="live"><i></i>Live</span></div>
+        <div class="st-assets"><div class="st-tabs"><b>Assets</b><span>Used here</span></div><div class="asset-grid"><div class="asset" id="cm-a0"><i style="position:absolute;left:44px;top:18px;width:46px;height:46px;border-radius:50%;background:#E08A3C"></i><span>sun.svg</span></div><div class="asset" id="cm-a1"><i style="position:absolute;left:52px;top:12px;width:30px;height:56px;border-radius:7px;background:#ECEFEE"></i><span>phone.png</span></div><div class="asset" id="cm-a2"><i style="position:absolute;left:0;right:0;top:40px;height:30px;background:#2F7D7A"></i><span>sea.mp4</span></div><div class="asset" id="cm-a3"><i style="position:absolute;left:14px;top:36px;width:6px;height:16px;background:#78C48C;border-radius:3px"></i><i style="position:absolute;left:26px;top:28px;width:6px;height:32px;background:#78C48C;border-radius:3px"></i><i style="position:absolute;left:38px;top:22px;width:6px;height:44px;background:#78C48C;border-radius:3px"></i><i style="position:absolute;left:50px;top:32px;width:6px;height:24px;background:#78C48C;border-radius:3px"></i><i style="position:absolute;left:62px;top:26px;width:6px;height:36px;background:#78C48C;border-radius:3px"></i><i style="position:absolute;left:74px;top:18px;width:6px;height:52px;background:#78C48C;border-radius:3px"></i><i style="position:absolute;left:86px;top:34px;width:6px;height:20px;background:#78C48C;border-radius:3px"></i><span>drive.mp3</span></div><div class="asset" id="cm-a4"><i style="position:absolute;left:46px;top:14px;width:44px;height:44px;border-radius:50%;border:4px dashed #E49AA4"></i><span>stamp.svg</span></div><div class="asset" id="cm-a5"><i style="position:absolute;left:0;right:0;top:14px;text-align:center;font:400 40px var(--font-display);color:#ECEFEE;font-style:normal">Aa</i><span>Fraunces.woff2</span></div></div></div>
+        <div class="st-stage"><div class="preview" id="cm-prev"><div class="df" id="cm-film">
+          <div class="df-sun" id="cm-sun"></div>
+          <div class="df-sea" id="cm-sea"></div>
+          <div class="df-kick" id="cm-kick">Driftwood</div>
+          <div class="df-title" id="cm-title">Every trip, <em>one page.</em></div>
+          <div class="df-sub" id="cm-sub">Your travel journal.</div>
+          <div class="df-phone" id="cm-phone"><div class="scr"><b></b><i style="top:150px"></i><i style="top:170px;right:40px"></i><i style="top:190px"></i><i style="top:210px;right:60px"></i></div></div>
+          <div class="df-title" id="cm-title2">Trips worth <em>keeping.</em></div>
+          <div class="pin" id="cm-pin">1</div>
+          <div class="composer" id="cm-comp"><span class="ty" id="cm-ty">Punchier headline. Make it pop.</span><i class="cc"></i><b class="post">Post</b></div>
+        </div></div><div class="work-strip" id="cm-strip">✳ Claude is working · 1 of 1</div></div>
+        <div class="st-side" id="cm-side"><div class="st-tabs"><span>Inspector</span><b>Comments 1</b><span>Claude</span><span>Versions</span></div>
+      <div class="card" id="cm-card">
+        <div class="meta"><i class="num">1</i>00:01.20 · hook · df-title</div>
+        <div class="txt">Punchier headline. Make it pop.</div>
+        <div class="tags"><span class="tag open" id="cm-tg0">◻ Open</span><span class="tag claude" id="cm-tg1">✳ Claude is on it</span><span class="tag done" id="cm-tg2">✓ Fixed · check it</span></div>
+        <div class="reply" id="cm-reply"><b>✳ claude</b>New headline: "Trips worth keeping." Bigger, with the teal italic on the payoff.</div>
+      </div></div>
+        <div class="st-tl">
+          <div class="tl-transport"><div class="tl-play"></div><span class="tl-time" id="cm-time">00:02.40 <small>/ 00:12.00</small></span><span style="color:var(--brand-muted);font:400 16px var(--font-mono)">beat 5 · hook</span></div>
+          <div class="tl-rows"><div class="tl-row" style="top:0"><div class="lbl">Scenes</div><div class="bar scene sel" id="cm-s-hook" style="left:220px;width:360px">hook</div><div class="bar scene" id="cm-s-journal" style="left:580px;width:360px">journal</div><div class="bar scene" id="cm-s-outro" style="left:940px;width:360px">outro</div></div><div class="tl-row" style="top:34px"><div class="lbl"><i class="" style="background:var(--c)"></i>df-title</div><div class="bar " id="cm-b-title" style="left:274.0px;width:306.0px"></div></div><div class="tl-row" style="top:68px"><div class="lbl"><i class="" style="background:var(--c)"></i>df-sub</div><div class="bar " id="cm-b-sub" style="left:310.0px;width:270.0px"></div></div><div class="tl-row" style="top:102px"><div class="lbl"><i class="clay" style="background:var(--c)"></i>df-phone</div><div class="bar clay" id="cm-b-phone" style="left:364.0px;width:576.0px"></div></div><div class="tl-row" style="top:136px"><div class="lbl"><i class="ochre" style="background:var(--c)"></i>df-sun</div><div class="bar ochre" id="cm-b-sun" style="left:238.0px;width:1062.0px"></div></div><div class="tl-row" style="top:170px"><div class="lbl"><i class="pine" style="background:var(--c)"></i>df-sea</div><div class="bar pine" id="cm-b-sea" style="left:220.0px;width:1080.0px"></div></div></div>
+          <div class="playhead" id="cm-ph" style="left:520px"></div>
+        </div>
+      </div>
+    </div>
+    <div class="ripple" id="cm-rip" style="left:600px;top:345px"></div>
+    <svg class="cursor" id="cm-cur" viewBox="0 0 40 40"><path d="M6 4 L6 32 L14 25 L19 36 L24 34 L19 23 L30 23 Z"/></svg>
+    <div class="cap" id="cm-cap">Comment on the frame. <em>Redirect</em> Claude.</div>
   </div>
   <script>
     (() => {
       const tl = gsap.timeline({ paused: true });
-      tl.fromTo("#comments-title", { opacity: 0, y: 30, filter: "blur(12px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.4, ease: "power3.out" }, 0);
+      tl.fromTo("#cm-win", { scale: 1 }, { scale: 1.3, transformOrigin: "800px 383px", duration: 0.45, ease: "power2.inOut" }, 0);
+      tl.to("#cm-win", { scale: 1, duration: 0.45, ease: "power3.inOut" }, 1.55);
+      tl.fromTo("#comments-glow", { opacity: 0.6, x: 0 }, { opacity: 1, x: -200, duration: 3.5, ease: "sine.inOut" }, 0);
+      tl.fromTo("#cm-cur", { x: 1320, y: 820, opacity: 0 }, { x: 622, y: 368, opacity: 1, duration: 0.5, ease: "power3.out" }, 0.1);
+      tl.to("#cm-cur", { scale: 0.8, duration: 0.06, yoyo: true, repeat: 1 }, 0.62);
+      tl.fromTo("#cm-rip", { scale: 0.2, opacity: 1 }, { scale: 1.6, opacity: 0, duration: 0.45, ease: "power2.out" }, 0.64);
+      tl.fromTo("#cm-pin", { scale: 0, opacity: 0, transformOrigin: "0% 100%" }, { scale: 1, opacity: 1, duration: 0.3, ease: "back.out(2.5)" }, 0.66);
+      tl.fromTo("#cm-comp", { opacity: 0, y: 14, scale: 0.9 }, { opacity: 1, y: 0, scale: 1, duration: 0.2, ease: "back.out(1.6)" }, 0.72);
+      tl.fromTo("#cm-ty", { width: "0ch" }, { width: "31ch", duration: 0.6, ease: "steps(31)" }, 0.8);
+      tl.to("#cm-cur", { x: 1010, y: 300, duration: 0.25, ease: "power2.inOut" }, 1.25);
+      tl.to("#cm-cur", { scale: 0.8, duration: 0.06, yoyo: true, repeat: 1 }, 1.5);
+      tl.to("#cm-comp", { opacity: 0, x: 200, scale: 0.6, filter: "blur(8px)", duration: 0.3, ease: "power3.in" }, 1.55);
+      tl.to("#cm-cur", { x: 1500, y: 700, opacity: 0, duration: 0.4, ease: "power2.in" }, 1.7);
+      tl.fromTo("#cm-card", { opacity: 0, x: 60, filter: "blur(10px)" }, { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.3, ease: "power3.out" }, 1.7);
+      tl.fromTo("#cm-tg1", { opacity: 0, scale: 0.8 }, { opacity: 1, scale: 1, duration: 0.2, ease: "back.out(2)" }, 2.0);
+      tl.to("#cm-tg0", { opacity: 0, duration: 0.1 }, 2.0);
+      tl.fromTo("#cm-strip", { opacity: 0, y: -40 }, { opacity: 1, y: 0, duration: 0.25, ease: "power3.out" }, 2.0);
+      tl.to("#cm-title", { opacity: 0, y: -24, filter: "blur(16px)", duration: 0.25, ease: "power2.in" }, 2.4);
+      tl.fromTo("#cm-title2", { opacity: 0, scale: 1.25, filter: "blur(18px)", transformOrigin: "0% 50%" }, { opacity: 1, scale: 1, filter: "blur(0px)", duration: 0.4, ease: "back.out(1.5)" }, 2.55);
+      tl.to("#cm-tg1", { opacity: 0, duration: 0.1 }, 2.6);
+      tl.fromTo("#cm-tg2", { opacity: 0, scale: 0.8 }, { opacity: 1, scale: 1, duration: 0.2, ease: "back.out(2)" }, 2.6);
+      tl.to("#cm-strip", { opacity: 0, y: -40, duration: 0.2 }, 2.75);
+      tl.fromTo("#cm-reply", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.3, ease: "power3.out" }, 2.7);
+      tl.fromTo("#cm-pin", { backgroundColor: "#D8AE2C" }, { backgroundColor: "#78C48C", duration: 0.2 }, 2.6);
+      tl.fromTo("#cm-cap", { opacity: 0, y: 40, scale: 0.9, filter: "blur(12px)" }, { opacity: 1, y: 0, scale: 1, filter: "blur(0px)", duration: 0.4, ease: "back.out(1.6)" }, 1.9);
+      tl.to("#cm-cap", { opacity: 0, y: 20, filter: "blur(10px)", duration: 0.25, ease: "power2.in" }, 3.2);
       tl.set({}, {}, 3.5);
       window.__timelines = window.__timelines || {};
       window.__timelines["comments"] = tl;
