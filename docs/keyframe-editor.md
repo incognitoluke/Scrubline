@@ -1,5 +1,8 @@
 # Keyframe editor ("Effect Controls"): design spec
 
+> Next: [`studio-editor/`](studio-editor/README.md) moves these keyframes into the main timeline, adds 3D properties,
+> 3D models, presets and audio keys. This file stays the reference for what is built today.
+
 Status: built (v1; see §12 for what differs from this spec and what's left; screenshot: `screens/effect-controls.png`) · Owner: studio (`public/app.js`, `public/app.css`) · Mockup: [`keyframe-editor-mockup.html`](keyframe-editor-mockup.html) (open it in a browser; screenshot in `screens/keyframe-editor.png`)
 
 ## 1. Why
