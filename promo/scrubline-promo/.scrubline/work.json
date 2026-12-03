@@ -131,10 +131,10 @@
       "after": [
         "skeleton"
       ],
-      "state": "working",
+      "state": "done",
       "owner": "claude",
       "started": "2026-12-03T23:19:14.481Z",
-      "finished": null
+      "finished": "2026-12-03T23:20:04.677Z"
     },
     {
       "id": "scene-refine",
@@ -205,5 +205,5 @@
       "finished": "2026-12-03T23:15:20.335Z"
     }
   ],
-  "updated": "2026-12-03T23:19:14.481Z"
+  "updated": "2026-12-03T23:20:04.677Z"
 }
