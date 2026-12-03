@@ -313,5 +313,5 @@ Differs from the spec above:
 - New keys take the interpolation of the key before them (Linear when there's none), as Premiere's do.
 - Colour rows show for text (and Fill for elements with a background) or when already animated.
 
-Not built yet: Anchor point and Crop rows, non-uniform scale, the Speed graph, Alt-drag to duplicate, copy/paste of keys,
+Not built yet (Anchor point, non-uniform scale and 3D came with [`studio-editor/03`](studio-editor/03-keyframes-and-3d.md)): Crop rows, the Speed graph, Alt-drag to duplicate, copy/paste of keys,
 marquee selection, the narrow-window dock in the timeline area, and comments pinned to a keyframe.

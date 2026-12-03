@@ -319,6 +319,7 @@ try {
     await page.mouse.click(xAt(0.3), y); await page.waitForTimeout(250);                   // let the panel redraw at the new time
   }
   // drag the opacity end key from 0.6 s to about 0.3 s (snaps to frames)
+  await page.locator('[data-ec-lane="opacity"]').scrollIntoViewIfNeeded(); await page.waitForTimeout(100);   // the panel can be taller than the window
   const kb = await page.locator('.scrubline-kf[data-kf="opacity"][data-i="1"]').boundingBox(), lane = await page.locator('[data-ec-lane="opacity"]').boundingBox();
   const W = await S(() => { const t = [...document.querySelectorAll(".scrubline-ec__tick")].map((x) => [parseFloat(x.style.left), +x.textContent]); return { p0: t[0], p1: t[t.length - 1] }; });
   const pxPerS = lane.width * ((W.p1[0] - W.p0[0]) / 100) / (W.p1[1] - W.p0[1]);
@@ -367,6 +368,61 @@ try {
   await until("scale keys saved", () => ov().keyframes?.landscape?.["title:title-star"]?.scale);
   const sc = ov().keyframes.landscape["title:title-star"].scale; assert.ok(sc[1].v > 1.02, "dragging the graph point up raised the value: " + JSON.stringify(sc));
   console.log("keyframes: the scene's own keys per property ✓ · drag (frame snap), only that property overridden ✓ · stopwatch, value → key, Hold ✓ · bar keys, bake ✓ · keys follow the layer ✓ · reset, undo ✓ · playhead scrub, graph drag ✓");
+  }
+  // ---------------------------------------------------------------- 3D in Effect Controls (docs/studio-editor/03-keyframes-and-3d.md)
+  // "MEET" flips in: fromTo opacity 0 → 1, rotationX -90 → 0, y 40 → 0 (transformOrigin 50% 100%), 0.6–0.92 s, inside .head (perspective 900px)
+  {
+  fs.writeFileSync(path.join(proj, "overrides.json"), JSON.stringify({ text: {}, styles: {}, tokens: {}, timing: {} }));
+  await open("?t=1.2&format=landscape");
+  await page.click('.sl-tl__lbl[data-key="title:title-w0"]');
+  const kfGrp = page.locator('details[data-grp="kf"]');
+  if (!(await kfGrp.evaluate((d) => d.open))) await kfGrp.locator("summary").click();
+  await until("tilt row", () => S(() => !!document.querySelector('.scrubline-kf[data-kf="tiltX"]')));
+  const keysOf = (p) => S((p) => [...document.querySelectorAll(`.scrubline-kf[data-kf="${p}"]`)].map((k) => { const m = k.getAttribute("aria-label").match(/at ([\d.]+) seconds, ([−-]?[\d.]+)/); return [+m[1], +m[2].replace("−", "-")]; }), p);
+  assert.deepEqual(await keysOf("tiltX"), [[0.6, -90], [0.92, 0]], "Tilt X shows the flip's keys, −90 → 0");
+  const rows = await S(() => [...document.querySelectorAll("[data-ec-row]")].map((r) => r.dataset.ecRow));
+  for (const p of ["tiltY", "depth", "persp", "skew", "anchor"]) assert.ok(rows.includes(p), "the 3D group and anchor rows: " + rows);
+  assert.ok(await S(() => /Rotation \(Z\)/.test(document.querySelector('[data-ec-row="rotation"]').textContent)), "Rotation reads Rotation (Z) next to the tilts");
+  assert.ok(await S(() => /From the parent: 900 px/.test(document.querySelector('[data-ec-row="persp"] .scrubline-ec__u').title)), "Perspective shows the parent's, read-only");
+  assert.deepEqual(await S(() => [...document.querySelectorAll('[data-ec-val="anchor"]')].map((i) => +i.value)), [50, 100], "Anchor point: the from's transformOrigin, as a value (no keys)");
+  assert.ok(!(await S(() => document.querySelector('.scrubline-kf[data-kf="anchor"]'))), "a transformOrigin set once is not an animation");
+  // live while playing: the values follow the playhead frame by frame (not only after pause)
+  await S(() => window.scrubline.seek(0.55)); await page.waitForTimeout(100);
+  await page.click("#scrubline-play");
+  const seen = new Set(); for (let i = 0; i < 12; i++) { await page.waitForTimeout(40); seen.add(await S(() => window.scrubline.state.playing && document.querySelector('[data-ec-val="tiltX"]').value)); }
+  await page.click("#scrubline-play"); seen.delete(false);
+  assert.ok(seen.size >= 3, "Tilt X updates during playback: " + [...seen]);
+  // edit: the value at the end key → a tiltX override (only that property); the runtime draws it, opacity stays the scene's
+  await S(() => window.scrubline.seek(0.92)); await page.waitForTimeout(200);
+  await page.fill('[data-ec-val="tiltX"]', "-20"); await page.press('[data-ec-val="tiltX"]', "Enter");
+  await until("tiltX keys saved", () => ov().keyframes?.landscape?.["title:title-w0"]?.tiltX);
+  const tk = ov().keyframes.landscape["title:title-w0"];
+  assert.deepEqual(tk.tiltX.map((k) => [k.t, k.v]), [[0.6, -90], [0.92, -20]], "keyframes.landscape[title:title-w0].tiltX: " + JSON.stringify(tk));
+  assert.deepEqual(Object.keys(tk), ["tiltX"], "only Tilt X is an override");
+  const w0 = (t) => S((t) => { window.scrubline.seek(t); const e = document.getElementById("title-w0"); return { rx: +gsap.getProperty(e, "rotationX"), o: +getComputedStyle(e).opacity }; }, t);
+  const end = await w0(1.2); assert.ok(Math.abs(end.rx + 20) < 0.01 && end.o > 0.99, "drawn: rotationX −20 after the flip, opacity still the scene's: " + JSON.stringify(end));
+  // a picture drag with Position keyed (the scene's own y 40 → 0) sets a Position key at the playhead, not an offset
+  await S(() => window.scrubline.seek(1.2)); await page.waitForTimeout(200);
+  const c0 = await center("title-w0"), k0 = await S(() => window.scrubline.state.k);
+  await drag(c0, 60, 0);
+  await until("position key", () => ov().keyframes?.landscape?.["title:title-w0"]?.position);
+  const pk = ov().keyframes.landscape["title:title-w0"].position, at12 = pk.find((k) => Math.abs(k.t - 1.2) < 0.02);
+  assert.ok(at12 && Math.abs(at12.v[0] - 60 / k0) < 3 && Math.abs(at12.v[1]) < 1, "a key at the playhead, moved right: " + JSON.stringify(pk));
+  assert.ok(!ov().transform?.landscape?.["title:title-w0"], "no static offset when the stopwatch is on");
+  assert.ok(await S(() => !!document.querySelector('#scrubline-canvas [data-h="tiltX"]')), "tilt handles on the selection with the 3D group shown");
+  // the tilt arcs: Tilt X is keyed, so dragging its arc sets a key too; Tilt Y isn't, so its arc writes an offset on the wrapper
+  const ty = await handle("tiltY");
+  await drag(ty, 40, 0);
+  await until("tilt offset", () => ov().transform?.landscape?.["title:title-w0"]?.rotateY);
+  assert.ok(Math.abs(ov().transform.landscape["title:title-w0"].rotateY - 20) < 2, "Tilt Y offset ½° a pixel: " + JSON.stringify(ov().transform.landscape));
+  assert.ok(await S(() => /rotateY\(/.test(document.querySelector('[data-scrubline-wrap="title-w0"]').style.transform)), "on the wrapper");
+  // non-uniform scale: unlink, then the width alone
+  await page.click('[data-ec-link]'); await until("W H", () => S(() => document.querySelectorAll('[data-ec-val="scale"]').length === 2));
+  await page.fill('[data-ec-val="scale"][data-ax="0"]', "150"); await page.press('[data-ec-val="scale"][data-ax="0"]', "Enter");
+  await until("scale [sx, sy]", () => Array.isArray(ov().keyframes.landscape["title:title-w0"].scale?.[0]?.v));
+  assert.deepEqual(ov().keyframes.landscape["title:title-w0"].scale[0].v, [1.5, 1]);
+  assert.deepEqual(await S(() => { const e = document.getElementById("title-w0"); return [+gsap.getProperty(e, "scaleX"), +gsap.getProperty(e, "scaleY")]; }), [1.5, 1], "drawn non-uniform");
+  console.log("3D: Tilt X row with the flip's keys (−90 → 0) ✓ · 3D group, Rotation (Z), perspective from the parent, anchor ✓ · live during playback ✓ · edit → keyframes tiltX ✓ · picture drag with Position keyed → a key ✓ · tilt arcs ✓ · non-uniform scale ✓");
   }
   // ---------------------------------------------------------------- inserts and requests to Claude (docs/studio-editor/07-structural-edits.md)
   {

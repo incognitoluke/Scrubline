@@ -370,7 +370,7 @@
     }
     if (JSON.stringify(out).length > 200_000) throw err("Overrides too large.", 413);
     // layout and timeline edits, per format: { <format>: { "scene:id": … } }; hidden is a list per format
-    const NUMS = { transform: { x: [-1e5, 1e5], y: [-1e5, 1e5], scale: [0.001, 1000], scaleX: [0.001, 1000], scaleY: [0.001, 1000], rotate: [-3600, 3600] },
+    const NUMS = { transform: { x: [-1e5, 1e5], y: [-1e5, 1e5], scale: [0.001, 1000], scaleX: [0.001, 1000], scaleY: [0.001, 1000], rotate: [-3600, 3600], rotateX: [-3600, 3600], rotateY: [-3600, 3600] },
                    box: { width: [1, 1e5], fontScale: [0.01, 100] }, trim: { in: [0, 3600], out: [0, 3600], fade: [0, 10] }, scenes: { duration: [0.1, 3600] } };
     for (const k of ["transform", "box", "hidden", "trim", "scenes"]) {
       const b = v[k]; if (b == null) continue;
@@ -398,10 +398,14 @@
     }
     if (v.keyframes != null) {                                           // keyframes: { <format>: { "scene:id": { prop: [{ t, v, ease }] } } }
       const b = v.keyframes; if (typeof b !== "object" || Array.isArray(b)) throw err("Bad overrides.keyframes", 400);
-      const PROPS = ["position", "scale", "rotation", "opacity", "color", "backgroundColor", "blur", "bright", "contrast", "sat", "hue", "grey"], fo = {};
+      const PROPS = ["position", "scale", "rotation", "opacity", "color", "backgroundColor", "blur", "bright", "contrast", "sat", "hue", "grey",
+        "anchor", "tiltX", "tiltY", "depth", "persp", "skew"], fo = {};
       const HI = { rotation: 36000, opacity: 1, blur: 1000, bright: 3, contrast: 3, sat: 3, hue: 3600, grey: 1 };
+      const XY = { position: [-1e5, 1e5], anchor: [-500, 600], skew: [-89, 89] };                    // [x, y] values; scale may be [sx, sy] too
+      const R = { tiltX: [-3600, 3600], tiltY: [-3600, 3600], depth: [-20000, 20000], persp: [0, 100000] };
       const val1 = (p, x) => {
-        if (p === "position") { if (!Array.isArray(x) || x.length !== 2) throw err("Bad position keyframe.", 400); return x.map((n) => num(n, "position", -1e5, 1e5)); }
+        if (XY[p] || (p === "scale" && Array.isArray(x))) { if (!Array.isArray(x) || x.length !== 2) throw err("Bad " + p + " keyframe.", 400); const r = XY[p] || [0, 1000]; return x.map((n) => num(n, p, r[0], r[1])); }
+        if (R[p]) return num(x, p, R[p][0], R[p][1]);
         if (p === "color" || p === "backgroundColor") { if (typeof x !== "string" || !/^#[0-9a-fA-F]{3,8}$/.test(x)) throw err("Bad colour keyframe.", 400); return x; }
         return num(x, p, p === "rotation" || p === "hue" ? -HI[p] : 0, HI[p] || 1000);
       };

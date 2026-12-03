@@ -36,6 +36,7 @@ export const EDITS = {
     "title:title-eb": { y: -60, rotate: -8 },                                     // text that slides in (y 20 → 0)
     "features:feat-card-board": { x: -40, y: 30, scale: 0.8 },                    // a group (a card), in a flex row
     "outro:outro-mark": { x: -300, scaleX: 1.4, scaleY: 0.7 },                    // an SVG, ratio unlocked
+    "title:title-w0": { rotateY: 20 },                                            // a tilt offset on a wrapper inside a perspective parent
   } },
   hidden: { landscape: ["title:title-sub", "features:feat-card-bolt"] },
   box: { landscape: {
@@ -56,6 +57,10 @@ export const EDITS = {
     "outro:outro-word": { bright: [{ t: 0, v: 0.6 }], sat: [{ t: 0, v: 0 }] },  // over the scene's own blur tween
     "features:feat-w0": {                                                        // the Pop preset (In), as the studio writes it
       scale: [{ t: 0.4, v: 0.5, ease: "back.out(1.7)" }, { t: 0.8, v: 1 }], opacity: [{ t: 0.4, v: 0, ease: "power2.out" }, { t: 0.8, v: 1 }], _preset: { in: { id: "pop", dur: 0.4 } } },
+    "title:title-w0": { tiltX: [{ t: 0.6, v: -90, ease: "back.out(1.6)" }, { t: 0.92, v: -25 }] },        // 3D (spec 03): the flip ends tilted
+    "title:title-w1": { depth: [{ t: 0.9, v: 0, ease: "power2.out" }, { t: 1.6, v: -300 }], persp: [{ t: 0, v: 700 }],   // depth seen through a perspective,
+      tiltY: [{ t: 0.9, v: 0 }, { t: 1.6, v: 25 }], anchor: [{ t: 0, v: [0, 50] }] },                                  // a turn about its left edge
+    "title:title-eb": { skew: [{ t: 0.3, v: [0, 0] }, { t: 1.0, v: [-12, 4] }] },                                     // skew, under a layout edit
   } },
   styles: { "title-glow": { mixBlendMode: "screen" } },                        // a blend mode (a static style)
   inserts: { landscape: {                                                     // layers added in the studio (07 §2): in the scene before its script

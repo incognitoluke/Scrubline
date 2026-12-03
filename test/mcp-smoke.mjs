@@ -212,6 +212,13 @@ try {
   assert.deepEqual(withReq.request, { type: "new-scene", after: "features", length: 3 }, "the request reaches scrubline_comments");
   await call("scrubline_reply", { id: reqC.id, reply: "Smoke: noted.", resolve: true });
   console.log("inserts: set, read, refused outside the project, cleared ✓ · a new-scene request reaches scrubline_comments with its fields ✓");
+  // 3D keys (spec 03): tiltX and a non-uniform scale are accepted, a bad value refused, then cleared
+  await call("scrubline_set_override", { kind: "keyframes", format: "landscape", key: "title:title-w0", value: JSON.stringify({ tiltX: [{ t: 0.6, v: -90 }, { t: 0.92, v: -20 }], scale: [{ t: 0, v: [1.2, 1] }] }) });
+  ov = json(await call("scrubline_overrides"));
+  assert.deepEqual(ov.keyframes.landscape["title:title-w0"].tiltX.map((k) => k.v), [-90, -20]); assert.deepEqual(ov.keyframes.landscape["title:title-w0"].scale[0].v, [1.2, 1]);
+  await assert.rejects(call("scrubline_set_override", { kind: "keyframes", format: "landscape", key: "title:title-w0", value: JSON.stringify({ skew: [{ t: 0, v: 5 }] }) }), /skew key value/);
+  await call("scrubline_set_override", { kind: "keyframes", format: "landscape", key: "title:title-w0" });
+  ov = json(await call("scrubline_overrides")); assert.ok(!ov.keyframes?.landscape?.["title:title-w0"], "keys cleared");
 
   // an edit shows up as uncommitted, then as a commit on the branch
   const scene = path.join(repo, "video", proj.formats[0].scenes[0].file);
