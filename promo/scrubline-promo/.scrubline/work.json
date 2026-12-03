@@ -95,10 +95,10 @@
       "after": [
         "skeleton"
       ],
-      "state": "working",
+      "state": "done",
       "owner": "claude",
       "started": "2026-12-03T23:16:44.495Z",
-      "finished": null
+      "finished": "2026-12-03T23:18:23.421Z"
     },
     {
       "id": "scene-comments",
@@ -205,5 +205,5 @@
       "finished": "2026-12-03T23:15:20.335Z"
     }
   ],
-  "updated": "2026-12-03T23:16:44.495Z"
+  "updated": "2026-12-03T23:18:23.421Z"
 }
