@@ -88,6 +88,16 @@
     const placeName = (name, dflt) => PLACE[placeKind(name, dflt)];
     const PHRASE = { main: "the main version", round: "a review round", claude: "Claude’s working copy", other: "another version" };
     const phrase = (name, dflt) => PHRASE[placeKind(name, dflt)];
+    const GROUPS = [["main", "Main version"], ["round", "Review rounds"], ["claude", "Claude’s working copies"], ["other", "Other branches"]];
+    /** A <select> of every branch, grouped by kind (main version, review rounds, Claude's working copies, other branches), `current` selected; `all` adds "All branches" (value ""). */
+    const branchSelect = (id, br, dflt, current, all) => {
+      const names = br.map((b) => b.name);
+      if (current && !names.includes(current)) names.push(current);
+      const opt = (n) => `<option value="${esc(n)}"${n === current ? " selected" : ""}>${esc(n)}</option>`;
+      return `<select class="sl-input d-mono d-branchsel" id="${id}">${all ? `<option value=""${current ? "" : " selected"}>All branches</option>` : ""}${GROUPS.map(([k, label]) => {
+        const g = names.filter((n) => placeKind(n, dflt) === k);
+        return g.length ? `<optgroup label="${esc(label)}">${g.map(opt).join("")}</optgroup>` : ""; }).join("")}</select>`;
+    };
     const dur = (s) => (s > 0 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : "");
     const ratio = (w, h) => { if (!w || !h) return ""; const g = (a, b) => (b ? g(b, a % b) : a), d = g(w, h); return `${w / d}:${h / d}`; };
     const bytes = (n) => (n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB");
@@ -604,17 +614,27 @@
     // ------------------------------------------------------------------ 3.1/3.4/3.5 a repository's videos
     const scanBudget = () => (auth.get() ? 10 : 3);                       // tree reads per pass (60 an hour without a token)
     const crumbs = (full, last) => `<nav class="t-body-s c-2 d-crumbs" aria-label="Breadcrumb"><a href="#" class="sl-link">Home</a><span aria-hidden="true">/</span>${last != null ? `<a class="sl-link" href="${esc(hash(full))}">${esc(full.replace("/", " / "))}</a><span aria-hidden="true">/</span><span>${esc(last)}</span>` : `<span>${esc(full.replace("/", " / "))}</span>`}</nav>`;
-    async function repoView(my, full) {
-      html(`<div class="d-wrap d-page">${crumbs(full)}<div class="d-title"><h1 class="t-display-l">${esc(full.split("/")[1])}</h1></div><p class="t-body-s c-2 d-scanbox" role="status">Looking in the main version…</p></div>`);
-      let info, here;
-      try { info = await repoInfo(full); here = await projectsAt(info, info.head); }
-      catch (e) { if (my === seq) cantOpen(full, null, null, e); return; }
+    async function repoView(my, full, only) {
+      html(`<div class="d-wrap d-page">${crumbs(full)}<div class="d-title"><h1 class="t-display-l">${esc(full.split("/")[1])}</h1></div><p class="t-body-s c-2 d-scanbox" role="status">Looking in ${only ? esc(only) : "the main version"}…</p></div>`);
+      let info, here, st;
+      try {
+        info = await repoInfo(full); here = await projectsAt(info, info.head);
+        st = scanState(info);
+        if (!st.commits.has(info.head)) st.commits.set(info.head, here);
+        st.branches.set(info.defaultBranch, { name: info.defaultBranch, sha: info.head, date: null, isDefault: true });
+        if (only && only !== info.defaultBranch) {                                                    // one branch picked: look in it (and only it)
+          if (!BRANCH_OK(only)) throw Object.assign(new Error("That isn’t a branch name."), { status: 404, said: "not a branch name" });
+          const sha = await headOf(info, only);
+          const date = (await branchList(info).catch(() => [])).find((b) => b.name === only)?.date || null;
+          await scanBranch(info, st, { name: only, sha, date });
+          if (st.queue) st.queue = st.queue.filter((b) => b.name !== only);
+        }
+      } catch (e) { if (my === seq) cantOpen(full, null, only, e, info); return; }
       if (my !== seq) return;
-      const st = scanState(info);
-      if (!st.commits.has(info.head)) st.commits.set(info.head, here);
-      st.branches.set(info.defaultBranch, { name: info.defaultBranch, sha: info.head, date: null, isDefault: true });
+      st.only = only || null;
       html(`<div class="d-wrap d-page">${crumbs(full)}
         <div class="d-title"><h1 class="t-display-l">${esc(full.split("/")[1])}</h1>${info.private ? lockChip : ""}<span class="t-body-s c-2" id="d-repo-sub"></span></div>
+        <div class="d-branchpick" id="d-branchpick"><label class="t-body-s-strong" for="d-repo-branch">Viewing from</label>${branchSelect("d-repo-branch", [], info.defaultBranch, st.only, true)}<span class="t-caption c-3" id="d-branchpick-kind">${st.only ? esc(placeName(st.only, info.defaultBranch)) : "Videos from every branch we’ve looked in"}</span></div>
         <div id="d-permnote"></div>
         <div class="d-scanbox" id="d-scanbox" role="status" hidden><div><b class="t-body-s-strong" id="d-scan-status"></b><span class="t-caption c-3">Claude often builds videos in its own working copy first.</span>
           <button class="sl-btn sl-btn--sm sl-btn--quiet" id="d-scan-stop" type="button">Stop</button></div><div class="sl-progress" id="d-scan-bar" aria-hidden="true"></div></div>
@@ -624,10 +644,17 @@
         <!-- HOOK: a "Start a new project from a template" button goes here (not built yet). -->
         <div id="d-template-hook" hidden></div></div>`);
       $("d-scan-stop").addEventListener("click", () => { st.stop = true; });
+      const pickBranch = () => { const v = $("d-repo-branch").value; location.hash = hash(full, null, v || null); };
+      $("d-repo-branch").addEventListener("change", pickBranch);
+      branchList(info).then((br) => {                                        // every branch, so one that isn't main, a round or Claude's can be picked
+        if (my !== seq || !$("d-repo-branch")) return;
+        $("d-repo-branch").outerHTML = branchSelect("d-repo-branch", br, info.defaultBranch, st.only, true);
+        $("d-repo-branch").addEventListener("change", pickBranch);
+      }).catch(() => {});
       wireOnBranch(my, info);
       showFound(my, info);
       repoPerm(full).then((px) => { if (my !== seq) return; st.perm = px; permNote(px); showFound(my, info); }).catch(() => {});
-      if (!here.list.length) scan(my, info, scanBudget());                  // nothing in the main version: look elsewhere
+      if (!here.list.length && !st.only) scan(my, info, scanBudget());      // nothing in the main version: look elsewhere
       if (auth.get()) branchList(info).then((br) => allRounds(info, br)).then((rs) => { st.rounds = new Map(rs.map((r) => [r.name, r])); if (my === seq) showFound(my, info); }).catch(() => {});
     }
     const onBranchForm = (open) => `<form class="sl-field" id="d-onbranch"><label for="d-onbranch-input">${open ? "For builders: look in a specific branch" : "Branch name"}</label>
@@ -639,6 +666,7 @@
         e.preventDefault();
         const name = $("d-onbranch-input").value.trim(), msg = $("d-onbranch-msg"); msg.textContent = "";
         if (!BRANCH_OK(name)) { msg.textContent = "That isn’t a branch name."; return; }
+        if (st.only) { location.hash = hash(info.full, null, name); return; }
         try {
           const sha = await headOf(info, name);
           const date = (await branchList(info).catch(() => [])).find((b) => b.name === name)?.date || null;
@@ -652,6 +680,7 @@
     function grouped(info) {
       const st = scanState(info), by = new Map();
       for (const b of st.branches.values()) {
+        if (st.only && b.name !== st.only) continue;                        // one branch picked
         const found = st.commits.get(b.sha); if (!found) continue;
         for (const p of found.list) {
           if (!by.has(p.dir)) by.set(p.dir, { ...p, branches: [] });
@@ -669,7 +698,7 @@
       const left = st.queue ? st.queue.filter((b) => !st.branches.has(b.name)).length : null;
       const places = new Set(list.flatMap((g) => g.branches.map((b) => b.name)));
       const total = left === null ? null : others + left + 1;
-      $("d-repo-sub").textContent = list.length ? `${plural(list.length, "video")}, found in ${plural(places.size, "place")}` : `Checked ${others + 1}${total ? " of " + total : ""} ${(total || others + 1) === 1 ? "place" : "places"}`;
+      $("d-repo-sub").textContent = st.only ? `${plural(list.length, "video")} on ${st.only}` : list.length ? `${plural(list.length, "video")}, found in ${plural(places.size, "place")}` : `Checked ${others + 1}${total ? " of " + total : ""} ${(total || others + 1) === 1 ? "place" : "places"}`;
       const when = (b) => (b.isDefault ? "" : b.date ? ago(b.date) : "");
       const where = (g) => {
         const newest = g.branches.filter((b) => !b.isDefault).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))[0];
@@ -693,6 +722,10 @@
                 <div class="d-places">${chips(g)}</div></div>
               <a class="sl-btn sl-btn--primary d-choose" href="${esc(hash(info.full, g.dir, g.branches[0].isDefault ? null : g.branches[0].name))}">Choose${I("right", "sm")}</a></li>`; }).join("")}</ul>`
           + (truncated ? `<p class="t-caption c-3 d-more-row">This repository is too big for GitHub to list in one go, so a video may have been missed.</p>` : "")
+        : st.only
+          ? `<div class="sl-empty d-none" id="d-none"><h2 class="t-display-m">No video on this branch.</h2>
+              <p class="t-body-m c-2">We looked in ${esc(st.only)} (${esc(phrase(st.only, D))}) in ${esc(info.full)} and didn’t find a Scrubline video.</p>
+              <div class="d-row" id="d-none-actions"><a class="sl-btn sl-btn--primary" href="${esc(hash(info.full))}">Look in every branch</a></div></div>`
         : st.running
           ? ""
           : `<div class="sl-empty d-none" id="d-none"><h2 class="t-display-m">No video here yet.</h2>
@@ -710,6 +743,7 @@
       }
       progress(my, info);
       if (st.running) return;
+      if (st.only) return;                                                   // one branch picked: nothing more to look in
       const merged = st.rounds ? [...st.rounds.values()].filter((r) => r.status === "finished") : [];
       if (merged.length && canWrite(info) && !blocked(st.perm, "edit")) {   // 4. for writers: delete the fully merged rounds, after asking
         const c = document.createElement("button"); c.type = "button"; c.className = "sl-btn sl-btn--quiet"; c.id = "d-cleanup"; c.textContent = `Clean up merged rounds (${merged.length})`;
@@ -894,6 +928,7 @@
       const fm = here.formats.filter((f) => f.ratio).map((f) => `${f.ratio}${f.size && !f.name ? ` (${f.size})` : ""}`);
       html(`<div class="d-wrap d-page">${crumbs(full, title)}
         <div class="d-title"><h1 class="t-display-l">${esc(title)}</h1>${info.private ? lockChip : ""}<span class="t-body-s c-2">${esc(full.replace("/", " / "))} · ${esc(project ? project + "/" : "(repository root)")}</span></div>
+        <div class="d-branchpick"><label class="t-body-s-strong" for="d-src-branch">Viewing from</label>${branchSelect("d-src-branch", br, D, source, false)}<span class="t-caption c-3">${esc(srcName)}</span></div>
         <div id="d-permnote"></div>
         <div class="d-pick">
           <form id="d-open"><fieldset>
@@ -913,6 +948,7 @@
         </div>
         <div id="d-mainwarn" hidden></div></div>`);
       permNote(px);
+      $("d-src-branch").addEventListener("change", (e) => { const v = e.target.value; location.hash = hash(full, project, v === D ? null : v); });
       const pick = () => (main.querySelector('input[name="d-branch"]:checked') || {}).value;
       if (!pick()) { const first = main.querySelector('input[name="d-branch"]:not(:disabled)'); if (first) first.checked = true; }
       const purpose = () => ($("d-purpose") ? $("d-purpose").value : "");
@@ -1155,7 +1191,7 @@
       if (perms) return permissionsView(my, account && /^[A-Za-z0-9-]{1,39}$/.test(account) ? account : null);
       if (repo && !NAME_OK(repo)) return cantOpen(String(repo).slice(0, 140), null, null, { status: 404, said: "not a repository name (owner/name)" });
       if (repo && project != null) return projectView(my, repo, project.replace(/^\/+|\/+$/g, ""), branch);
-      if (repo) return repoView(my, repo);
+      if (repo) return repoView(my, repo, branch || null);
       return home(my);
     }
     G.onRefresh = () => { cache.clear(); render(); };

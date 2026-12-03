@@ -889,6 +889,23 @@ try {
     await p12.click("#d-scan-more");
     await until("all checked", () => p12.evaluate(() => !document.getElementById("d-scan-more") && /We checked the main version and 18 other places/.test(document.getElementById("d-scan-note")?.textContent || "")), 20000);
     console.log("  auto scan found video/ only in Claude's working copy (+1 alias) ✓ · budget 10, Look in 5 more places ✓ · a specific branch zz/late ✓ · the rest checked ✓");
+    // the Branch picker: every branch, grouped; picking one shows only its videos, and the video page says (and switches) where it's from
+    const groups = await p12.$$eval("#d-repo-branch optgroup", (gs) => gs.map((g) => [g.label, g.querySelectorAll("option").length]));
+    assert.deepEqual(groups.map((g) => g[0]), ["Main version", "Claude’s working copies", "Other branches"]);
+    assert.equal(await p12.inputValue("#d-repo-branch"), "", "All branches by default");
+    await p12.selectOption("#d-repo-branch", "zz/late");
+    await until("only zz/late", () => p12.evaluate(() => /^1 video on zz\/late$/.test(document.getElementById("d-repo-sub")?.textContent || "")));
+    assert.deepEqual(await p12.locator(".d-proj code").allTextContents(), ["late-video/"]);
+    assert.ok(!(await p12.locator("#d-scan-more").count()), "one branch: nothing more to look in");
+    if (process.env.SCRUBLINE_SHOTS) await p12.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, "3-branch-picked.png"), fullPage: true });
+    await p12.click(".d-proj a.d-choose"); await p12.waitForSelector("#d-open");
+    assert.equal(await p12.inputValue("#d-src-branch"), "zz/late");
+    if (process.env.SCRUBLINE_SHOTS) await p12.screenshot({ path: path.join(process.env.SCRUBLINE_SHOTS, "3-branch-video.png"), fullPage: true });
+    await p12.goto(DASH + "#repo=example/lab&branch=main"); await p12.waitForSelector("#d-none");
+    assert.match(await p12.textContent("#d-none"), /No video on this branch/);
+    await p12.selectOption("#d-repo-branch", ""); await p12.waitForSelector(".d-proj");
+    assert.equal(await p12.evaluate(() => location.hash), "#repo=example%2Flab");
+    console.log("  Branch picker: grouped, one branch at a time, the video page's branch ✓");
     // open it: the review round starts from the commit the video is on, and the studio has the project
     await p12.click('.d-proj:has(code:text-is("video/")) a.d-place:has-text("claude/video-abc")');
     await p12.waitForSelector("#d-open");

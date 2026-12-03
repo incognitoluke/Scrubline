@@ -307,6 +307,8 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
 .d-title h1 { overflow-wrap: anywhere; min-width: 0; }
 .d-title .sl-chip { margin-bottom: 8px; }
 .d-title > .t-body-s { margin-left: auto; margin-bottom: 8px; }
+.d-branchpick { margin-top: 20px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.d-branchpick .d-branchsel { width: auto; max-width: min(100%, 380px); flex: 0 1 auto; }
 .d-scanbox { margin-top: 28px; display: grid; gap: 8px; max-width: 520px; }
 .d-scanbox > div:first-child { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .d-scanbox .sl-btn { margin-left: auto; }
