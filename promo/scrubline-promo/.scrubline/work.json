@@ -1,0 +1,195 @@
+{
+  "version": 1,
+  "branch": "scrubline/scrubline-promo",
+  "created": "2026-12-03T23:13:48.056Z",
+  "units": [
+    {
+      "id": "skeleton",
+      "title": "Skeleton: 8 scenes mounted, music, brand",
+      "comment_ids": [],
+      "scenes": [],
+      "files": [
+        "index.html",
+        "overrides.json",
+        "meta.json",
+        "package.json",
+        "hyperframes.json",
+        "beats/scrubline-drive.json",
+        "assets/audio/scrubline-drive.mp3",
+        "assets/brand/logo.svg",
+        "assets/brand/promo.css",
+        "assets/brand/tokens.css",
+        "assets/fonts/LICENSE-IBM-Plex-Mono.txt",
+        "assets/fonts/LICENSE-IBM-Plex.txt",
+        "assets/fonts/LICENSE-Instrument-Serif.txt",
+        "assets/fonts/ibm-plex-mono-latin-400-normal.woff2",
+        "assets/fonts/ibm-plex-mono-latin-500-normal.woff2",
+        "assets/fonts/ibm-plex-sans-latin-400-normal.woff2",
+        "assets/fonts/ibm-plex-sans-latin-500-normal.woff2",
+        "assets/fonts/ibm-plex-sans-latin-600-normal.woff2",
+        "assets/fonts/instrument-serif-latin-400-italic.woff2",
+        "assets/fonts/instrument-serif-latin-400-normal.woff2",
+        "assets/vendor/README.md",
+        "assets/vendor/gsap.min.js",
+        "compositions/01-install.html",
+        "compositions/02-prompt.html",
+        "compositions/03-studio.html",
+        "compositions/04-comments.html",
+        "compositions/05-versions.html",
+        "compositions/06-refine.html",
+        "compositions/07-export.html",
+        "compositions/08-outro.html"
+      ],
+      "after": [],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "scene-install",
+      "title": "Install: plugin commands in the terminal",
+      "comment_ids": [],
+      "scenes": [
+        "install"
+      ],
+      "files": [
+        "compositions/01-install.html"
+      ],
+      "after": [
+        "skeleton"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "scene-prompt",
+      "title": "Prompt: ask Claude for a promo",
+      "comment_ids": [],
+      "scenes": [
+        "prompt"
+      ],
+      "files": [
+        "compositions/02-prompt.html"
+      ],
+      "after": [
+        "skeleton"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "scene-studio",
+      "title": "Studio pops open, Claude builds live",
+      "comment_ids": [],
+      "scenes": [
+        "studio"
+      ],
+      "files": [
+        "compositions/03-studio.html"
+      ],
+      "after": [
+        "skeleton"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "scene-comments",
+      "title": "Comment on the frame, Claude fixes it",
+      "comment_ids": [],
+      "scenes": [
+        "comments"
+      ],
+      "files": [
+        "compositions/04-comments.html"
+      ],
+      "after": [
+        "skeleton"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "scene-versions",
+      "title": "Versions: restore an earlier cut",
+      "comment_ids": [],
+      "scenes": [
+        "versions"
+      ],
+      "files": [
+        "compositions/05-versions.html"
+      ],
+      "after": [
+        "skeleton"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "scene-refine",
+      "title": "Refine: free transform, keyframes, copy, assets",
+      "comment_ids": [],
+      "scenes": [
+        "refine"
+      ],
+      "files": [
+        "compositions/06-refine.html"
+      ],
+      "after": [
+        "skeleton"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "scene-export",
+      "title": "Export from the terminal, video plays",
+      "comment_ids": [],
+      "scenes": [
+        "export"
+      ],
+      "files": [
+        "compositions/07-export.html"
+      ],
+      "after": [
+        "skeleton"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "scene-outro",
+      "title": "Outro: made for the artist",
+      "comment_ids": [],
+      "scenes": [
+        "outro"
+      ],
+      "files": [
+        "compositions/08-outro.html"
+      ],
+      "after": [
+        "skeleton"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    }
+  ],
+  "updated": "2026-12-03T23:13:48.056Z"
+}
