@@ -968,3 +968,127 @@ body.frame-mode .scrubline-canvas, .sl-studio.is-full .scrubline-canvas { displa
 /* Versions tab with no version history: why, and the prompt that turns it on */
 .scrubline-novers .xp-prompt, .scrubline-novers textarea { width:100%; box-sizing:border-box; resize:none; font:400 12px/1.4 var(--sl-font-mono); padding:8px; border-radius:var(--sl-radius-4); border:1px solid var(--sl-line-hair); background:var(--sl-surface-2, transparent); color:var(--sl-text-primary); }
 .scrubline-novers .scrubline-row { margin-top:8px; display:flex; gap:8px; align-items:center; }
+
+/* ── Effect Controls: keyframes per property (docs/keyframe-editor.md). The glyph's shape is the interpolation out of the
+   key, its colour the property; hollow-ish = the scene's own key, solid = edited, burgundy ring = selected. ── */
+.scrubline-ec { --ec-row: 28px; --ec-props: 268px; min-width: 0; }
+/* the clip's span (Start · Length) heads Effect Controls */
+.scrubline-ec__clip { padding: 0 0 10px; margin-bottom: 10px; border-bottom: 1px solid var(--sl-line-hair); }
+.scrubline-trimnote { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.scrubline-ec__sub { margin: 0 0 6px; font-size: 11px; overflow-wrap: anywhere; }
+.scrubline-ec__grid { display: grid; grid-template-columns: var(--ec-props) minmax(120px, 1fr); border: 1px solid var(--sl-line-hair); border-radius: var(--sl-radius-4); overflow: hidden; outline: none; }
+.scrubline-ec__props { background: var(--sl-surface-2); border-right: 1px solid var(--sl-line-hair); min-width: 0; }
+.scrubline-ec__ruler-sp, .scrubline-ec__ruler { height: 22px; border-bottom: 1px solid var(--sl-line-hair); box-sizing: border-box; }
+.scrubline-ec__row { height: var(--ec-row); display: flex; align-items: center; gap: 4px; padding: 0 6px 0 2px; border-bottom: 1px solid var(--sl-line-hair); box-sizing: border-box; min-width: 0; }
+.scrubline-ec__row.is-on { background: color-mix(in srgb, var(--sl-select) 12%, transparent); }
+.scrubline-ec__row.is-grp { padding-left: 4px; }
+.scrubline-ec__row.is-graph { height: 96px; align-items: flex-start; padding: 6px 8px 0 44px; }
+.scrubline-ec__tw { all: unset; cursor: pointer; font: 600 11px/1 var(--sl-font-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--sl-text-secondary); padding: 4px 2px; border-radius: 2px; }
+.scrubline-ec__tw:focus-visible, .scrubline-ec__tw2:focus-visible { outline: 2px solid var(--sl-focus-ring); }
+.scrubline-ec__tw2 { all: unset; width: 12px; flex: none; text-align: center; font-size: 10px; color: var(--sl-text-tertiary); cursor: pointer; }
+span.scrubline-ec__tw2 { cursor: default; }
+.scrubline-ec__fx { margin-left: auto; font: 600 10px/1 var(--sl-font-mono); color: var(--sl-select); border: 1px solid currentColor; border-radius: 3px; padding: 1px 3px; }
+.scrubline-ec__sw { all: unset; flex: none; width: 18px; height: 18px; display: grid; place-items: center; color: var(--sl-text-tertiary); cursor: pointer; border-radius: 3px; }
+.scrubline-ec__sw.is-on { color: var(--sl-select); }
+.scrubline-ec__sw:focus-visible { outline: 2px solid var(--sl-focus-ring); }
+.scrubline-ec__sw:disabled { cursor: default; }
+.scrubline-ec__nm { flex: 1 1 auto; min-width: 48px; font: 400 12px/1 var(--sl-font-ui); color: var(--sl-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none; }
+.scrubline-ec__nm.is-scrub { cursor: ew-resize; }
+.scrubline-ec__row.is-on .scrubline-ec__nm { color: var(--sl-text-primary); }
+.scrubline-ec__v { display: flex; align-items: center; gap: 2px; flex: none; }
+.scrubline-ec__val { width: 46px; height: 20px; box-sizing: border-box; border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--sl-text-primary);
+  font: 500 12px/1 var(--sl-font-mono); text-align: right; padding: 0 3px; text-decoration: underline dotted var(--sl-text-tertiary); text-underline-offset: 3px; }
+.scrubline-ec__val:hover { border-color: var(--sl-line-hair); }
+.scrubline-ec__val:focus { outline: none; border-color: var(--sl-focus-ring); background: var(--sl-surface-1); text-decoration: none; }
+.scrubline-ec__u { font: 400 11px/1 var(--sl-font-mono); color: var(--sl-text-tertiary); min-width: 10px; }
+.scrubline-ec__col { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.scrubline-ec__col input { width: 18px; height: 18px; padding: 0; border: 1px solid var(--sl-line-strong); border-radius: 3px; background: none; cursor: pointer; }
+.scrubline-ec__col input::-webkit-color-swatch-wrapper { padding: 0; } .scrubline-ec__col input::-webkit-color-swatch { border: 0; border-radius: 2px; }
+.scrubline-ec__col span { font-size: 11px; color: var(--sl-text-primary); }
+.scrubline-ec__nav { display: flex; flex: none; width: 46px; justify-content: flex-end; }
+.scrubline-ec__nav button { all: unset; width: 15px; height: 18px; display: grid; place-items: center; color: var(--sl-text-secondary); cursor: pointer; border-radius: 2px; }
+.scrubline-ec__nav button.is-on { color: var(--sl-select); }
+.scrubline-ec__nav button:disabled { opacity: .3; cursor: default; }
+.scrubline-ec__nav button:focus-visible { outline: 2px solid var(--sl-focus-ring); }
+.scrubline-ec__rs { all: unset; flex: none; width: 16px; height: 16px; display: grid; place-items: center; color: var(--sl-text-tertiary); cursor: pointer; }
+.scrubline-ec__rs:hover { color: var(--sl-text-primary); }
+span.scrubline-ec__rs { cursor: default; }
+.scrubline-ec__ed { flex: none; width: 6px; height: 6px; }
+.scrubline-ec__row.is-grp .scrubline-ec__rs { margin-left: 2px; }
+
+.scrubline-ec__track { position: relative; background: var(--sl-bg-canvas); min-width: 0; cursor: crosshair; user-select: none; touch-action: none; }
+.scrubline-ec__ruler { position: relative; background: var(--sl-surface-2); cursor: ew-resize; }
+.scrubline-ec__tick { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--sl-line-strong); }
+.scrubline-ec__tick span { position: absolute; left: 3px; top: 4px; font: 400 10px/1 var(--sl-font-mono); color: var(--sl-text-tertiary); white-space: nowrap; }
+.scrubline-ec__mtick { position: absolute; bottom: 0; height: 5px; border-left: 1px solid var(--sl-line-hair); }
+.scrubline-ec__lane { position: relative; height: var(--ec-row); border-bottom: 1px solid var(--sl-line-hair); box-sizing: border-box; }
+.scrubline-ec__lane.is-on { background: color-mix(in srgb, var(--sl-select) 6%, transparent); }
+.scrubline-ec__lane.is-graph { height: 96px; background: color-mix(in srgb, var(--sl-surface-1) 55%, transparent); }
+.scrubline-ec__lane.is-graph svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.scrubline-ec__out { position: absolute; top: 22px; bottom: 0; background: color-mix(in srgb, var(--sl-surface-1) 60%, transparent); pointer-events: none; z-index: 1; }
+.scrubline-ec__ph { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px solid var(--sl-action-primary); pointer-events: none; z-index: 4; }
+.scrubline-ec__ph::before { content: ""; position: absolute; left: -5px; top: 0; width: 9px; height: 9px; background: var(--sl-action-primary); clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%); }
+.scrubline-ec__seg { position: absolute; top: 50%; height: 0; border-top: 1.5px solid var(--kfc, var(--sl-text-tertiary)); opacity: .75; pointer-events: none; z-index: 2; }
+.scrubline-ec__seg.is-hold { border-top-style: dashed; }
+.scrubline-ec__sum { position: absolute; top: 50%; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; background: var(--sl-text-tertiary); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); z-index: 2; }
+
+/* keyframe glyphs (also in the menu and, small, on the timeline bar) */
+.scrubline-kf { all: unset; position: absolute; top: 50%; width: 15px; height: 15px; margin: -7.5px 0 0 -7.5px; display: grid; place-items: center; cursor: grab; z-index: 3; border-radius: 50%; }
+.scrubline-kf > span { width: 11px; height: 11px; background: var(--kf, var(--kfc, var(--sl-text-secondary))); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.scrubline-kf.is-src > span { opacity: .62; }
+.scrubline-kf.is-bez > span { clip-path: polygon(0 0, 100% 0, 50% 50%, 100% 100%, 0 100%, 50% 50%); }
+.scrubline-kf.is-in > span { clip-path: path("M5.5 0 L11 5.5 L5.5 11 A5.5 5.5 0 0 1 5.5 0Z"); }
+.scrubline-kf.is-out > span { clip-path: path("M5.5 0 A5.5 5.5 0 0 1 5.5 11 L0 5.5Z"); }
+.scrubline-kf.is-io > span { clip-path: circle(5px at 50% 50%); }
+.scrubline-kf.is-hold > span { clip-path: polygon(50% 0, 100% 0, 100% 100%, 50% 100%, 0 50%); }
+.scrubline-kf.is-sel { box-shadow: 0 0 0 2px var(--sl-focus-ring); }
+.scrubline-kf.is-sel > span { background: var(--sl-select); opacity: 1; }
+.scrubline-kf:focus-visible { box-shadow: 0 0 0 2px var(--sl-focus-ring); }
+.scrubline-kf:active { cursor: grabbing; }
+.kf-position { --kfc: var(--sl-layer-3d); } .kf-scale { --kfc: var(--sl-layer-fx); } .kf-rotation { --kfc: var(--sl-p-ochre-300); }
+.sl-light .kf-rotation { --kfc: var(--sl-p-ochre-700); }
+.kf-opacity { --kfc: var(--sl-layer-text); } .kf-blur { --kfc: var(--sl-layer-media); } .kf-color, .kf-backgroundColor { --kfc: var(--sl-text-secondary); }
+.kf-color .scrubline-kf > span, .kf-backgroundColor .scrubline-kf > span { outline: 1px solid var(--sl-line-strong); }
+.scrubline-ec__lane.kf-color .scrubline-kf > span, .scrubline-ec__lane.kf-backgroundColor .scrubline-kf > span { box-shadow: inset 0 0 0 1px var(--sl-line-strong); }
+
+/* the value graph */
+.scrubline-ec__curve { fill: none; stroke: var(--kfc, var(--sl-text-secondary)); stroke-width: 1.6; }
+.scrubline-ec__curve.is-y { stroke-dasharray: 4 3; }
+.scrubline-ec__hl { stroke: var(--sl-text-primary); stroke-width: 1; opacity: .7; }
+.scrubline-ec__lane.is-graph[data-ec-graphlane="position"] { --kfc: var(--sl-layer-3d); } .scrubline-ec__lane.is-graph[data-ec-graphlane="scale"] { --kfc: var(--sl-layer-fx); }
+.scrubline-ec__lane.is-graph[data-ec-graphlane="rotation"] { --kfc: var(--sl-p-ochre-300); } .scrubline-ec__lane.is-graph[data-ec-graphlane="opacity"] { --kfc: var(--sl-layer-text); }
+.scrubline-ec__lane.is-graph[data-ec-graphlane="blur"] { --kfc: var(--sl-layer-media); }
+.scrubline-ec__dot { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--kfc, var(--sl-text-secondary)); border: 1px solid var(--sl-surface-1); cursor: ns-resize; z-index: 3; }
+.scrubline-ec__hd { position: absolute; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; background: var(--sl-text-primary); cursor: move; z-index: 3; }
+.scrubline-ec__gy { position: absolute; right: 4px; top: 3px; font-size: 10px; color: var(--sl-text-tertiary); pointer-events: none; }
+.scrubline-ec__gy.is-lo { top: auto; bottom: 3px; }
+
+.scrubline-ec__foot { display: flex; align-items: center; gap: 8px; padding: 8px 0 0; font: 400 12px/1 var(--sl-font-ui); }
+.scrubline-ec__foot .sl-btn--icon { font: 500 14px/1 var(--sl-font-ui); }
+.scrubline-ec__help { margin: 6px 0 0; }
+.scrubline-ec__tip { position: fixed; z-index: 60; padding: 3px 6px; border-radius: 3px; background: var(--sl-surface-3); color: var(--sl-text-primary); font-size: 11px; pointer-events: none; box-shadow: var(--sl-elevation-overlay); }
+.scrubline-ec__menu { position: fixed; z-index: 60; min-width: 210px; padding: 4px 0; background: var(--sl-surface-1); border: 1px solid var(--sl-line-hair); border-radius: var(--sl-radius-6); box-shadow: var(--sl-elevation-dialog); font: 400 12px/1 var(--sl-font-ui); }
+.scrubline-ec__menu > button { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px 12px; color: var(--sl-text-primary); cursor: pointer; }
+.scrubline-ec__menu > button:hover, .scrubline-ec__menu > button:focus-visible, .scrubline-ec__menu > button[aria-checked="true"] { background: color-mix(in srgb, var(--sl-select) 14%, transparent); }
+.scrubline-ec__menu > button:disabled { opacity: .4; cursor: default; }
+.scrubline-ec__menu .scrubline-kf { position: static; margin: 0; width: 12px; height: 12px; cursor: inherit; }
+.scrubline-ec__menu .scrubline-kf > span { background: currentColor; transform: scale(.9); }
+.scrubline-ec__mh { padding: 6px 12px 4px; font: 600 10px/1.2 var(--sl-font-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--sl-text-tertiary); }
+.scrubline-ec__menu hr { border: 0; border-top: 1px solid var(--sl-line-hair); margin: 4px 0; }
+.scrubline-ec__str { display: flex; gap: 2px; padding: 2px 8px 4px; }
+.scrubline-ec__str button { all: unset; flex: 1; text-align: center; padding: 5px 0; border-radius: 3px; font-size: 11px; color: var(--sl-text-secondary); cursor: pointer; }
+.scrubline-ec__str button[aria-pressed="true"] { background: var(--sl-select); color: var(--sl-action-on-primary); }
+.scrubline-ec__str button:disabled { opacity: .4; cursor: default; }
+.scrubline-ec__dlg { position: fixed; z-index: 70; left: 50%; top: 30%; transform: translateX(-50%); width: 380px; padding: 16px; display: grid; gap: 8px; background: var(--sl-surface-1); border: 1px solid var(--sl-line-hair); border-radius: var(--sl-radius-6); box-shadow: var(--sl-elevation-dialog); }
+.scrubline-ec__dlg p { margin: 0; }
+
+/* clip keyframes on the main timeline's selected bar */
+.scrubline-kfm { position: absolute; top: 50%; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; background: var(--sl-text-primary); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); pointer-events: none; z-index: 2; }
+.scrubline-kfm.is-src { opacity: .7; }
+.scrubline-kfm.is-bez { clip-path: polygon(0 0, 100% 0, 50% 50%, 100% 100%, 0 100%, 50% 50%); }
+.scrubline-kfm.is-io { clip-path: circle(4px at 50% 50%); }
+.scrubline-kfm.is-hold { clip-path: polygon(50% 0, 100% 0, 100% 100%, 50% 100%, 0 50%); }
+.scrubline-kfm.is-in { clip-path: path("M4.5 0 L9 4.5 L4.5 9 A4.5 4.5 0 0 1 4.5 0Z"); }
+.scrubline-kfm.is-out { clip-path: path("M4.5 0 A4.5 4.5 0 0 1 4.5 9 L0 4.5Z"); }
+/* the inspector widens for Effect Controls: its group spans the panel */
+.sl-studio--kf .scrubline-grp[data-grp="kf"] > .scrubline-grp__b { padding: 6px 10px 12px; }

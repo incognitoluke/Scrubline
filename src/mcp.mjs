@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "./mcp-stdio.mjs";
 import { createStudio, findProjects, isProject } from "./studio.mjs";
 import * as G from "./git.mjs";
-import { setEdit } from "./merge-core.js";
+import { getEdit, setEdit } from "./merge-core.js";
 import { snapshotBefore, snapshotAfter, snapshotDrop } from "./undo.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -274,6 +274,7 @@ server.tool("scrubline_open", {
   S.versionsOff = versionsOff;
   const rounds = await roundsReport(S);
   const checks = await toolChecks(proj, root);
+  if (root && !fs.existsSync(path.join(proj, ".scrubline", "thumb.jpg"))) scheduleThumbnail(S, 4 * THUMB_DELAY);   // none yet: Home gets one soon
   if (mode === "github") {
     await G.installMergeDriver(root, proj, MERGE_DRIVER);
     const inRepo = path.relative(root, proj).split(path.sep).join("/") || ".";
@@ -337,7 +338,7 @@ server.tool("scrubline_checkpoint", {
     "Optionally push the branch to GitHub so it can be reviewed or opened as a pull request (in github mode it pushes by default, because the hosted studio reads the branch from GitHub). Use a short message that says what changed and why. " +
     "Only the project's folder is committed; changes anywhere else in the repo are left as they are and listed under outside_project. " + WORK_RULE_SHORT,
   properties: { message: { type: "string", description: "Commit message" }, push: { type: "boolean", description: "Push the branch to origin afterwards (default: false in local mode, true in github mode)" },
-                thumbnail: { type: "boolean", description: "Refresh the project's thumbnail (.scrubline/thumb.jpg: one frame from the first five seconds, shown on Scrubline's Home) before committing. Default true; needs Playwright, skipped if it's missing." } },
+                thumbnail: { type: "boolean", description: "Refresh the project's thumbnail (.scrubline/thumb.jpg: one frame from the first five seconds, shown on Scrubline's Home) before committing. Default true; needs Playwright, skipped if it's missing. (It is also refreshed by itself after each finished unit.)" } },
   required: ["message"],
 }, async ({ message, push, thumbnail = true }) => {
   push ??= GH();
@@ -509,6 +510,7 @@ server.tool("scrubline_unit_done", {
   });
   const pushed = await requestPush();
   if (!GH() && s.repo) { const g = await s.studio.git(); s.studio.notify({ type: "git", git: { ...g, project: s.scope || "." } }); }
+  if (r.commit && !r.note) scheduleThumbnail(s);                         // Home shows the latest version
   return text({ ...r, pushed: pushed ? `origin/${pushed}` : false });
 });
 
@@ -651,20 +653,20 @@ async function timingWarnings(o) {
 }
 server.tool("scrubline_overrides", {
   title: "Studio edits",
-  description: "The hand edits reviewers made in the studio (overrides.json): text, styles, brand tokens, timing and length, audio, and, per format (the format id first), layout moves/resizes/rotations (transform), text boxes (box), hidden items (hidden), on-screen time (trim) and scene lengths (scenes). They show live in the studio, and tools/overrides.py (bake, generators) applies them to renders. Read them before you change an element: never undo a reviewer's hand edit unless a comment asks. To make one permanent, move it into the scene HTML and delete the override in the same commit.",
+  description: "The hand edits reviewers made in the studio (overrides.json): text, styles, brand tokens, timing and length, audio, and, per format (the format id first), layout moves/resizes/rotations (transform), text boxes (box), hidden items (hidden), on-screen time (trim), scene lengths (scenes) and keyframes (Effect Controls: per property, [{t, v, ease}] in scene seconds). They show live in the studio, and tools/overrides.py (bake, generators) applies them to renders. Read them before you change an element: never undo a reviewer's hand edit unless a comment asks. To make one permanent, move it into the scene HTML and delete the override in the same commit.",
   annotations: { readOnlyHint: true },
 }, async () => { need(); await syncIn(); const o = await call("overrides"); const warnings = await timingWarnings(o).catch(() => []); return text(warnings.length ? { ...o, warnings } : o); });
 
 server.tool("scrubline_set_override", {
   title: "Set a studio edit",
-  description: "Set or clear one override. kind=text: element id -> new text. kind=color: element id -> CSS colour. kind=style: element id -> JSON of style properties to set (null clears one), strings in CSS units: {\"fontFamily\":\"\\\"Instrument Serif\\\"\",\"fontSize\":\"96px\",\"fontWeight\":\"700\",\"fontStyle\":\"italic\",\"letterSpacing\":\"2px\",\"lineHeight\":\"110px\",\"textAlign\":\"center\",\"textTransform\":\"uppercase\",\"color\":\"#fff\"}; omit value to clear them all. Per format (pass format, default the first): kind=transform: '<scene>:<element id>' -> JSON {\"x\":0,\"y\":-48,\"scale\":0.85,\"rotate\":0} (video pixels, degrees; scaleX/scaleY instead of scale), a fixed offset for the element's whole life in the scene on top of its animation. kind=hidden: '<scene>:<element id>' -> \"true\" hides it for the whole scene (omit value to show it again). kind=box: '<scene>:<element id>' -> JSON {\"width\":1180,\"fontScale\":1.15}, a text box (width in video px, the text rewraps; type size times its own). kind=scene: '<scene id>' -> JSON {\"duration\":5.6} (later scenes ripple; add \"holdExit\":true to keep its exit animation at the new end) or {\"removed\":true}. kind=trim: '<scene>:<element id>' -> JSON {\"in\":0.4,\"out\":2.6}: how long it's on screen, in scene seconds (its entrance starts at in, its exit ends at out; with no exit it's hidden from out, \"fade\":0.2 to fade). kind=token: CSS custom property (e.g. --brand-accent) -> value. kind=timing: '<scene>:<element id>' -> seconds to shift every animation of that layer (negative = earlier). kind=length: '<scene>:<element id>' -> the layer's new length in seconds (its animations scale to fit). kind=audio: the music's path (e.g. assets/audio/music.mp3) or '<scene>:<audio id>' -> JSON like {\"gainDb\":-3,\"fadeOut\":0.6,\"muted\":false,\"offset\":0}. Omit value to clear. The studio updates live; re-run the generator to bake it into renders.",
-  properties: { kind: { type: "string", enum: ["text", "color", "style", "token", "timing", "length", "audio", "transform", "hidden", "box", "scene", "trim"] }, key: { type: "string" }, value: { type: "string" },
-                format: { type: "string", description: "For transform, hidden, box, scene and trim: the format id from scrubline_project (default: the first)" } },
+  description: "Set or clear one override. kind=text: element id -> new text. kind=color: element id -> CSS colour. kind=style: element id -> JSON of style properties to set (null clears one), strings in CSS units: {\"fontFamily\":\"\\\"Instrument Serif\\\"\",\"fontSize\":\"96px\",\"fontWeight\":\"700\",\"fontStyle\":\"italic\",\"letterSpacing\":\"2px\",\"lineHeight\":\"110px\",\"textAlign\":\"center\",\"textTransform\":\"uppercase\",\"color\":\"#fff\"}; omit value to clear them all. Per format (pass format, default the first): kind=transform: '<scene>:<element id>' -> JSON {\"x\":0,\"y\":-48,\"scale\":0.85,\"rotate\":0} (video pixels, degrees; scaleX/scaleY instead of scale), a fixed offset for the element's whole life in the scene on top of its animation. kind=hidden: '<scene>:<element id>' -> \"true\" hides it for the whole scene (omit value to show it again). kind=box: '<scene>:<element id>' -> JSON {\"width\":1180,\"fontScale\":1.15}, a text box (width in video px, the text rewraps; type size times its own). kind=scene: '<scene id>' -> JSON {\"duration\":5.6} (later scenes ripple; add \"holdExit\":true to keep its exit animation at the new end) or {\"removed\":true}. kind=trim: '<scene>:<element id>' -> JSON {\"in\":0.4,\"out\":2.6}: how long it's on screen, in scene seconds (its entrance starts at in, its exit ends at out; with no exit it's hidden from out, \"fade\":0.2 to fade). kind=keyframes: '<scene>:<element id>' -> JSON {\"opacity\":[{\"t\":0,\"v\":0,\"ease\":\"power2.out\"},{\"t\":0.4,\"v\":1}]} (the studio's Effect Controls), per property: position [x, y] px, scale, rotation (degrees), opacity (0-1), color and backgroundColor (#hex), blur (px); t in scene seconds; ease (to the next key) linear, hold, a GSAP ease name or [x1,y1,x2,y2]. Keys replace the scene's own animation of that property; other properties keep playing. A property set to null is cleared; omit value to clear them all. kind=token: CSS custom property (e.g. --brand-accent) -> value. kind=timing: '<scene>:<element id>' -> seconds to shift every animation of that layer (negative = earlier). kind=length: '<scene>:<element id>' -> the layer's new length in seconds (its animations scale to fit). kind=audio: the music's path (e.g. assets/audio/music.mp3) or '<scene>:<audio id>' -> JSON like {\"gainDb\":-3,\"fadeOut\":0.6,\"muted\":false,\"offset\":0}. Omit value to clear. The studio updates live; re-run the generator to bake it into renders.",
+  properties: { kind: { type: "string", enum: ["text", "color", "style", "token", "timing", "length", "audio", "transform", "hidden", "box", "scene", "trim", "keyframes"] }, key: { type: "string" }, value: { type: "string" },
+                format: { type: "string", description: "For transform, hidden, box, scene, trim and keyframes: the format id from scrubline_project (default: the first)" } },
   required: ["kind", "key"],
 }, async ({ kind, key, value, format }) => {
   need(); await syncIn(true);
   const o = await call("overrides");
-  if (["transform", "hidden", "box", "scene", "trim"].includes(kind)) {
+  if (["transform", "hidden", "box", "scene", "trim", "keyframes"].includes(kind)) {
     const p = await call("project"), f = format ? p.formats.find((x) => x.id === format) : p.formats[0];
     if (!f) throw new Error(`no format ${format}; formats: ${p.formats.map((x) => x.id).join(", ")}`);
     if (kind === "scene" ? !f.scenes.some((sc) => sc.cid === key) : !/^[\w-]+:[^:\s]+$/.test(key)) throw new Error(kind === "scene" ? `key must be a scene id of ${f.id}: ${f.scenes.map((sc) => sc.cid).join(", ")}` : "key must be '<scene>:<element id>'");
@@ -672,6 +674,27 @@ server.tool("scrubline_set_override", {
     const PROPS = { transform: { x: "number", y: "number", scale: "number", scaleX: "number", scaleY: "number", rotate: "number" }, box: { width: "number", fontScale: "number" },
                     scene: { duration: "number", removed: "boolean", holdExit: "boolean" }, trim: { in: "number", out: "number", fade: "number" } };
     if (kind === "hidden") setEdit(o, { bucket: "hidden", format: f.id, key }, clear || value === "false" ? undefined : true);
+    else if (kind === "keyframes") {
+      const c = { bucket: "keyframes", format: f.id, key };
+      if (clear) setEdit(o, c, undefined);
+      else {
+        let v; try { v = JSON.parse(value); } catch { throw new Error('keyframes value must be JSON, e.g. {"opacity":[{"t":0,"v":0},{"t":0.4,"v":1}]}'); }
+        if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("keyframes value must be an object of properties");
+        const KP = ["position", "scale", "rotation", "opacity", "color", "backgroundColor", "blur"], cur = { ...(getEdit(o, c) || {}) };
+        for (const [p, keys] of Object.entries(v)) {
+          if (!KP.includes(p)) throw new Error(`unknown keyframe property ${p}; use ${KP.join(", ")}`);
+          if (keys == null) { delete cur[p]; continue; }
+          if (!Array.isArray(keys) || !keys.length) throw new Error(p + " must be a list of keys {t, v, ease}");
+          cur[p] = keys.map((k) => {
+            const t = +k?.t; if (!(t >= 0)) throw new Error(`bad ${p} key time: ${JSON.stringify(k)}`);
+            const ok = p === "position" ? Array.isArray(k.v) && k.v.length === 2 && k.v.every((n) => typeof n === "number" && isFinite(n)) : /color$/i.test(p) ? typeof k.v === "string" && /^#[0-9a-f]{3,8}$/i.test(k.v) : typeof k.v === "number" && isFinite(k.v);
+            if (!ok) throw new Error(`bad ${p} key value: ${JSON.stringify(k.v)}`);
+            const out = { t, v: k.v }; if (k.ease != null) out.ease = k.ease; return out;
+          }).sort((a, b) => a.t - b.t);
+        }
+        setEdit(o, c, Object.keys(cur).length ? cur : undefined);
+      }
+    }
     else {
       let v; if (!clear) { try { v = JSON.parse(value); } catch { throw new Error(`${kind} value must be JSON, e.g. ${kind === "transform" ? '{"x":0,"y":-48,"scale":0.85}' : kind === "box" ? '{"width":1180}' : '{"duration":5.6}'}`); }
         if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(kind + " value must be an object");
@@ -794,6 +817,31 @@ async function makeThumbnail(s) {
       return { file: path.relative(S.repo || S.project, THUMB_FILE()), format: f.id, times, changed: !same, bytes: jpg.length };
     } finally { await strip.close(); }
   } finally { await ctx.close(); }
+}
+
+// Home shows the latest version: after each finished unit (and on open, when there's no thumbnail yet), the thumbnail
+// is made again once the work goes quiet (no unit working, nothing finished for a moment), and committed on its own
+// (only .scrubline/thumb.jpg) and pushed in github mode. Best effort: no Playwright, no thumbnail, nothing else changes.
+const THUMB_DELAY = +(process.env.SCRUBLINE_THUMB_DELAY_MS ?? 2500);
+let thumbTimer = null, thumbRunning = null;
+function scheduleThumbnail(s, delay = THUMB_DELAY) {
+  if (!(THUMB_DELAY >= 0) || process.env.SCRUBLINE_AUTO_THUMB === "0" || !s?.project || s.external) return;
+  clearTimeout(thumbTimer);
+  thumbTimer = setTimeout(async () => {
+    thumbTimer = null;
+    if (S !== s) return;                                                    // another project was opened since
+    if (thumbRunning || (readWork(s)?.units || []).some((u) => u.state === "working")) return scheduleThumbnail(s);
+    thumbRunning = (async () => {
+      const t = await makeThumbnail(s);
+      if (!t.changed && !(s.repo && (await G.git(s.repo, ["status", "--porcelain=v1", "--", repoPath(s, ".scrubline/thumb.jpg")], { allowFail: true })))) return;
+      if (!s.repo || S !== s) return;
+      if (s.branch && (await G.git(s.repo, ["branch", "--show-current"], { allowFail: true })) !== s.branch) return;
+      if (s.branch) G.checkSessionBranch(s.branch, s.base);
+      const c = await gitLock(() => G.commitPaths(s.repo, [repoPath(s, ".scrubline/thumb.jpg")], "Scrubline: refresh the thumbnail"));
+      if (c) await requestPush();
+    })().catch((e) => process.stderr.write("scrubline: thumbnail skipped: " + String(e?.message || e).split("\n")[0] + "\n")).finally(() => { thumbRunning = null; });
+  }, delay);
+  thumbTimer.unref?.();
 }
 
 server.tool("scrubline_frame", {

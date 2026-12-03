@@ -33,7 +33,7 @@ const noIdentity = path.join(tmp, "gitconfig"); fs.writeFileSync(noIdentity, "")
 
 const client = new Client({ name: "scrubline-history", version: "0.0.1" });
 await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(here, "..", "src", "mcp.mjs")],
-  env: { ...process.env, CLAUDE_CODE_REMOTE: "", SCRUBLINE_MODE: "local", SCRUBLINE_PORT: "4395", SCRUBLINE_HOME: tmp, SCRUBLINE_NO_INSTALL: "1",
+  env: { ...process.env, CLAUDE_CODE_REMOTE: "", SCRUBLINE_MODE: "local", SCRUBLINE_PORT: "4395", SCRUBLINE_AUTO_THUMB: "0", SCRUBLINE_HOME: tmp, SCRUBLINE_NO_INSTALL: "1",
     GIT_CONFIG_GLOBAL: noIdentity, GIT_CONFIG_NOSYSTEM: "1" }, stderr: "inherit" }));
 const call = async (name, args = {}) => { const r = await client.callTool({ name, arguments: args }); if (r.isError) throw new Error(`${name}: ${r.content[0].text}`); return r; };
 const json = (r) => JSON.parse(r.content.find((c) => c.type === "text").text);

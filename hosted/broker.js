@@ -212,7 +212,7 @@
     for (const c of Object.values(draft.conflicts)) if (draft.resolve[ck(c)] === "theirs") setK(v, c, getK(draft.base, c));
     return v;
   }
-  const LABEL = { text: "text", styles: "style", tokens: "token", timing: "timing", duration: "length", audio: "audio", transform: "layout", box: "text box", hidden: "hidden", trim: "trim", scenes: "scene" };
+  const LABEL = { text: "text", styles: "style", tokens: "token", timing: "timing", duration: "length", audio: "audio", transform: "layout", box: "text box", hidden: "hidden", trim: "trim", scenes: "scene", keyframes: "keyframes" };
   const colourOnly = (v) => v === undefined || (v && typeof v === "object" && Object.keys(v).every((k) => k === "color"));
   const label = (c) => `${c.bucket === "styles" && colourOnly(c.from) && colourOnly(c.to) ? "color" : LABEL[c.bucket] || c.bucket} ${c.format != null ? c.format + " " : ""}${c.key}`;
   const show = (v) => v === undefined ? "(none)" : v === true ? "hidden" : typeof v === "number" ? `${v > 0 ? "+" : ""}${v} s` : typeof v === "string" ? JSON.stringify(v) : v && v.color && Object.keys(v).length === 1 ? v.color : JSON.stringify(v);
@@ -365,6 +365,36 @@
         if (Object.keys(m).length) fo[fmt] = m;
       }
       if (Object.keys(fo).length) out[k] = fo;
+    }
+    if (v.keyframes != null) {                                           // keyframes: { <format>: { "scene:id": { prop: [{ t, v, ease }] } } }
+      const b = v.keyframes; if (typeof b !== "object" || Array.isArray(b)) throw err("Bad overrides.keyframes", 400);
+      const PROPS = ["position", "scale", "rotation", "opacity", "color", "backgroundColor", "blur"], fo = {};
+      const val1 = (p, x) => {
+        if (p === "position") { if (!Array.isArray(x) || x.length !== 2) throw err("Bad position keyframe.", 400); return x.map((n) => num(n, "position", -1e5, 1e5)); }
+        if (p === "color" || p === "backgroundColor") { if (typeof x !== "string" || !/^#[0-9a-fA-F]{3,8}$/.test(x)) throw err("Bad colour keyframe.", 400); return x; }
+        return num(x, p, p === "rotation" ? -36000 : p === "scale" ? 0 : 0, p === "rotation" ? 36000 : p === "opacity" ? 1 : p === "blur" ? 1000 : 1000);
+      };
+      const ease1 = (e) => {
+        if (e === undefined) return undefined;
+        if (Array.isArray(e)) { if (e.length !== 4) throw err("Bad keyframe ease.", 400); return e.map((n) => num(n, "ease", -10, 10)); }
+        if (typeof e !== "string" || !/^[\w.()-]{1,40}$/.test(e)) throw err("Bad keyframe ease.", 400); return e;
+      };
+      for (const [fmt, val] of Object.entries(b)) {
+        str(fmt, 100, "format"); if (!val || typeof val !== "object" || Array.isArray(val)) throw err("Bad keyframes.", 400);
+        const m = {};
+        for (const [key, e] of Object.entries(val)) {
+          str(key, 200, "keyframes key"); if (!e || typeof e !== "object" || Array.isArray(e)) throw err("Bad keyframes edit.", 400);
+          const one = {};
+          for (const [p, keys] of Object.entries(e)) {
+            if (!PROPS.includes(p) || !Array.isArray(keys) || keys.length > 200) throw err("Bad keyframes edit: " + p, 400);
+            const l = keys.map((k) => { if (!k || typeof k !== "object") throw err("Bad keyframe.", 400); const o = { t: num(k.t, "keyframe time", 0, 3600), v: val1(p, k.v) }, ez = ease1(k.ease); if (ez !== undefined) o.ease = ez; return o; });
+            if (l.length) one[p] = l;
+          }
+          if (Object.keys(one).length) m[key] = one;
+        }
+        if (Object.keys(m).length) fo[fmt] = m;
+      }
+      if (Object.keys(fo).length) out.keyframes = fo;
     }
     for (const k of ["duration", "audio"]) if (!Object.keys(out[k]).length) delete out[k];          // newer buckets: only when used
     return out;
@@ -654,7 +684,7 @@
     alert: '<path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17.2v.3"/>', sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
     moon: '<path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z"/>', code: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/>',
     link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
-    download: '<path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/>' };
+    download: '<path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/>', refresh: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v4h-4"/>' };
   const svg = (n) => `<svg class="b-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ""}</svg>`;
 
   // ---------------------------------------------------------------- theme: the studio's dark / light, on both origins
@@ -727,11 +757,11 @@
     const el = $("b-live"); if (!el) return;
     const rf = $("b-refresh");
     if (G.mode !== "studio") {
-      rf.textContent = "Refresh";
+      rf.innerHTML = svg("refresh"); rf.classList.add("b-icon"); rf.setAttribute("aria-label", "Refresh");
       if (rateLow()) { el.className = "b-live off"; el.textContent = `GitHub rate limit: ${rate.remaining} left until ${clock(rate.reset)}. Lists may be out of date.${G.login ? "" : " Sign in for a higher limit."}`; return; }
       el.className = "b-live anon"; el.textContent = ""; return;
     }
-    rf.textContent = "Check now"; rf.hidden = !!G.login && !rateLow();
+    rf.textContent = "Check now"; rf.classList.remove("b-icon"); rf.removeAttribute("aria-label"); rf.hidden = !!G.login && !rateLow();
     const set = (cls, text, title) => { el.className = "b-live " + cls; el.textContent = text; el.title = title || ""; };
     if (rateLow()) set("off", `Updates paused until ${clock(rate.reset)}`, `GitHub's limit: ${rate.remaining} requests left until ${clock(rate.reset)}.`);
     else if (offline() || (!live && G.login)) set("off", "Offline", "GitHub can't be reached right now.");

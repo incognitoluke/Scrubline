@@ -20,6 +20,12 @@ overrides.json:
     "trim":      { "landscape": { "<scene>:<element id>": { "in": 0.4, "out": 2.6, "fade": 0.2 } } },
                                                           on-screen time: the entrance starts at in, the exit ends at out (scene s);
                                                           with no exit, hidden from out (fade: optional seconds)
+    "keyframes": { "landscape": { "<scene>:<element id>": { "opacity": [{ "t": 0.0, "v": 0, "ease": "linear" }, { "t": 0.4, "v": 1 }] } } },
+                                                          keyframes (Effect Controls), per property: position [x, y] px, scale,
+                                                          rotation (deg), opacity (0-1), color / backgroundColor (#hex), blur (px);
+                                                          t in scene seconds; ease to the next key: linear, hold, a GSAP ease
+                                                          name or [x1, y1, x2, y2]. They replace the scene's own animation of
+                                                          that property; its other properties keep playing
     "scenes":    { "landscape": { "<scene>": { "duration": 5.6, "holdExit": true }, "<scene>": { "removed": true } } } }
                                                           scene lengths and deleted scenes, rippled on the root page; holdExit keeps
                                                           the scene's exit animation at its new end
@@ -29,7 +35,7 @@ The generators call apply() on every file they write. Elements are matched by id
 import json, os, re
 
 BUCKETS = ("text", "styles", "tokens", "timing", "duration", "audio")
-FORMAT_BUCKETS = ("transform", "box", "hidden", "trim", "scenes")
+FORMAT_BUCKETS = ("transform", "box", "hidden", "trim", "scenes", "keyframes")
 
 def load(project_root):
     try:
@@ -276,6 +282,7 @@ def apply(html, ov, is_index=False, fmt=None, base_dir=None):
             "box": {k[len(pre):]: v for k, v in _for(ov, "box", fmt).items() if k.startswith(pre) and isinstance(v, dict)},
             "hidden": [k[len(pre):] for k in _for(ov, "hidden", fmt) if k.startswith(pre)],
             "trim": {k[len(pre):]: v for k, v in _for(ov, "trim", fmt).items() if k.startswith(pre) and isinstance(v, dict)},
+            "keyframes": {k[len(pre):]: v for k, v in _for(ov, "keyframes", fmt).items() if k.startswith(pre) and isinstance(v, dict) and v},
             "exitTo": float(sc["duration"]) if sc.get("holdExit") and sc.get("duration") and not sc.get("removed") else None,
         }
         edits = {k: v for k, v in edits.items() if v not in (None, {}, [])}

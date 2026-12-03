@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en" class="sl-light">
+<head>
+<meta charset="utf-8">
+<title>Scrubline · Effect Controls (keyframe editor) mockup</title>
+<!-- Static mockup for docs/keyframe-editor.md. Uses the studio's design tokens and fonts; no script. -->
+<link rel="stylesheet" href="../public/app.css">
+<style>
+  body { margin:0; padding:32px; background:var(--sl-bg-canvas); font:400 13px/1.45 var(--sl-font-ui); color:var(--sl-text-primary); }
+  h1 { font:400 32px/1.1 var(--sl-font-display); margin:0 0 4px; }
+  .lede { color:var(--sl-text-secondary); margin:0 0 24px; max-width:900px; }
+  .wrap { display:flex; gap:32px; align-items:flex-start; flex-wrap:wrap; }
+  .note { font:400 12px/1.45 var(--sl-font-ui); color:var(--sl-text-tertiary); }
+
+  /* ── the panel ── */
+  .ec { width:640px; background:var(--sl-surface-1); border:1px solid var(--sl-line-hair); border-radius:6px; box-shadow:var(--sl-elevation-overlay); position:relative; }
+  .ec-h { display:flex; align-items:center; gap:8px; padding:10px 12px 4px; }
+  .ec-h b { font:600 13px/1 var(--sl-font-ui); }
+  .chip { font:500 10px/1 var(--sl-font-mono); letter-spacing:.06em; padding:3px 6px; border-radius:999px; background:var(--sl-surface-3); color:var(--sl-text-secondary); }
+  .ml { margin-left:auto; }
+  .sub { font:400 11px/1.3 var(--sl-font-mono); color:var(--sl-text-tertiary); padding:0 12px 8px; border-bottom:1px solid var(--sl-line-hair); }
+  .tw { color:var(--sl-text-tertiary); font-size:11px; }
+  .grid { display:grid; grid-template-columns:280px 1fr; }
+  .col { background:var(--sl-surface-2); border-right:1px solid var(--sl-line-hair); }
+  .row { height:28px; display:flex; align-items:center; gap:6px; padding:0 8px; border-bottom:1px solid var(--sl-line-hair); box-sizing:border-box; }
+  .row.grp { font:600 11px/1 var(--sl-font-ui); letter-spacing:.06em; text-transform:uppercase; color:var(--sl-text-secondary); }
+  .row.sel { background:color-mix(in srgb, var(--sl-select) 10%, transparent); }
+  .row.sel .nm { color:var(--sl-text-primary); }
+  .row.graph { height:96px; }
+  .ruler { height:24px; border-bottom:1px solid var(--sl-line-hair); box-sizing:border-box; }
+  .sw { width:16px; height:16px; flex:none; }
+  .nm { flex:1; color:var(--sl-text-secondary); white-space:nowrap; }
+  .ind { width:12px; flex:none; }
+  .val { font:500 12px/1 var(--sl-font-mono); color:var(--sl-text-primary); border-bottom:1px dotted currentColor; cursor:ew-resize; }
+  .val + .val { margin-left:6px; }
+  .u { font:400 11px/1 var(--sl-font-mono); color:var(--sl-text-tertiary); margin-left:2px; }
+  .nav { display:flex; gap:2px; margin-left:6px; color:var(--sl-text-secondary); }
+  .nav svg { width:14px; height:14px; }
+  .rs { width:14px; height:14px; color:var(--sl-text-tertiary); flex:none; }
+  .ed { width:6px; height:6px; border-radius:50%; border:1.5px solid var(--sl-status-unsaved); box-sizing:border-box; flex:none; }
+  .fx { font:600 10px/1 var(--sl-font-mono); color:var(--sl-select); border:1px solid currentColor; border-radius:3px; padding:1px 3px; text-transform:none; letter-spacing:0; }
+  .colsw { width:14px; height:14px; border-radius:2px; border:1px solid var(--sl-line-strong); flex:none; }
+  .track { position:relative; }
+  .track svg.tk { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
+  .foot { display:flex; align-items:center; gap:12px; padding:8px 12px; border-top:1px solid var(--sl-line-hair); font:400 12px/1 var(--sl-font-ui); color:var(--sl-text-secondary); }
+  .foot .m { font-family:var(--sl-font-mono); color:var(--sl-text-primary); }
+  .btn { font:500 12px/1 var(--sl-font-ui); padding:6px 10px; border-radius:4px; border:1px solid var(--sl-line-strong); background:var(--sl-surface-1); color:var(--sl-text-primary); }
+  /* context menu */
+  .menu { position:absolute; left:404px; top:250px; width:200px; background:var(--sl-surface-1); border:1px solid var(--sl-line-hair); border-radius:6px; box-shadow:var(--sl-elevation-dialog); padding:4px 0; font:400 12px/1 var(--sl-font-ui); z-index:5; }
+  .menu .it { display:flex; align-items:center; gap:8px; padding:7px 12px; color:var(--sl-text-primary); }
+  .menu .it.on { background:color-mix(in srgb, var(--sl-select) 14%, transparent); }
+  .menu .hd { padding:6px 12px 4px; font:600 10px/1 var(--sl-font-ui); letter-spacing:.06em; text-transform:uppercase; color:var(--sl-text-tertiary); }
+  .menu .sep { height:1px; background:var(--sl-line-hair); margin:4px 0; }
+  .menu .k { margin-left:auto; font-family:var(--sl-font-mono); color:var(--sl-text-tertiary); }
+  .menu svg { width:12px; height:12px; }
+  /* legend */
+  .legend { width:300px; display:flex; flex-direction:column; gap:20px; }
+  .legend h3 { font:600 11px/1 var(--sl-font-ui); letter-spacing:.06em; text-transform:uppercase; color:var(--sl-text-tertiary); margin:0 0 8px; }
+  .lg { display:grid; grid-template-columns:20px 1fr auto; gap:6px 10px; align-items:center; font-size:12px; }
+  .lg code { font:400 11px/1 var(--sl-font-mono); color:var(--sl-text-tertiary); }
+  .lg svg { width:14px; height:14px; }
+  .bar { margin-top:32px; width:972px; }
+  .tl { background:var(--sl-surface-1); border:1px solid var(--sl-line-hair); border-radius:6px; padding:10px 12px; }
+  .tlrow { position:relative; height:28px; }
+  .tbar { position:absolute; top:4px; height:20px; border-radius:3px; background:color-mix(in srgb, var(--sl-layer-text) 55%, var(--sl-surface-2)); outline:2px solid var(--sl-select); }
+</style>
+</head>
+<body class="sl">
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <!-- keyframe glyphs: shape = interpolation out of the key -->
+    <symbol id="k-lin" viewBox="-6 -6 12 12"><path d="M0-5.5 5.5 0 0 5.5-5.5 0Z"/></symbol>
+    <symbol id="k-bez" viewBox="-6 -6 12 12"><path d="M-5-5.5H5L0 0 5 5.5H-5L0 0Z"/></symbol>
+    <symbol id="k-in"  viewBox="-6 -6 12 12"><path d="M0-5.5 5.5 0 0 5.5C-3 5.5-5.5 3-5.5 0S-3-5.5 0-5.5Z"/></symbol>
+    <symbol id="k-out" viewBox="-6 -6 12 12"><path d="M0-5.5C3-5.5 5.5-3 5.5 0S3 5.5 0 5.5L-5.5 0Z"/></symbol>
+    <symbol id="k-auto" viewBox="-6 -6 12 12"><circle r="5"/></symbol>
+    <symbol id="k-hold" viewBox="-6 -6 12 12"><path d="M0-5.5H5V5.5H0L-5.5 0Z"/></symbol>
+    <symbol id="i-sw" viewBox="0 0 16 16"><circle cx="8" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6.5 1.5h3M8 3.5v-2M8 9V6" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round"/></symbol>
+    <symbol id="i-swon" viewBox="0 0 16 16"><circle cx="8" cy="9" r="6" fill="currentColor"/><path d="M6.5 1.5h3M8 3.5v-2" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round"/><path d="M8 9V6" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 14 14"><path d="M9 3 4.5 7 9 11Z" fill="currentColor"/></symbol>
+    <symbol id="i-next" viewBox="0 0 14 14"><path d="M5 3 9.5 7 5 11Z" fill="currentColor"/></symbol>
+    <symbol id="i-add" viewBox="-7 -7 14 14"><path d="M0-4.5 4.5 0 0 4.5-4.5 0Z" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+    <symbol id="i-addon" viewBox="-7 -7 14 14"><path d="M0-4.5 4.5 0 0 4.5-4.5 0Z" fill="currentColor"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 14 14"><path d="M3.5 5.5A4 4 0 1 1 3 8.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M2 3v3h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+
+<h1>Effect Controls</h1>
+<p class="lede">The keyframe editor that replaces the Timing → On screen block. Every animated property on its own row, keyframes as glyphs on a track beside it:
+the glyph's <b>shape</b> is the interpolation, its <b>colour</b> the property. Layer <code>title:title-star</code>, 18.00–21.00 s, playhead at 18.30 s, an Opacity key right-clicked.
+Spec: <code>docs/keyframe-editor.md</code>.</p>
+
+<div class="wrap">
+<div class="ec">
+  <div class="ec-h"><span class="tw">▾</span><b>Effect Controls</b><span class="ml" style="color:var(--sl-text-secondary)">Title star</span><span class="chip">TEXT</span></div>
+  <div class="sub">title:title-star · 18.00–21.00 s · landscape · 7 keyframes · 3 edited</div>
+  <div class="grid">
+    <!-- property column -->
+    <div class="col">
+      <div class="ruler"></div>
+      <div class="row grp"><span class="tw">▾</span>Motion<span class="fx ml">fx</span><svg class="rs"><use href="#i-reset"/></svg></div>
+      <div class="row"><span class="ind"></span><svg class="sw" style="color:var(--sl-select)"><use href="#i-swon"/></svg><span class="nm">Position</span><span class="val">960</span><span class="val">512</span><span class="nav"><svg><use href="#i-prev"/></svg><svg><use href="#i-add"/></svg><svg style="opacity:.35"><use href="#i-next"/></svg></span><svg class="rs" style="visibility:hidden"><use href="#i-reset"/></svg></div>
+      <div class="row"><span class="ind"></span><svg class="sw" style="color:var(--sl-select)"><use href="#i-swon"/></svg><span class="nm">Scale</span><span class="val">100</span><span class="u">%</span><span class="nav"><svg><use href="#i-prev"/></svg><svg><use href="#i-add"/></svg><svg style="opacity:.35"><use href="#i-next"/></svg></span><span class="ed"></span><svg class="rs"><use href="#i-reset"/></svg></div>
+      <div class="row"><span class="ind"></span><svg class="sw" style="color:var(--sl-text-tertiary)"><use href="#i-sw"/></svg><span class="nm">Rotation</span><span class="val">0</span><span class="u">°</span><span style="width:62px"></span></div>
+      <div class="row grp"><span class="tw">▾</span>Opacity<span class="fx ml">fx</span><svg class="rs"><use href="#i-reset"/></svg></div>
+      <div class="row sel"><span class="ind tw">▾</span><svg class="sw" style="color:var(--sl-select)"><use href="#i-swon"/></svg><span class="nm">Opacity</span><span class="val">100</span><span class="u">%</span><span class="nav"><svg><use href="#i-prev"/></svg><svg style="color:var(--sl-select)"><use href="#i-addon"/></svg><svg><use href="#i-next"/></svg></span><span class="ed"></span><svg class="rs"><use href="#i-reset"/></svg></div>
+      <div class="row graph"><span class="note" style="padding-left:30px">Value · <span style="opacity:.6">Speed</span><br><span style="font-family:var(--sl-font-mono)">100 %<br><br><br>0 %</span></span></div>
+      <div class="row grp"><span class="tw">▾</span>Colour<span class="fx ml">fx</span><svg class="rs"><use href="#i-reset"/></svg></div>
+      <div class="row"><span class="ind"></span><svg class="sw" style="color:var(--sl-select)"><use href="#i-swon"/></svg><span class="nm">Text colour</span><span class="colsw" style="background:#F4EDE0"></span><span class="val">#F4EDE0</span><span class="nav"><svg style="opacity:.35"><use href="#i-prev"/></svg><svg><use href="#i-add"/></svg><svg><use href="#i-next"/></svg></span><span class="ed"></span><svg class="rs"><use href="#i-reset"/></svg></div>
+      <div class="row grp"><span class="tw">▸</span>Effects<span class="ml note" style="text-transform:none;letter-spacing:0;font-weight:400">Blur, Crop</span></div>
+    </div>
+
+    <!-- keyframe track: 360 px wide = 18.00 → 21.00 s at 120 px/s ; x(t) = (t-18)*120 -->
+    <div class="track">
+      <svg class="tk" viewBox="0 0 360 372" preserveAspectRatio="none">
+        <!-- layer span + ruler -->
+        <rect x="0" y="0" width="360" height="372" fill="var(--sl-bg-canvas)"/>
+        <rect x="0" y="0" width="360" height="24" fill="var(--sl-surface-2)"/>
+        <g font-family="IBM Plex Mono" font-size="10" fill="var(--sl-text-tertiary)">
+          <text x="3" y="14">18.00</text><text x="63" y="14">18.50</text><text x="123" y="14">19.00</text><text x="183" y="14">19.50</text><text x="243" y="14">20.00</text><text x="303" y="14">20.50</text>
+        </g>
+        <g stroke="var(--sl-line-strong)" stroke-width="1">
+          <path d="M0 18V24M30 21V24M60 18V24M90 21V24M120 18V24M150 21V24M180 18V24M210 21V24M240 18V24M270 21V24M300 18V24M330 21V24"/>
+        </g>
+        <g stroke="var(--sl-line-hair)"><path d="M0 24.5H360M0 52.5H360M0 80.5H360M0 108.5H360M0 136.5H360M0 164.5H360M0 192.5H360M0 288.5H360M0 316.5H360M0 344.5H360M0 372.5H360"/></g>
+        <!-- group summary rows -->
+        <g fill="var(--sl-text-tertiary)">
+          <use href="#k-lin" x="-4" y="34" width="8" height="8"/><use href="#k-lin" x="27" y="34" width="8" height="8"/>
+          <use href="#k-lin" x="-4" y="146" width="8" height="8"/><use href="#k-lin" x="27" y="146" width="8" height="8"/><use href="#k-lin" x="284" y="146" width="8" height="8"/><use href="#k-lin" x="332" y="146" width="8" height="8"/>
+          <use href="#k-lin" x="116" y="298" width="8" height="8"/><use href="#k-lin" x="176" y="298" width="8" height="8"/>
+        </g>
+        <!-- Position: 18.00 → 18.26, ease out (power3.out) -->
+        <path d="M0 66.5H31" stroke="var(--sl-layer-3d)" stroke-width="1.2"/>
+        <g fill="var(--sl-layer-3d)" fill-opacity=".72"><use href="#k-out" x="-6" y="60" width="12" height="12"/><use href="#k-lin" x="25" y="60" width="12" height="12"/></g>
+        <!-- Scale: bezier keys, edited (solid) -->
+        <path d="M0 94.5H31" stroke="var(--sl-layer-fx)" stroke-width="1.2"/>
+        <g fill="var(--sl-layer-fx)"><use href="#k-bez" x="-6" y="88" width="12" height="12"/><use href="#k-bez" x="25" y="88" width="12" height="12"/></g>
+        <!-- Opacity: in 18.00→18.26 linear, hold to 20.40, out 20.40→20.80 auto -->
+        <path d="M0 178.5H31" stroke="var(--sl-layer-text)" stroke-width="1.2"/>
+        <path d="M31 178.5H288" stroke="var(--sl-layer-text)" stroke-width="1.2" stroke-dasharray="3 3"/>
+        <path d="M288 178.5H336" stroke="var(--sl-layer-text)" stroke-width="1.2"/>
+        <g fill="var(--sl-p-sage-550)"><use href="#k-lin" x="-6" y="172" width="12" height="12"/><use href="#k-hold" x="25" y="172" width="12" height="12"/><use href="#k-auto" x="330" y="172" width="12" height="12"/></g>
+        <!-- selected key (right-clicked) -->
+        <circle cx="288" cy="178.5" r="9" fill="none" stroke="var(--sl-focus-ring)" stroke-width="2" opacity=".55"/>
+        <use href="#k-auto" x="282" y="172" width="12" height="12" fill="var(--sl-select)"/>
+        <!-- value graph for Opacity -->
+        <rect x="0" y="193" width="360" height="95" fill="var(--sl-surface-1)" opacity=".5"/>
+        <path d="M0 276 L31 204 L288 204 C304 204 320 276 336 276 L360 276" fill="none" stroke="var(--sl-p-sage-550)" stroke-width="1.6"/>
+        <g stroke="var(--sl-text-primary)" stroke-width="1"><path d="M288 204H304M336 276H320"/></g>
+        <g fill="var(--sl-text-primary)"><rect x="301" y="201" width="6" height="6"/><rect x="317" y="273" width="6" height="6"/></g>
+        <g fill="var(--sl-p-sage-550)"><circle cx="0" cy="276" r="3"/><circle cx="31" cy="204" r="3"/><circle cx="288" cy="204" r="3.5" fill="var(--sl-select)"/><circle cx="336" cy="276" r="3"/></g>
+        <!-- Colour: 19.00 → 19.50 linear, keys in their own colour -->
+        <defs><linearGradient id="cg" x1="0" x2="1"><stop offset="0" stop-color="#F4EDE0"/><stop offset="1" stop-color="#E09378"/></linearGradient></defs>
+        <rect x="120" y="328" width="60" height="5" rx="2" fill="url(#cg)" stroke="var(--sl-line-strong)" stroke-width=".5"/>
+        <g stroke="var(--sl-line-strong)" stroke-width="1"><use href="#k-lin" x="114" y="324.5" width="12" height="12" fill="#F4EDE0"/><use href="#k-lin" x="174" y="324.5" width="12" height="12" fill="#E09378"/></g>
+        <!-- playhead at 18.30 -->
+        <path d="M36 0V372" stroke="var(--sl-action-primary)" stroke-width="1"/>
+        <path d="M31.5 0H40.5V6L36 10L31.5 6Z" fill="var(--sl-action-primary)"/>
+      </svg>
+    </div>
+  </div>
+  <div class="foot"><span class="m">18.30 s</span><span>7 keyframes · 3 edited</span><span class="ml"></span><button class="btn">Reset all keyframes</button><span style="font-family:var(--sl-font-mono)">⊖ ⊕</span></div>
+
+  <!-- right-click menu on the selected Opacity key -->
+  <div class="menu">
+    <div class="hd">Opacity · 20.40 s · 100 %</div>
+    <div class="hd" style="padding-top:8px">Temporal interpolation</div>
+    <div class="it"><svg fill="currentColor"><use href="#k-lin"/></svg>Linear</div>
+    <div class="it"><svg fill="currentColor"><use href="#k-bez"/></svg>Bezier</div>
+    <div class="it"><svg fill="currentColor"><use href="#k-in"/></svg>Ease In</div>
+    <div class="it"><svg fill="currentColor"><use href="#k-out"/></svg>Ease Out</div>
+    <div class="it on"><svg fill="currentColor"><use href="#k-auto"/></svg>Ease In/Out<span class="k">✓</span></div>
+    <div class="it"><svg fill="currentColor"><use href="#k-hold"/></svg>Hold</div>
+    <div class="sep"></div>
+    <div class="it">Ease strength<span class="k">Medium ›</span></div>
+    <div class="sep"></div>
+    <div class="it">Copy<span class="k">⌘C</span></div>
+    <div class="it">Delete<span class="k">⌫</span></div>
+  </div>
+</div>
+
+<div class="legend">
+  <div><h3>Interpolation (glyph shape)</h3>
+    <div class="lg">
+      <svg fill="currentColor"><use href="#k-lin"/></svg><span>Linear</span><code>none</code>
+      <svg fill="currentColor"><use href="#k-bez"/></svg><span>Bezier (handles)</span><code>[x1,y1,x2,y2]</code>
+      <svg fill="currentColor"><use href="#k-in"/></svg><span>Ease In</span><code>power2.in</code>
+      <svg fill="currentColor"><use href="#k-out"/></svg><span>Ease Out</span><code>power2.out</code>
+      <svg fill="currentColor"><use href="#k-auto"/></svg><span>Ease In/Out</span><code>power2.inOut</code>
+      <svg fill="currentColor"><use href="#k-hold"/></svg><span>Hold</span><code>step</code>
+    </div></div>
+  <div><h3>Property (glyph colour)</h3>
+    <div class="lg">
+      <svg fill="var(--sl-layer-3d)"><use href="#k-lin"/></svg><span>Position, Anchor</span><code>x y</code>
+      <svg fill="var(--sl-layer-fx)"><use href="#k-lin"/></svg><span>Scale</span><code>scale</code>
+      <svg fill="var(--sl-p-ochre-700)"><use href="#k-lin"/></svg><span>Rotation</span><code>rotation</code>
+      <svg fill="var(--sl-p-sage-550)"><use href="#k-lin"/></svg><span>Opacity</span><code>opacity</code>
+      <svg fill="#E09378" stroke="var(--sl-line-strong)"><use href="#k-lin"/></svg><span>Colour (its own value)</span><code>color</code>
+      <svg fill="var(--sl-layer-media)"><use href="#k-lin"/></svg><span>Blur, Crop</span><code>filter clipPath</code>
+    </div></div>
+  <div><h3>States</h3>
+    <div class="lg">
+      <svg fill="var(--sl-p-sage-550)" fill-opacity=".72"><use href="#k-lin"/></svg><span>From the scene's code</span><code></code>
+      <svg fill="var(--sl-p-sage-550)"><use href="#k-lin"/></svg><span>Edited (override)</span><code></code>
+      <svg fill="var(--sl-select)"><use href="#k-lin"/></svg><span>Selected</span><code></code>
+      <svg style="color:var(--sl-select)"><use href="#i-swon"/></svg><span>Stopwatch on: animated</span><code></code>
+    </div></div>
+  <p class="note">Dashed segment = Hold. Collapsed groups show a grey summary key wherever any property inside has one; dragging it moves them all.</p>
+</div>
+</div>
+
+<div class="bar">
+  <h3 class="note" style="text-transform:uppercase;letter-spacing:.06em;font-weight:600">Main timeline · clip keyframes on the selected bar (Opacity active)</h3>
+  <div class="tl">
+    <div class="tlrow">
+      <div class="tbar" style="left:240px;width:600px"></div>
+      <svg style="position:absolute;left:240px;top:4px;width:600px;height:20px;overflow:visible" viewBox="0 0 600 20" preserveAspectRatio="none">
+        <path d="M0 17 L52 4 L480 4 L560 17 L600 17" fill="none" stroke="var(--sl-text-primary)" stroke-width="1.2"/>
+        <g fill="var(--sl-text-primary)"><use href="#k-lin" x="-5" y="12" width="10" height="10"/><use href="#k-hold" x="47" y="-1" width="10" height="10"/><use href="#k-auto" x="475" y="-1" width="10" height="10" fill="var(--sl-select)"/><use href="#k-auto" x="555" y="12" width="10" height="10"/></g>
+      </svg>
+      <span style="position:absolute;left:250px;top:8px;font:500 11px/1 var(--sl-font-ui);color:var(--sl-text-primary);opacity:.0">Title star</span>
+      <span style="position:absolute;left:0;top:8px;font:500 12px/1 var(--sl-font-ui);color:var(--sl-text-secondary)">Title star · Opacity ▾</span>
+    </div>
+  </div>
+</div>
+</body>
+</html>
