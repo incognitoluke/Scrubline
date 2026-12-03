@@ -87,3 +87,20 @@ one permanent, move it into the scene HTML and delete the override (`scrubline_s
 commit, so nothing applies twice. If you rename or remove an element an override points at, the studio lists that edit
 as "No longer applies"; say so in your reply. Edits the reviewer hasn't saved yet stay in their browser and are merged
 with your commits when they save.
+
+A three.js object a scene lists in `window.__scrublineObjects` (see `/scrubline:open`) has its edits keyed
+`<scene>:@<id>`: keyframes `pos3`, `rot3` (radians), `scale3` and a camera's `fov`, and an offset in `transform`
+(`x/y/z`, `rx/ry/rz` added, `sx/sy/sz` multiplied). To make one permanent, write it as tweens on the object
+(`tl.to(phone.rotation, { y: 0.4, … })`) and delete the override. If a comment is about a 3D value the studio can't edit
+(the *Scripted* row), list that object in the scene's registry with the snippet:
+
+```js
+window.__timelines["hero"] = tl;
+(window.__scrublineObjects ||= {})["hero"] = {
+  render: () => renderer.render(scene, camera),        // how to redraw after values change
+  objects: {
+    phone:  { target: phone,  label: "Phone",  kind: "mesh" },     // position, rotation, scale
+    camera: { target: camera, label: "Camera", kind: "camera" },   // + field of view
+  },
+};
+```

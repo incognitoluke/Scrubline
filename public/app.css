@@ -1028,6 +1028,8 @@ span.scrubline-ec__tw2 { cursor: default; }
 .scrubline-ec__val { width: 46px; height: 20px; box-sizing: border-box; border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--sl-text-primary);
   font: 500 12px/1 var(--sl-font-mono); text-align: right; padding: 0 3px; text-decoration: underline dotted var(--sl-text-tertiary); text-underline-offset: 3px; }
 .scrubline-ec__val:hover { border-color: var(--sl-line-hair); }
+.scrubline-ec__val.is-v3 { width: 38px; padding: 0 2px; font-size: 11px; }
+.scrubline-ec:has(.scrubline-ec__val.is-v3) { --ec-props: 324px; }                 /* three numbers a row (3D objects) */
 .scrubline-ec__val:focus { outline: none; border-color: var(--sl-focus-ring); background: var(--sl-surface-1); text-decoration: none; }
 .scrubline-ec__u { font: 400 11px/1 var(--sl-font-mono); color: var(--sl-text-tertiary); min-width: 10px; }
 .scrubline-ec__col { display: flex; align-items: center; gap: 4px; cursor: pointer; }
@@ -1076,6 +1078,7 @@ span.scrubline-ec__rs { cursor: default; }
 .scrubline-kf:active { cursor: grabbing; }
 .kf-position { --kfc: var(--sl-layer-3d); } .kf-scale { --kfc: var(--sl-layer-fx); } .kf-rotation { --kfc: var(--sl-p-ochre-300); }
 .sl-light .kf-rotation { --kfc: var(--sl-p-ochre-700); }
+.kf-pos3 { --kfc: var(--sl-layer-3d); } .kf-scale3 { --kfc: var(--sl-layer-fx); } .kf-rot3 { --kfc: var(--sl-p-ochre-300); } .sl-light .kf-rot3 { --kfc: var(--sl-p-ochre-700); } .kf-fov { --kfc: var(--sl-layer-text); }
 .kf-opacity { --kfc: var(--sl-layer-text); } .kf-blur, .kf-bright, .kf-contrast, .kf-sat, .kf-hue, .kf-grey { --kfc: var(--sl-layer-media); } .kf-color, .kf-backgroundColor { --kfc: var(--sl-text-secondary); }
 .kf-color .scrubline-kf > span, .kf-backgroundColor .scrubline-kf > span { outline: 1px solid var(--sl-line-strong); }
 .scrubline-ec__lane.kf-color .scrubline-kf > span, .scrubline-ec__lane.kf-backgroundColor .scrubline-kf > span { box-shadow: inset 0 0 0 1px var(--sl-line-strong); }
@@ -1083,10 +1086,12 @@ span.scrubline-ec__rs { cursor: default; }
 /* the value graph */
 .scrubline-ec__curve { fill: none; stroke: var(--kfc, var(--sl-text-secondary)); stroke-width: 1.6; }
 .scrubline-ec__curve.is-y { stroke-dasharray: 4 3; }
+.scrubline-ec__curve.is-z { stroke-dasharray: 1 3; }
 .scrubline-ec__hl { stroke: var(--sl-text-primary); stroke-width: 1; opacity: .7; }
 .scrubline-ec__lane.is-graph[data-ec-graphlane="position"] { --kfc: var(--sl-layer-3d); } .scrubline-ec__lane.is-graph[data-ec-graphlane="scale"] { --kfc: var(--sl-layer-fx); }
 .scrubline-ec__lane.is-graph[data-ec-graphlane="rotation"] { --kfc: var(--sl-p-ochre-300); } .scrubline-ec__lane.is-graph[data-ec-graphlane="opacity"] { --kfc: var(--sl-layer-text); }
 .scrubline-ec__lane.is-graph[data-ec-graphlane="blur"] { --kfc: var(--sl-layer-media); }
+.scrubline-ec__lane.is-graph[data-ec-graphlane="pos3"] { --kfc: var(--sl-layer-3d); } .scrubline-ec__lane.is-graph[data-ec-graphlane="rot3"] { --kfc: var(--sl-p-ochre-300); } .scrubline-ec__lane.is-graph[data-ec-graphlane="scale3"] { --kfc: var(--sl-layer-fx); }
 .scrubline-ec__dot { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--kfc, var(--sl-text-secondary)); border: 1px solid var(--sl-surface-1); cursor: ns-resize; z-index: 3; }
 .scrubline-ec__hd { position: absolute; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; background: var(--sl-text-primary); cursor: move; z-index: 3; }
 .scrubline-ec__gy { position: absolute; right: 4px; top: 3px; font-size: 10px; color: var(--sl-text-tertiary); pointer-events: none; }

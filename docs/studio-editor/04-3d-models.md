@@ -1,6 +1,6 @@
 # 04 · 3D models and cameras
 
-Status: proposed · Part of [Studio editor](README.md) · Phase 3 · Depends on [03](03-keyframes-and-3d.md)
+Status: steps 1–2 built · Part of [Studio editor](README.md) · Phase 3 · Depends on [03](03-keyframes-and-3d.md)
 
 ## 1. Why
 
@@ -135,3 +135,13 @@ New fixture `test/fixtures/three-scene` (three.js vendored in the fixture's `ass
 a mesh rotating and a camera FOV change. `test:canvas`: object layers listed with Rotation keys; edit one; expect the
 override. `test:render`: keyed rotation, an offset and a camera FOV match the render, frame-identical twice. `smoke`:
 `scrubline_project` lists objects.
+
+## Built (steps 1–2)
+
+Build order steps 1 and 2 are in; 3 (gizmo, `pick`) and 4 (camera tools, lights, materials, `kind: "values"`) are not.
+
+- **Fixture** `test/fixtures/three-scene/`: three.js r149 `three.min.js` vendored with its MIT header (`assets/vendor/README.md`); a phone group rotating and rising, a camera FOV move, and a light tweened without being listed.
+- **Studio** (`public/app.js`): listed objects are layers `scene:@id` (kind `3d`, the tween's bar, or the whole scene when nothing tweens it); Effect Controls has a Transform group (Position, Rotation in degrees, Scale in %, three numbers per row and one graph line per axis) and Lens (camera FOV). Script tweens on unlisted objects stay in the scripted row, now *Scripted: N value(s) not registered*. A registry without `render` lists its objects read-only. The static offset is an **Offset** group in the inspector (Move / Turn / Scale), saved in `transform` as `x y z rx ry rz sx sy sz`, added to the scene's motion axis by axis (scale multiplies) without piling up on repeated draws.
+- **Runtime**: `kfSet` / `kfSnap` / `kfRestore` hand object handles (`objRef`, resolved through `window.__scrublineObjects[cid]` each time) to `objSet` / `objRestore`; one `render()` per registry per draw. Two fixes the objects needed and elements get too: the drivers are relinked after `totalDuration()` (a dirty timeline re-sorts its children by start time, which moved the tail driver back among the scene's tweens), and `heal()` puts them back if a later render finds them moved. In a bake, an `hf-seek` listener draws the keys again after Hyperframes' seek, which renders the scene's tweens one by one after the timeline (so the tail driver isn't last there).
+- **Bake / broker / MCP**: `tools/overrides.py` passes `@` keys through unchanged; the broker accepts `@` keys (`pos3/rot3/scale3` as three numbers, `fov` 1–179, offsets in range); `scrubline_project` lists each scene's `objects` (id, kind, label, the properties its tweens animate) and `scripted_not_registered`, read statically from the scene source; `scrubline_set_override` takes `@` keyframes and offsets and refuses other shapes. One line in the MCP instructions and in `skills/open` and `skills/review` tells Claude to register objects.
+- **Tests**: `npm run test:three` (studio, bake, a real Hyperframes render of the edits compared to the studio at three times, frame-identical twice, MCP). It replaces the `test:canvas` / `test:render` / `smoke` additions listed above, so those suites are unchanged. `THREE_RENDER=0` skips the renders.
