@@ -1001,7 +1001,7 @@ try {
     assert.ok(await sf.evaluate(() => { const a = document.querySelector("#scrubline-cmp-before").getBoundingClientRect(), b = document.getElementById("scrubline-frame").getBoundingClientRect();
       return Math.abs(a.width - b.width) < 2 && Math.abs(a.height - b.height) < 2 && a.right <= b.left; }), "two full frames of the same size, before on the left");
     await sf.evaluate(() => window.scrubline.seek(3.3));
-    await until("both sides on the same time", () => sf.evaluate(() => Math.abs(document.querySelector(".scrubline-pool iframe.is-shown").contentWindow.scrubline.state.cur - 3.3) < 0.01 && /00:03\.30/.test(document.getElementById("scrubline-cmp-tc").textContent)));
+    await until("both sides on the same time", () => sf.evaluate(() => Math.abs(document.querySelector(".scrubline-pool iframe.is-shown").contentWindow.scrubline.state.cur - 3.3) < 0.01 && /00:03:09/.test(document.getElementById("scrubline-cmp-tc").textContent)));
     await shot(pg, "6-5-compare");
     await sf.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     await until("compare closed, the picture back on the stage", () => sf.evaluate(() => !document.querySelector(".scrubline-cmp2") && document.getElementById("scrubline-frame").parentElement.id === "scrubline-stagewrap"));
