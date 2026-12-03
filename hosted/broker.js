@@ -312,6 +312,23 @@
   const str = (v, max, name, { empty = false } = {}) => { if (typeof v !== "string" || v.length > max || (!empty && !v.trim())) throw err(`Bad ${name}.`, 400); return v; };
   const num = (v, name, lo = -1e6, hi = 1e6) => { if (typeof v !== "number" || !Number.isFinite(v) || v < lo || v > hi) throw err(`Bad ${name}.`, 400); return v; };
   const hex = (v, name) => { if (typeof v !== "string" || !HEX40.test(v)) throw err(`Bad ${name}.`, 400); return v; };
+  const BLENDS = ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "soft-light", "difference"];
+  /** keyframes' "_preset": { in | out | loop: { id, dur, amount?, ease?, beats? } }. */
+  function presetHint(h) {
+    if (!h || typeof h !== "object" || Array.isArray(h)) throw err("Bad preset hint.", 400);
+    const out = {};
+    for (const [slot, x] of Object.entries(h)) {
+      if (!["in", "out", "loop"].includes(slot) || !x || typeof x !== "object" || Array.isArray(x)) throw err("Bad preset hint.", 400);
+      const o = { id: str(x.id, 40, "preset"), dur: num(x.dur, "preset duration", 0.01, 3600) };
+      if (!/^[a-z-]+$/.test(o.id)) throw err("Bad preset.", 400);
+      if (x.amount != null) o.amount = num(x.amount, "preset amount", -1e5, 1e5);
+      if (x.beats != null) o.beats = num(x.beats, "preset beats", 0.01, 1000);
+      if (x.ease != null) { if (typeof x.ease !== "string" || !/^[\w.()-]{1,40}$/.test(x.ease)) throw err("Bad preset ease.", 400); o.ease = x.ease; }
+      for (const k of Object.keys(x)) if (!["id", "dur", "amount", "beats", "ease"].includes(k)) throw err("Bad preset hint: " + k, 400);
+      out[slot] = o;
+    }
+    return out;
+  }
   function overridesValue(v) {
     if (!v || typeof v !== "object" || Array.isArray(v)) throw err("Bad overrides.", 400);
     const out = { text: {}, styles: {}, tokens: {}, timing: {}, duration: {}, audio: {} };
@@ -334,7 +351,7 @@
           }
           out.audio[key] = a;
         }
-        else if (k === "styles") { if (!val || typeof val !== "object" || Array.isArray(val)) throw err("Bad style.", 400); out.styles[key] = {}; for (const [sk, sv] of Object.entries(val)) out.styles[key][str(sk, 60, "style")] = str(sv, 200, "style value"); }
+        else if (k === "styles") { if (!val || typeof val !== "object" || Array.isArray(val)) throw err("Bad style.", 400); out.styles[key] = {}; for (const [sk, sv] of Object.entries(val)) { out.styles[key][str(sk, 60, "style")] = str(sv, 200, "style value"); if (sk === "mixBlendMode" && !BLENDS.includes(sv)) throw err("Bad blend mode.", 400); } }
         else out[k][key] = str(val, 4000, k, { empty: true });
       }
     }
@@ -368,11 +385,12 @@
     }
     if (v.keyframes != null) {                                           // keyframes: { <format>: { "scene:id": { prop: [{ t, v, ease }] } } }
       const b = v.keyframes; if (typeof b !== "object" || Array.isArray(b)) throw err("Bad overrides.keyframes", 400);
-      const PROPS = ["position", "scale", "rotation", "opacity", "color", "backgroundColor", "blur"], fo = {};
+      const PROPS = ["position", "scale", "rotation", "opacity", "color", "backgroundColor", "blur", "bright", "contrast", "sat", "hue", "grey"], fo = {};
+      const HI = { rotation: 36000, opacity: 1, blur: 1000, bright: 3, contrast: 3, sat: 3, hue: 3600, grey: 1 };
       const val1 = (p, x) => {
         if (p === "position") { if (!Array.isArray(x) || x.length !== 2) throw err("Bad position keyframe.", 400); return x.map((n) => num(n, "position", -1e5, 1e5)); }
         if (p === "color" || p === "backgroundColor") { if (typeof x !== "string" || !/^#[0-9a-fA-F]{3,8}$/.test(x)) throw err("Bad colour keyframe.", 400); return x; }
-        return num(x, p, p === "rotation" ? -36000 : p === "scale" ? 0 : 0, p === "rotation" ? 36000 : p === "opacity" ? 1 : p === "blur" ? 1000 : 1000);
+        return num(x, p, p === "rotation" || p === "hue" ? -HI[p] : 0, HI[p] || 1000);
       };
       const ease1 = (e) => {
         if (e === undefined) return undefined;
@@ -386,6 +404,7 @@
           str(key, 200, "keyframes key"); if (!e || typeof e !== "object" || Array.isArray(e)) throw err("Bad keyframes edit.", 400);
           const one = {};
           for (const [p, keys] of Object.entries(e)) {
+            if (p === "_preset") { one._preset = presetHint(keys); continue; }   // the studio's preset hint (chip): a fixed shape
             if (!PROPS.includes(p) || !Array.isArray(keys) || keys.length > 200) throw err("Bad keyframes edit: " + p, 400);
             const l = keys.map((k) => { if (!k || typeof k !== "object") throw err("Bad keyframe.", 400); const o = { t: num(k.t, "keyframe time", 0, 3600), v: val1(p, k.v) }, ez = ease1(k.ease); if (ez !== undefined) o.ease = ez; return o; });
             if (l.length) one[p] = l;

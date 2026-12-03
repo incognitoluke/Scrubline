@@ -170,7 +170,14 @@ try {
   ov = json(await call("scrubline_overrides"));
   assert.ok(!(ov.duration && "features:feat-card-bolt" in ov.duration) && !ov.audio, "cleared");
   assert.ok(!ov.duration || Object.keys(ov.duration).length, "an emptied duration bucket isn't written");   // (the sample may carry length edits of its own)
-  console.log("overrides: length and audio edits round-trip ✓");
+  // adjustments and an animation preset (keyframes with the studio's "_preset" hint), and a blend mode
+  const pk = { bright: [{ t: 0, v: 1.4 }], opacity: [{ t: 1.8, v: 0, ease: "power2.out" }, { t: 2.2, v: 1 }], _preset: { in: { id: "fade", dur: 0.4 } } };
+  await call("scrubline_set_override", { kind: "keyframes", key: "features:feat-card-bolt", value: JSON.stringify(pk) });
+  await call("scrubline_set_override", { kind: "style", key: "feat-glow", value: JSON.stringify({ mixBlendMode: "screen" }) });
+  ov = json(await call("scrubline_overrides"));
+  assert.deepEqual(ov.keyframes[Object.keys(ov.keyframes)[0]]["features:feat-card-bolt"], pk); assert.equal(ov.styles["feat-glow"].mixBlendMode, "screen");
+  await call("scrubline_set_override", { kind: "keyframes", key: "features:feat-card-bolt" }); await call("scrubline_set_override", { kind: "style", key: "feat-glow" });
+  console.log("overrides: length and audio edits round-trip ✓ · adjustments, a preset's keys and a blend mode ✓");
 
   // an edit shows up as uncommitted, then as a commit on the branch
   const scene = path.join(repo, "video", proj.formats[0].scenes[0].file);

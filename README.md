@@ -225,11 +225,13 @@ How long an item stays on screen is `trim` (per format; `in` and `out` in second
 
 An item's tweens fall into clusters wherever there's a gap of at least 50 ms (`GAP` in the runtime). Its **entrance** is the first cluster and its **exit** the last, when that takes the item away (opacity or autoAlpha toward 0, scale to 0, or off-frame). `in` moves the entrance so it starts there; `out` moves the exit so it ends there, and an item with no exit is hidden from `out` on (`fade: 0.2` fades it). Both are shaded on the item's bar. A tween that animates several items moves for all of them, and the inspector names the others ("Also moves: …"). Retiming (`timing`) and speed (`duration`) still work as before; a trim applies on top.
 
-**Keyframes** (the inspector's **Effect Controls**, like Premiere's) are `keyframes`, per format: for an element, per property, a list of keys in scene seconds. Properties are `position` (`[x, y]` px), `scale`, `rotation` (degrees), `opacity` (0–1), `color` and `backgroundColor` (`#hex`) and `blur` (px); a key's `ease` shapes the way to the next key (`linear`, `hold`, a GSAP ease name such as `power2.out`, or a cubic-bezier `[x1, y1, x2, y2]`):
+**Keyframes** (the inspector's **Effect Controls**, like Premiere's) are `keyframes`, per format: for an element, per property, a list of keys in scene seconds. Properties are `position` (`[x, y]` px), `scale`, `rotation` (degrees), `opacity` (0–1), `color` and `backgroundColor` (`#hex`), `blur` (px) and the adjustments `bright`, `contrast`, `sat` (factors: 1 is 100 %), `hue` (degrees) and `grey` (0–1), which compose into one CSS `filter` with the element's own; a key's `ease` shapes the way to the next key (`linear`, `hold`, a GSAP ease name such as `power2.out`, or a cubic-bezier `[x1, y1, x2, y2]`):
 
 ```json
 { "keyframes": { "landscape": { "title:title-star": { "opacity": [{ "t": 0, "v": 0, "ease": "power2.out" }, { "t": 0.9, "v": 1 }] } } } }
 ```
+
+**Animation presets** (the left panel's **Presets** tab, and **Animate** in the inspector: In, Out and Loop) write ordinary keys, relative to where the element rests, plus a `"_preset"` hint (`{ "in": { "id": "pop", "dur": 0.4 } }`) that shows a chip on the layer's bar until the keys are edited; renders ignore the hint. A blend mode is a style (`styles[id].mixBlendMode`). See docs/studio-editor/06-effects-and-presets.md.
 
 Until someone edits a property, Effect Controls shows the scene's own keys (two per tween, read from the animation as it plays); an edited property's keys replace the scene's animation of that property only, and its other properties keep playing. The runtime plays them with two tweens of its own at the start and the end of the scene's timeline, so they win however the film is seeked, in the studio and in renders alike (docs/keyframe-editor.md).
 

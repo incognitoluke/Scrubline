@@ -4,7 +4,7 @@ overrides.json:
   { "text":   { "<element id>": "new text" },            the element's leading text (and <br>s) is replaced; a newline is a <br>
     "styles": { "<element id>": { "color": "#hex", "fontFamily": "\"Instrument Serif\"", "fontSize": "96px", "fontWeight": "700",
                                   "fontStyle": "italic", "letterSpacing": "2px", "lineHeight": "110px", "textAlign": "center",
-                                  "textTransform": "uppercase" } },   inline, !important
+                                  "textTransform": "uppercase", "mixBlendMode": "multiply" } },   inline, !important
     "tokens": { "--brand-accent": "#hex" },             CSS custom properties for the whole film
     "timing": { "<scene>:<element id>": 0.326 },        shift every tween of that layer by N seconds
     "duration": { "<scene>:<element id>": 0.55 },       the layer's new length: its tweens keep their order and scale to fit
@@ -22,10 +22,15 @@ overrides.json:
                                                           with no exit, hidden from out (fade: optional seconds)
     "keyframes": { "landscape": { "<scene>:<element id>": { "opacity": [{ "t": 0.0, "v": 0, "ease": "linear" }, { "t": 0.4, "v": 1 }] } } },
                                                           keyframes (Effect Controls), per property: position [x, y] px, scale,
-                                                          rotation (deg), opacity (0-1), color / backgroundColor (#hex), blur (px);
+                                                          rotation (deg), opacity (0-1), color / backgroundColor (#hex), blur (px),
+                                                          bright / contrast / sat (factor, 1 = 100 %), hue (deg), grey (0-1): the
+                                                          adjustments compose into one CSS filter (blur, brightness, contrast,
+                                                          saturate, hue-rotate, grayscale) with the element's own;
                                                           t in scene seconds; ease to the next key: linear, hold, a GSAP ease
                                                           name or [x1, y1, x2, y2]. They replace the scene's own animation of
-                                                          that property; its other properties keep playing
+                                                          that property; its other properties keep playing. "_preset" (the
+                                                          studio's animation preset hint: { "in" | "out" | "loop": { "id", "dur" } })
+                                                          is ignored here and by the runtime
     "scenes":    { "landscape": { "<scene>": { "duration": 5.6, "holdExit": true }, "<scene>": { "removed": true } } } }
                                                           scene lengths and deleted scenes, rippled on the root page; holdExit keeps
                                                           the scene's exit animation at its new end
@@ -120,7 +125,8 @@ def _audio(html, key_of, ov):
     return re.sub(r'<audio\b[^>]*>', fix, html)
 
 STYLE_CSS = {"color": "color", "fontFamily": "font-family", "fontSize": "font-size", "fontWeight": "font-weight", "fontStyle": "font-style",
-             "letterSpacing": "letter-spacing", "lineHeight": "line-height", "textAlign": "text-align", "textTransform": "text-transform"}
+             "letterSpacing": "letter-spacing", "lineHeight": "line-height", "textAlign": "text-align", "textTransform": "text-transform",
+             "mixBlendMode": "mix-blend-mode"}
 
 def _css_val(v):
     """A style value safe to put in a style attribute: no declaration breaks, no markup, no url()."""

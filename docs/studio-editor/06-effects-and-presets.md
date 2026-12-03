@@ -1,6 +1,6 @@
 # 06 · Effects, animation presets and transitions
 
-Status: proposed · Part of [Studio editor](README.md) · Phase 2 (presets) and 5 · Depends on [03](03-keyframes-and-3d.md)
+Status: steps 1–2 built (see §8) · Part of [Studio editor](README.md) · Phase 2 (presets) and 5 · Depends on [03](03-keyframes-and-3d.md)
 
 ## 1. Why
 
@@ -146,3 +146,40 @@ cut*). During the overlap the runtime animates A's mount out and B's mount in.
 transition across a cut, frame-identical twice. `test:canvas`: applying *Slide up* writes position + opacity keys
 ending at the element's resting place; a transition shortens the film by its length and shifts later scenes; `seek`
 inside the overlap shows both scenes.
+
+## 8. Built (steps 1–2)
+
+- **Adjustments.** Brightness, Contrast, Saturation, Hue and Greyscale are keyframable rows in Effect Controls' Effects group
+  (ids `bright`, `contrast`, `sat` as factors, 1 = 100 %; `hue` in degrees; `grey` 0–1). The runtime composes every keyed
+  filter part with the element's own filter into one `filter` per draw, in the fixed order above (`fSet`/`fSnap`/`fRestore`,
+  hooked into `kfSet`/`kfSnap`/`kfRestore`): a keyed part replaces the element's own function of that kind, the rest of its
+  filter is kept, and when the scene's own tween writes the filter (the subtitle's blur-in) that becomes the base it composes
+  with. The scene's own filter tweens are read as keys per function (`blur(…) brightness(…)` → Blur and Brightness rows).
+  Static (un-keyed) adjustments are a single key (the value holds), not `styles[id].filter` parts as §2 proposes.
+- **Blend mode** is a style (`styles[id].mixBlendMode`): the inspector's *Appearance* group, `STYLE_CSS` in the studio and
+  `tools/overrides.py`, the broker accepts the nine values only, MCP `kind=style`.
+- **Runtime fix found on the way:** the keyframe drivers set the scene timeline's `_sort` off while installed (restored when
+  no keys are left): GSAP re-sorts a dirty timeline's children by start time, which moved the tail driver before any tween
+  starting after 0, so the scene's own tween of a keyed property won going forward (only elements animated from 0 worked).
+- **Presets engine** (`PRESET`, `presetKeys`, `presetApply`, `presetRemove` in `public/app.js`): In (Fade, Slide ×4, Pop,
+  Zoom in, Tilt in, Blur in, Rise and fade), Out (their mirrors: Fade out, Slide ×4 leaving that way, Pop out, Zoom out, Tilt
+  out, Blur out, Sink and fade), Loop (Pulse, Float, Sway, Spin, Wiggle seeded from the layer key). Values are relative to the
+  element's resting values, sampled from the scene (an In at the later of its end and the end of the scene's own entrance; an
+  Out at the earlier of its start and the scene's exit; a Loop at its start). Default length one beat with a beat map (a
+  loop's cycle two), else 0.4 s (1.2 s). An In starts at the layer's start, an Out ends when it leaves the screen
+  (`onScreenEnd`), a Loop fills the span between the In and the Out. Applying replaces the keys inside the preset's window
+  only (the scene's own keys elsewhere are copied, so an exit still plays), and a preset that replaces another in the same
+  slot takes the other's keys away. *Tilt in / out* write `tiltX` and only show when the runtime has that property (spec 03).
+- **UI:** a *Presets* tab in the left panel (In / Out / Loop shelves of cards with looping CSS demos; a click applies one to
+  the selected layer), an **Animate** button in the inspector header (popover: the same shelves, Duration or beats with
+  *Match the beat*, the preset's amount, Ease with its curve, Direction for slides, the *Replaces the scene's own entrance
+  of …* warning, Apply and Remove), and a chip on the layer bar (*In · Pop · Loop · Wiggle*) that reopens the popover.
+  Editing any key of a property a preset wrote drops that preset's hint (`kfWrite`).
+- **Data:** `keyframes[format]["scene:id"]._preset = { in | out | loop: { id, dur, amount?, ease?, beats? } }`; the runtime,
+  the bake and Apply to all formats ignore it; the broker validates that fixed shape; MCP `kind=keyframes` takes it.
+- **Tests:** `test:canvas` (brightness + blur compose; a keyed brightness over the scene's own blur tween; blend mode in the
+  studio and the bake; Slide up from the popover ends at the resting place after one beat, with the warning and chip; Pop
+  from the tab replaces it; Wiggle is deterministic and starts after the In; editing drops the chip), `test:render`
+  (brightness + blur, brightness + saturation over a blur tween, a Pop preset, a blend mode), `smoke` (MCP round-trip).
+- **Not yet:** drag a preset onto a bar or the picture, Shimmer, Wipe (needs crop), Drop,
+  and steps 3–5 (crop, transitions, custom and text presets).

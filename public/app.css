@@ -1047,7 +1047,7 @@ span.scrubline-ec__rs { cursor: default; }
 .scrubline-kf:active { cursor: grabbing; }
 .kf-position { --kfc: var(--sl-layer-3d); } .kf-scale { --kfc: var(--sl-layer-fx); } .kf-rotation { --kfc: var(--sl-p-ochre-300); }
 .sl-light .kf-rotation { --kfc: var(--sl-p-ochre-700); }
-.kf-opacity { --kfc: var(--sl-layer-text); } .kf-blur { --kfc: var(--sl-layer-media); } .kf-color, .kf-backgroundColor { --kfc: var(--sl-text-secondary); }
+.kf-opacity { --kfc: var(--sl-layer-text); } .kf-blur, .kf-bright, .kf-contrast, .kf-sat, .kf-hue, .kf-grey { --kfc: var(--sl-layer-media); } .kf-color, .kf-backgroundColor { --kfc: var(--sl-text-secondary); }
 .kf-color .scrubline-kf > span, .kf-backgroundColor .scrubline-kf > span { outline: 1px solid var(--sl-line-strong); }
 .scrubline-ec__lane.kf-color .scrubline-kf > span, .scrubline-ec__lane.kf-backgroundColor .scrubline-kf > span { box-shadow: inset 0 0 0 1px var(--sl-line-strong); }
 
@@ -1092,3 +1092,40 @@ span.scrubline-ec__rs { cursor: default; }
 .scrubline-kfm.is-out { clip-path: path("M4.5 0 A4.5 4.5 0 0 1 4.5 9 L0 4.5Z"); }
 /* the inspector widens for Effect Controls: its group spans the panel */
 .sl-studio--kf .scrubline-grp[data-grp="kf"] > .scrubline-grp__b { padding: 6px 10px 12px; }
+
+/* ── Animation presets (docs/studio-editor/06-effects-and-presets.md): the Presets tab, the Animate popover, the chip on a layer bar ── */
+
+.scrubline-presets { display: flex; flex-direction: column; gap: 14px; padding: 12px; }
+.scrubline-pshelf { display: flex; flex-direction: column; gap: 6px; }
+.scrubline-pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
+.scrubline-pcard { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 6px 4px; border: 1px solid var(--sl-line-hair); border-radius: var(--sl-radius-4); background: var(--sl-surface-1); color: var(--sl-text-secondary); font: 500 11px/1.2 var(--sl-font-ui); cursor: pointer; text-align: center; }
+.scrubline-pcard:hover, .scrubline-pcard:focus-visible { border-color: var(--sl-line-strong); color: var(--sl-text-primary); }
+.scrubline-pcard.is-on { border-color: var(--sl-select); color: var(--sl-text-primary); box-shadow: inset 0 0 0 1px var(--sl-select); }
+.scrubline-pv { position: relative; width: 44px; height: 32px; border-radius: 2px; background: var(--sl-surface-3); overflow: hidden; perspective: 120px; }
+.scrubline-pv i { position: absolute; left: 14px; top: 8px; width: 16px; height: 16px; border-radius: 2px; background: var(--sl-text-tertiary);
+  --x: 0px; --y: 0px; --s: 1; --r: 0deg; --rx: 0deg; --o: 0; --b: 0px; animation: scrubline-pin 1.8s ease-out infinite; }
+.scrubline-pv[class*="-out"] i, .pv-sink i { animation-name: scrubline-pout; animation-timing-function: ease-in; }
+@keyframes scrubline-pin { 0% { transform: translate(var(--x), var(--y)) scale(var(--s)) rotateX(var(--rx)); opacity: var(--o); filter: blur(var(--b)); } 40%, 85% { transform: none; opacity: 1; filter: none; } 100% { transform: none; opacity: 1; filter: none; } }
+@keyframes scrubline-pout { 0%, 15% { transform: none; opacity: 1; filter: none; } 55%, 100% { transform: translate(var(--x), var(--y)) scale(var(--s)) rotateX(var(--rx)); opacity: var(--o); filter: blur(var(--b)); } }
+.pv-slide-up i { --y: 14px; } .pv-slide-down i { --y: -14px; } .pv-slide-left i { --x: 16px; } .pv-slide-right i { --x: -16px; }
+.pv-slide-up-out i { --y: -14px; } .pv-slide-down-out i { --y: 14px; } .pv-slide-left-out i { --x: -16px; } .pv-slide-right-out i { --x: 16px; }
+.pv-pop i { --s: .4; animation-timing-function: cubic-bezier(.34, 1.7, .64, 1); } .pv-pop-out i { --s: .4; animation-timing-function: cubic-bezier(.36, 0, .66, -0.56); }
+.pv-zoom-in i, .pv-zoom-out i { --s: .15; } .pv-tilt-in i, .pv-tilt-out i { --rx: 90deg; } .pv-blur-in i, .pv-blur-out i { --b: 5px; } .pv-rise i, .pv-sink i { --y: 6px; }
+.pv-pulse i { animation: scrubline-ppulse 1.2s ease-in-out infinite; } .pv-float i { animation: scrubline-pfloat 1.6s ease-in-out infinite; }
+.pv-sway i { animation: scrubline-psway 1.6s ease-in-out infinite; } .pv-spin i { animation: scrubline-pspin 1.6s linear infinite; } .pv-wiggle i { animation: scrubline-pwiggle .8s linear infinite; }
+@keyframes scrubline-ppulse { 50% { transform: scale(1.25); } }
+@keyframes scrubline-pfloat { 25% { transform: translateY(-4px); } 75% { transform: translateY(4px); } }
+@keyframes scrubline-psway { 25% { transform: rotate(-12deg); } 75% { transform: rotate(12deg); } }
+@keyframes scrubline-pspin { to { transform: rotate(360deg); } }
+@keyframes scrubline-pwiggle { 20% { transform: translate(2px, -2px); } 40% { transform: translate(-2px, 1px); } 60% { transform: translate(1px, 2px); } 80% { transform: translate(-1px, -2px); } }
+@media (prefers-reduced-motion: reduce) { .scrubline-pv i { animation: none !important; opacity: 1; } }
+.scrubline-anim { position: fixed; z-index: 60; width: 340px; max-height: calc(100vh - 16px); overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--sl-surface-1); border: 1px solid var(--sl-line-hair); border-radius: var(--sl-radius-6); box-shadow: var(--sl-elevation-dialog); }
+.scrubline-anim__h { display: flex; align-items: baseline; gap: 8px; }
+.scrubline-anim__slots { align-self: flex-start; }
+.scrubline-anim__o { display: flex; flex-direction: column; gap: 6px; }
+.scrubline-anim__o .scrubline-prop__c { display: flex; align-items: center; gap: 8px; }
+.scrubline-anim__curve polyline { fill: none; stroke: var(--sl-select); stroke-width: 1.5; }
+.scrubline-anim__warn { display: flex; gap: 6px; align-items: center; color: var(--sl-status-open); }
+.scrubline-anim__f { display: flex; align-items: center; gap: 8px; }
+.scrubline-pchip { position: absolute; top: 50%; transform: translateY(-50%); height: 16px; padding: 0 6px; border: 0; border-radius: 2px; background: var(--sl-surface-3); color: var(--sl-text-primary); font: 500 10px/16px var(--sl-font-mono); white-space: nowrap; z-index: 2; cursor: pointer; }
+.scrubline-pchip:hover { background: var(--sl-select); color: var(--sl-p-ink-975); }
