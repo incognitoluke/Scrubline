@@ -1,0 +1,47 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #hero-canvas { position: absolute; inset: 0; width: 1920px; height: 1080px; }
+    .cap { position: absolute; left: 0; right: 0; top: 900px; text-align: center; font: 700 64px sans-serif; letter-spacing: .2em; color: #f4ede0; }
+  </style>
+  <div id="root" data-composition-id="hero" data-width="1920" data-height="1080" class="scene">
+    <canvas id="hero-canvas" width="1920" height="1080"></canvas>
+    <div class="cap" id="hero-cap">ORBIT ONE</div>
+  </div>
+  <script>
+    (() => {
+      const canvas = document.getElementById("hero-canvas");
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
+      renderer.setPixelRatio(1); renderer.setSize(1920, 1080, false);
+      const scene = new THREE.Scene(); scene.background = new THREE.Color(0x0b0d17);
+      const camera = new THREE.PerspectiveCamera(40, 1920 / 1080, 0.1, 100); camera.position.set(0, 0, 9);
+      // the phone: a body and a screen, one group
+      const phone = new THREE.Group();
+      phone.add(new THREE.Mesh(new THREE.BoxGeometry(1.8, 3.6, 0.24), new THREE.MeshStandardMaterial({ color: 0x2a2f45, roughness: 0.5, metalness: 0.2 })));
+      const screen = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 3.35), new THREE.MeshStandardMaterial({ color: 0x5b63e6, emissive: 0x161a4a, roughness: 0.6 }));
+      screen.position.z = 0.125; phone.add(screen);
+      scene.add(phone);
+      scene.add(new THREE.AmbientLight(0xffffff, 0.35));
+      const key = new THREE.DirectionalLight(0xfff1dd, 1.2); key.position.set(3, 4, 6); scene.add(key);
+      const render = () => { camera.updateProjectionMatrix(); renderer.render(scene, camera); };
+
+      const tl = gsap.timeline({ paused: true, onUpdate: render });
+      tl.fromTo(phone.rotation, { x: 0.15, y: -0.9 }, { x: -0.1, y: 0.7, duration: 2.4, ease: "power2.inOut" }, 0.3);
+      tl.fromTo(phone.position, { y: -0.6 }, { y: 0, duration: 1.2, ease: "power3.out" }, 0);
+      tl.fromTo(camera, { fov: 40 }, { fov: 30, duration: 3, ease: "sine.inOut" }, 0.5);
+      tl.fromTo(key, { intensity: 0.4 }, { intensity: 1.2, duration: 1.5, ease: "none" }, 0);   // not listed below: a "Scripted" value
+      tl.fromTo("#hero-cap", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, 1.4);
+      window.addEventListener("hf-seek", render);     // Hyperframes seeks with events off: draw after each seek too
+      window.__timelines = window.__timelines || {};
+      window.__timelines["hero"] = tl;
+      (window.__scrublineObjects ||= {})["hero"] = {
+        render,
+        objects: {
+          phone: { target: phone, label: "Phone", kind: "mesh" },
+          camera: { target: camera, label: "Camera", kind: "camera" },
+        },
+      };
+      render();
+    })();
+  </script>
+</template>

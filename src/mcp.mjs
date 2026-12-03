@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "./mcp-stdio.mjs";
 import { createStudio, findProjects, isProject } from "./studio.mjs";
 import * as G from "./git.mjs";
-import { getEdit, setEdit } from "./merge-core.js";
+import { getEdit, setEdit, cleanInsert, INSERT_KEY } from "./merge-core.js";
 import { snapshotBefore, snapshotAfter, snapshotDrop } from "./undo.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -174,9 +174,13 @@ const METHOD = [
   "5. Each unit: scrubline_unit_start, edit its files, run `npx hyperframes lint` in the project, check with scrubline_frame, then scrubline_unit_done with a reply on its comment. That commits only this unit's files and, in github mode, pushes at once. If it can't be done, scrubline_unit_failed: the others carry on.",
   "6. Never hold finished work for a final checkpoint: commit each unit the moment it's done. scrubline_checkpoint is for leftovers only.",
   "Building a new video: first commit a quick skeleton (every scene mounted in index.html with placeholder titles and timings) as its own unit, so the timeline shows the whole structure at once; then fill it scene by scene, one unit and one commit each.",
-  "Reviewers' hand edits (scrubline_overrides: text, styles, timing, and per format the layout and timeline: moved, resized, rotated and hidden items, text boxes, on-screen times, scene lengths and deleted scenes) are theirs: read them before you change an element, and never undo one unless a comment asks. To make one permanent, move it into the scene HTML and delete the override (scrubline_set_override with no value) in the same commit.",
+  "Reviewers' hand edits (scrubline_overrides: text, styles, timing, and per format the layout and timeline: moved, resized, rotated and hidden items, text boxes, on-screen times, scene lengths and deleted scenes) are theirs: read them before you change an element, and never undo one unless a comment asks. To make one permanent, move it into the scene HTML and delete the override (scrubline_set_override with no value) in the same commit. An offset adds to the scene's own motion; keyframes replace it.",
+  "Typed requests: a comment may carry request {type, …fields} (scrubline_comments). Plan it as one unit like any comment, with these files and steps: new-scene (after, length, purpose): a skeleton unit owning index.html and the new compositions/<id>.html (mounted after the `after` scene, the later scenes shifted), then fill it; edit-scene (scene): that scene's file; text-animation (layer, preset): split the text into word or letter spans with stable ids in its scene file and animate them; make-editable (layer, reason): rewrite that animation in the scene file as GSAP properties on the element (or register the 3D objects); captions (lane, style): transcribe the sound (Hyperframes media tools) and add a captions overlay scene; voice-over (text, voice, at): generate the speech and add a sound to the scene or the root; remove-background (layer): process the asset into a new file and point the element at it; make-permanent (layers, or none: all edits): move those overrides (inserts included) into the scene HTML and delete them in the same commit; variant (format): a new format folder.",
+  "Inserts (scrubline_overrides inserts, per format: '<scene>:ins-<n>' → {kind image|video|text|shape, src, text, style, at, dur, box, z}) are layers the reviewer added in the studio; the studio and the bake add them to the scene before its scripts run. They are hand edits like the others: keep them, and their ids, unless a comment asks.",
   "When the round is approved (every comment resolved, or the user says so), offer scrubline_export: it renders one committed version to a final MP4 with the studio edits baked in (github mode: it renders here, then give the person the file in the chat; or they export from the studio, on their repository's GitHub Actions).",
+  "three.js (or any WebGL) objects you animate on a scene's timeline: list them after registering the timeline, `(window.__scrublineObjects ||= {})[\"<scene id>\"] = { render: () => renderer.render(scene, camera), objects: { phone: { target: phone, label: \"Phone\", kind: \"mesh\" }, camera: { target: camera, label: \"Camera\", kind: \"camera\" } } }`, so the studio shows each as a layer whose position, rotation, scale and camera field of view can be edited (overrides keyed '<scene>:@<id>').",
   "Only the session's scrubline/* branch and the project's folder are ever written. Keep element ids stable; keep the project deterministic (no Math.random, Date.now or network at render time).",
+  "Animate 3D with GSAP's rotationX, rotationY, z and transformPerspective (not raw CSS transform strings), so reviewers can see and edit them in the studio's Effect Controls.",
 ].join("\n");
 const server = createServer({ name: "scrubline", version: VERSION, instructions: METHOD });
 
@@ -425,7 +429,7 @@ server.tool("scrubline_plan", {
   return gitLock(async () => {
     const cur = readWork(s), keep = append && cur ? cur.units : [];
     if (!append && cur && cur.units.some((u) => u.state === "working")) throw new Error(`Units are still working (${cur.units.filter((u) => u.state === "working").map((u) => u.id).join(", ")}): finish them, or pass append: true.`);
-    const comments = await call("comments").catch(() => []);
+    const comments = (await call("comments").catch(() => [])).filter((c) => c.kind !== "marker");
     const ids = new Set(keep.map((u) => u.id)), next = [];
     for (const u of units) {
       if (!UNIT_ID.test(String(u.id || ""))) throw new Error(`Unit id "${u.id}" must be short: letters, digits, - _ . (up to 64).`);
@@ -588,9 +592,27 @@ server.tool("scrubline_close", {
 
 const INLINE_NOTE = "Everything in this video is authored in index.html, so the studio shows it as one scene (\"Whole film\"), with each timed clip (data-start) as a layer, and every unit shares that one file, so units can't run in parallel. " +
   "For a timeline the reviewer can work scene by scene, put each scene or overlay (captions, titles, a CTA card) in its own compositions/<name>.html (everything inside <template>) and mount it from index.html with data-composition-src, data-start and data-duration.";
+/** The three.js objects a scene lists in window.__scrublineObjects (read from its source: id, label, kind, and the properties its
+ *  tweens animate), and the tweens on other script objects (not listed, so not editable in the studio). */
+function sceneObjects(html) {
+  const at = html.search(/__scrublineObjects/); if (at < 0) return null;
+  const rest = html.slice(at), o0 = rest.search(/objects\s*:\s*\{/), objects = [], byVar = new Map();
+  let body = ""; if (o0 >= 0) { const b0 = rest.indexOf("{", o0); for (let i = b0, d = 0; i < rest.length; i++) { d += rest[i] === "{" ? 1 : rest[i] === "}" ? -1 : 0; if (!d) { body = rest.slice(b0 + 1, i); break; } } }
+  for (const m of body.matchAll(/([\w$]+)\s*:\s*\{([^{}]*)\}/g)) {
+    const tv = (m[2].match(/target\s*:\s*([\w$.]+)/) || [])[1], label = (m[2].match(/label\s*:\s*["'`]([^"'`]*)/) || [])[1], kind = (m[2].match(/kind\s*:\s*["'`](\w+)/) || [])[1] || "mesh";
+    const o = { id: m[1], kind, ...(label ? { label } : {}), animates: [] }; objects.push(o); if (tv) byVar.set(tv, o);
+  }
+  const scripted = [], SUB = { position: "pos3", rotation: "rot3", scale: "scale3" };
+  for (const m of html.matchAll(/\.(?:to|from|fromTo)\(\s*([A-Za-z_$][\w$]*)(?:\.(position|rotation|scale))?\s*,([^;]{0,300})/g)) {
+    if (m[1] === "gsap" || m[1] === "document") continue;
+    const o = byVar.get(m[1]), p = m[2] ? SUB[m[2]] : /\bfov\s*:/.test(m[3]) ? "fov" : null;
+    if (o) { if (p && !o.animates.includes(p)) o.animates.push(p); } else if (!scripted.includes(m[1] + (m[2] ? "." + m[2] : ""))) scripted.push(m[1] + (m[2] ? "." + m[2] : ""));
+  }
+  return { objects, ...(scripted.length ? { not_registered: scripted } : {}) };
+}
 server.tool("scrubline_project", {
   title: "Project and scenes",
-  description: "The video project open in Scrubline: each format (e.g. 16:9, 9:16) with its size, length and scenes (id, start, duration, source file). Use it to map a timecode to the scene file to edit. Times are the source's: reviewers' scene edits (deleted, longer or shorter scenes, which ripple the later ones) are in scrubline_overrides under scenes, per format, and the studio and the render apply them.",
+  description: "The video project open in Scrubline: each format (e.g. 16:9, 9:16) with its size, length and scenes (id, start, duration, source file). Use it to map a timecode to the scene file to edit. A scene that lists three.js objects (window.__scrublineObjects) shows them (id, kind, the properties its tweens animate: pos3, rot3, scale3, fov) and the script objects it animates without listing them. Times are the source's: reviewers' scene edits (deleted, longer or shorter scenes, which ripple the later ones) are in scrubline_overrides under scenes, per format, and the studio and the render apply them.",
   annotations: { readOnlyHint: true },
 }, async () => {
   need(); await syncIn();
@@ -599,21 +621,23 @@ server.tool("scrubline_project", {
   return text({ name: p.name, path: S.project ?? null, studio: S.url, formats: p.formats.map((f) => ({ id: f.id, size: `${f.width}x${f.height}`, duration: f.duration,
     scenes: [...(f.rootLayers ? [{ id: "main", start: 0, end: f.duration, file: f.base + "index.html", note: "layers authored in the root composition, on screen under every scene for the whole film",
         ...(f.clips?.length ? { clips: f.clips.map(clipView) } : {}) }] : []),
-      ...f.scenes.map((s) => ({ id: s.cid, start: s.start, end: +(s.start + s.dur).toFixed(3), file: f.base + s.src }))],
+      ...f.scenes.map((s) => { let o = null; try { o = S.project && sceneObjects(fs.readFileSync(path.join(S.project, f.base + s.src), "utf8")); } catch {}
+        return { id: s.cid, start: s.start, end: +(s.start + s.dur).toFixed(3), file: f.base + s.src, ...(o ? { objects: o.objects, ...(o.not_registered ? { scripted_not_registered: o.not_registered } : {}) } : {}) }; })],
     ...(f.rootLayers && !f.scenes.length ? { note: INLINE_NOTE } : {}) })) });
 });
 
 server.tool("scrubline_comments", {
   title: "Review comments",
-  description: "Comments the user pinned to a timecode and a point in the frame (x, y in video pixels), with the scene and the element under the cursor. Default: open comments only. Each one shows \"Claude is on it\" in the studio when the unit that fixes it starts (scrubline_unit_start). Plan one unit per comment (scrubline_plan), fix each in the project's source (generator, styles or overrides), and finish each with scrubline_unit_done, which commits that fix alone, replies, and marks the comment \"Fixed · check it\" for the reviewer to resolve. " + WORK_RULE_SHORT + " A comment's target \"audio:<file or scene:id>\" is about the sound, with no point.",
+  description: "Comments the user pinned to a timecode and a point in the frame (x, y in video pixels), with the scene and the element under the cursor. Default: open comments only. Each one shows \"Claude is on it\" in the studio when the unit that fixes it starts (scrubline_unit_start). Plan one unit per comment (scrubline_plan), fix each in the project's source (generator, styles or overrides), and finish each with scrubline_unit_done, which commits that fix alone, replies, and marks the comment \"Fixed · check it\" for the reviewer to resolve. " + WORK_RULE_SHORT + " A comment's target \"audio:<file or scene:id>\" is about the sound, with no point. A comment with `request` ({type, …fields}) is a typed request (new-scene, edit-scene, text-animation, make-editable, captions, voice-over, remove-background, make-permanent, variant): follow the recipe for its type in the server's instructions.",
   properties: { status: { type: "string", enum: ["open", "fixed", "resolved", "all"], description: "Which comments to return (default open: still to do, including a fixed comment whose last reply is the reviewer's: a follow-up)" },
     claim: { type: "boolean", description: "Mark all the open comments returned as being worked on (\"Claude is on it\") right away. Default false: with units, each comment is claimed when its unit starts." } },
 }, async ({ status = "open", claim }) => {
   need(); await syncIn(true);
   // a reviewer's reply after Claude's fix is a follow-up ("it's still there"): the studio reopens the comment, and one that
-  // is still "fixed" (an older studio, or a reply written into the file) is counted as open too, so it's never missed
+  // is still "fixed" (an older studio, or a reply written into the file) is counted as open too, so it's never missed.
+  // Markers on the ruler (kind "marker", in the same file) are the reviewer's own navigation, never review comments.
   const followUp = (c) => c.status === "fixed" && !/claude|codex/i.test((c.replies || []).at(-1)?.author || "claude");
-  const list = (await call("comments")).filter((c) => status === "all" || (status === "open" ? c.status === "open" || followUp(c) : c.status === status && !(status === "fixed" && followUp(c))))
+  const list = (await call("comments")).filter((c) => c.kind !== "marker").filter((c) => status === "all" || (status === "open" ? c.status === "open" || followUp(c) : c.status === status && !(status === "fixed" && followUp(c))))
     .sort((a, b) => a.t - b.t);
   if (!list.length) return text(status === "open" ? "No open comments." : "No comments.");
   const toClaim = claim ? list.filter((c) => c.status === "open" && !c.claim) : [];
@@ -622,7 +646,7 @@ server.tool("scrubline_comments", {
     await publish(COMMENTS_FILE(), `Scrubline: Claude is reviewing ${toClaim.length} comment${toClaim.length === 1 ? "" : "s"}`).catch(() => null);
   }
   return text(list.map((c) => ({ id: c.id, n: c.n, at: `${tc(c.t)} (${c.t}s)`, format: c.format, scene: c.scene, element: c.target, ...(c.under?.length ? { also_under_the_point: c.under } : {}),
-    point: c.x == null ? null : [c.x, c.y], comment: c.text, status: c.status, ...(followUp(c) ? { follow_up: "The reviewer replied after your fix: read the last reply, it's still to do." } : {}), replies: c.replies })));
+    point: c.x == null ? null : [c.x, c.y], comment: c.text, ...(c.request ? { request: c.request } : {}), status: c.status, ...(followUp(c) ? { follow_up: "The reviewer replied after your fix: read the last reply, it's still to do." } : {}), replies: c.replies })));
 });
 
 server.tool("scrubline_reply", {
@@ -651,43 +675,97 @@ async function timingWarnings(o) {
   }
   return out;
 }
+/** One entry per edited layer ("<scene>:<element id>"), its time and layout edits read together, in the studio's words
+ *  (docs/studio-editor/01-edit-model.md): start (timing shift), length (speed: its animation scaled to fit), and per format
+ *  in / out (on screen, scene seconds), offsets (transform + box: add to the scene's own motion), keyed (properties whose
+ *  keyframes replace the scene's animation) and removed (hidden). */
+function clipsOf(o) {
+  const out = {}, at = (k) => (out[k] ||= {}), fmts = (b) => Object.entries(o[b] && typeof o[b] === "object" ? o[b] : {});
+  const sec = (v) => `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(2)} s`;
+  for (const [k, v] of Object.entries(o.timing || {})) if (+v) at(k).start = `moved ${sec(+v)}`;
+  for (const [k, v] of Object.entries(o.duration || {})) if (+v > 0) at(k).speed = `its animation plays over ${(+v).toFixed(2)} s (faster or slower to fit)`;
+  for (const [f, E] of fmts("trim")) for (const [k, v] of Object.entries(E || {})) Object.assign((at(k)[f] ||= {}), { ...(v.in != null ? { in: v.in } : {}), ...(v.out != null ? { out: v.out } : {}), ...(v.fade ? { fade: v.fade } : {}) });
+  for (const b of ["transform", "box"]) for (const [f, E] of fmts(b)) for (const [k, v] of Object.entries(E || {})) Object.assign(((at(k)[f] ||= {}).offsets ||= {}), v);
+  for (const [f, E] of fmts("keyframes")) for (const [k, v] of Object.entries(E || {})) (at(k)[f] ||= {}).keyed = Object.keys(v || {});
+  for (const [f, L] of fmts("hidden")) for (const k of Array.isArray(L) ? L : []) (at(k)[f] ||= {}).removed = true;
+  return out;
+}
+/** A layer's own span in its scene (seconds, before any studio retiming), read from the studio's timeline in a headless page. */
+async function origSpanOf(fmt, key) {
+  const s = need(); await launch();
+  const ctx = await browser.newContext({ viewport: { width: 480, height: 270 } }), page = await ctx.newPage();
+  try {
+    await page.goto(`${s.origin}/studio/?frame=1&format=${encodeURIComponent(fmt)}&t=0${s.token ? "&k=" + s.token : ""}`);
+    await page.waitForFunction(() => window.__scrublineReady === true, null, { timeout: 90000 });
+    return await page.evaluate((k) => {                                          // span0 in public/app.js
+      const S = window.scrubline.state, ly = S.layers.flatMap((g) => g.layers).find((l) => l.key === k); if (!ly || !ly.tws || !ly.tws.length) return null;
+      const a = Math.min(...ly.tws.map((tw) => S.orig.get(tw))), b = Math.max(...ly.tws.map((tw) => S.orig.get(tw) + tw.duration() / (S.origDur.get(tw) || 1)));
+      return { a, len: b - a };
+    }, key);
+  } finally { await ctx.close(); }
+}
+/** Keyframes follow their layer when kind=timing or kind=length changes it, as a studio drag does (kfFollow in public/app.js):
+ *  scene times map the old span onto the new one. A shift needs nothing else; a new length needs the layer's own span. */
+async function keysFollow(o, key, before) {
+  const t0 = +before.timing || 0, t1 = +(o.timing || {})[key] || 0, d0 = +before.duration || 0, d1 = +(o.duration || {})[key] || 0, moved = [];
+  for (const [f, E] of Object.entries(o.keyframes && typeof o.keyframes === "object" ? o.keyframes : {})) {
+    const K = E && E[key]; if (!K || (t0 === t1 && d0 === d1)) continue;
+    let map = (t) => t + (t1 - t0);
+    if (d0 !== d1) {
+      const sp = await origSpanOf(f, key); if (!sp || !(sp.len > 0)) throw new Error(`couldn't read ${key}'s span in ${f}`);
+      const A0 = sp.a + t0, A1 = sp.a + t1, L0 = d0 || sp.len, L1 = d1 || sp.len; map = (t) => A1 + (t - A0) * (L1 / L0);
+    }
+    const e = {}; for (const [p, keys] of Object.entries(K)) e[p] = (keys || []).map((k) => ({ ...k, t: +Math.max(0, map(k.t)).toFixed(4) }));
+    setEdit(o, { bucket: "keyframes", format: f, key }, e); moved.push(f);
+  }
+  return moved;
+}
 server.tool("scrubline_overrides", {
   title: "Studio edits",
-  description: "The hand edits reviewers made in the studio (overrides.json): text, styles, brand tokens, timing and length, audio, and, per format (the format id first), layout moves/resizes/rotations (transform), text boxes (box), hidden items (hidden), on-screen time (trim), scene lengths (scenes) and keyframes (Effect Controls: per property, [{t, v, ease}] in scene seconds). They show live in the studio, and tools/overrides.py (bake, generators) applies them to renders. Read them before you change an element: never undo a reviewer's hand edit unless a comment asks. To make one permanent, move it into the scene HTML and delete the override in the same commit.",
+  description: "The hand edits reviewers made in the studio (overrides.json): text, styles, brand tokens, timing and length, audio, and, per format (the format id first), layout moves/resizes/rotations (transform), text boxes (box), hidden items (hidden), on-screen time (trim), scene lengths (scenes), keyframes (Effect Controls: per property, [{t, v, ease}] in scene seconds) and inserts (layers added in the studio: '<scene>:ins-<n>' → {kind image|video|text|shape, src (a project file), text, style, at, dur (scene seconds), box {x, y, w, h} video px, z top|bottom|{above: id}}, put into the scene before its scripts run), plus clips: each edited layer's edits read together (start, speed, and per format in/out, offsets, keyed, removed). An offset adds to the scene's own motion; keyframes replace it. They show live in the studio, and tools/overrides.py (bake, generators) applies them to renders. Read them before you change an element: never undo a reviewer's hand edit unless a comment asks. To make one permanent, move it into the scene HTML and delete the override in the same commit.",
   annotations: { readOnlyHint: true },
-}, async () => { need(); await syncIn(); const o = await call("overrides"); const warnings = await timingWarnings(o).catch(() => []); return text(warnings.length ? { ...o, warnings } : o); });
+}, async () => { need(); await syncIn(); const o = await call("overrides"); const warnings = await timingWarnings(o).catch(() => []), clips = clipsOf(o); return text({ ...o, ...(Object.keys(clips).length ? { clips } : {}), ...(warnings.length ? { warnings } : {}) }); });
 
 server.tool("scrubline_set_override", {
   title: "Set a studio edit",
-  description: "Set or clear one override. kind=text: element id -> new text. kind=color: element id -> CSS colour. kind=style: element id -> JSON of style properties to set (null clears one), strings in CSS units: {\"fontFamily\":\"\\\"Instrument Serif\\\"\",\"fontSize\":\"96px\",\"fontWeight\":\"700\",\"fontStyle\":\"italic\",\"letterSpacing\":\"2px\",\"lineHeight\":\"110px\",\"textAlign\":\"center\",\"textTransform\":\"uppercase\",\"color\":\"#fff\"}; omit value to clear them all. Per format (pass format, default the first): kind=transform: '<scene>:<element id>' -> JSON {\"x\":0,\"y\":-48,\"scale\":0.85,\"rotate\":0} (video pixels, degrees; scaleX/scaleY instead of scale), a fixed offset for the element's whole life in the scene on top of its animation. kind=hidden: '<scene>:<element id>' -> \"true\" hides it for the whole scene (omit value to show it again). kind=box: '<scene>:<element id>' -> JSON {\"width\":1180,\"fontScale\":1.15}, a text box (width in video px, the text rewraps; type size times its own). kind=scene: '<scene id>' -> JSON {\"duration\":5.6} (later scenes ripple; add \"holdExit\":true to keep its exit animation at the new end) or {\"removed\":true}. kind=trim: '<scene>:<element id>' -> JSON {\"in\":0.4,\"out\":2.6}: how long it's on screen, in scene seconds (its entrance starts at in, its exit ends at out; with no exit it's hidden from out, \"fade\":0.2 to fade). kind=keyframes: '<scene>:<element id>' -> JSON {\"opacity\":[{\"t\":0,\"v\":0,\"ease\":\"power2.out\"},{\"t\":0.4,\"v\":1}]} (the studio's Effect Controls), per property: position [x, y] px, scale, rotation (degrees), opacity (0-1), color and backgroundColor (#hex), blur (px); t in scene seconds; ease (to the next key) linear, hold, a GSAP ease name or [x1,y1,x2,y2]. Keys replace the scene's own animation of that property; other properties keep playing. A property set to null is cleared; omit value to clear them all. kind=token: CSS custom property (e.g. --brand-accent) -> value. kind=timing: '<scene>:<element id>' -> seconds to shift every animation of that layer (negative = earlier). kind=length: '<scene>:<element id>' -> the layer's new length in seconds (its animations scale to fit). kind=audio: the music's path (e.g. assets/audio/music.mp3) or '<scene>:<audio id>' -> JSON like {\"gainDb\":-3,\"fadeOut\":0.6,\"muted\":false,\"offset\":0}. Omit value to clear. The studio updates live; re-run the generator to bake it into renders.",
-  properties: { kind: { type: "string", enum: ["text", "color", "style", "token", "timing", "length", "audio", "transform", "hidden", "box", "scene", "trim", "keyframes"] }, key: { type: "string" }, value: { type: "string" },
-                format: { type: "string", description: "For transform, hidden, box, scene, trim and keyframes: the format id from scrubline_project (default: the first)" } },
+  description: "Set or clear one override. kind=text: element id -> new text. kind=color: element id -> CSS colour. kind=style: element id -> JSON of style properties to set (null clears one), strings in CSS units: {\"fontFamily\":\"\\\"Instrument Serif\\\"\",\"fontSize\":\"96px\",\"fontWeight\":\"700\",\"fontStyle\":\"italic\",\"letterSpacing\":\"2px\",\"lineHeight\":\"110px\",\"textAlign\":\"center\",\"textTransform\":\"uppercase\",\"color\":\"#fff\"}; omit value to clear them all. Per format (pass format, default the first): kind=transform: '<scene>:<element id>' -> JSON {\"x\":0,\"y\":-48,\"scale\":0.85,\"rotate\":0} (video pixels, degrees; scaleX/scaleY instead of scale; rotateX/rotateY tilt it in 3D), a fixed offset for the element's whole life in the scene on top of its animation. kind=hidden: '<scene>:<element id>' -> \"true\" hides it for the whole scene (omit value to show it again). kind=box: '<scene>:<element id>' -> JSON {\"width\":1180,\"fontScale\":1.15}, a text box (width in video px, the text rewraps; type size times its own). kind=scene: '<scene id>' -> JSON {\"duration\":5.6} (later scenes ripple; add \"holdExit\":true to keep its exit animation at the new end) or {\"removed\":true}. kind=trim: '<scene>:<element id>' -> JSON {\"in\":0.4,\"out\":2.6}: how long it's on screen, in scene seconds (its entrance starts at in, its exit ends at out; with no exit it's hidden from out, \"fade\":0.2 to fade). kind=keyframes: '<scene>:<element id>' -> JSON {\"opacity\":[{\"t\":0,\"v\":0,\"ease\":\"power2.out\"},{\"t\":0.4,\"v\":1}]} (the studio's Effect Controls), per property: position [x, y] px, scale (or [sx, sy]), rotation (degrees), opacity (0-1), color and backgroundColor (#hex), blur (px), and the adjustments bright, contrast, sat (factors, 1 = 100 %), hue (degrees) and grey (0-1), which compose into one CSS filter, anchor [x, y] % of the box (transformOrigin), and 3D: tiltX and tiltY (rotationX / rotationY, degrees), depth (z, px), persp (transformPerspective, px; 0 = none), skew [x, y] degrees; t in scene seconds; ease (to the next key) linear, hold, a GSAP ease name or [x1,y1,x2,y2]. Keys replace the scene's own animation of that property; other properties keep playing. A property set to null is cleared; omit value to clear them all. A three.js object the scene lists in window.__scrublineObjects is keyed '<scene>:@<id>': keyframes pos3 [x,y,z] (scene units), rot3 [x,y,z] (radians), scale3 [x,y,z], fov (degrees, cameras); transform {\"x\",\"y\",\"z\",\"rx\",\"ry\",\"rz\" (radians),\"sx\",\"sy\",\"sz\"}, added to (scale: times) its own motion. The studio's animation presets write ordinary keys plus \"_preset\": {\"in\"|\"out\"|\"loop\": {\"id\":\"pop\",\"dur\":0.4}} (its chip on the layer; ignored by renders): in fade, slide-up, slide-down, slide-left, slide-right, pop, zoom-in, tilt-in, blur-in, rise; out fade-out, slide-up-out, slide-down-out, slide-left-out, slide-right-out, pop-out, zoom-out, tilt-out, blur-out, sink; loop pulse, float, sway, spin, wiggle. kind=style also takes mixBlendMode (normal, multiply, screen, overlay, darken, lighten, color-dodge, soft-light, difference). kind=insert: '<scene>:ins-<n>' -> JSON {\"kind\":\"image\",\"src\":\"assets/img/badge.png\",\"at\":1.2,\"dur\":3,\"box\":{\"x\":1320,\"y\":140,\"w\":360,\"h\":360},\"z\":\"top\"} or {\"kind\":\"text\",\"text\":\"Out now\",\"style\":{\"fontSize\":\"64px\",\"color\":\"#fff\"},\"at\":0.8,\"dur\":1.6,\"box\":{\"x\":760,\"y\":820}}: a layer added to the scene (image, video, text, shape; src a file in the project; at/dur in scene seconds; box in video px; never reuse an id). kind=token: CSS custom property (e.g. --brand-accent) -> value. kind=timing: '<scene>:<element id>' -> seconds to shift every animation of that layer (negative = earlier). kind=length: '<scene>:<element id>' -> the layer's new length in seconds (its animations scale to fit). Both move that layer's keyframes with it, as a studio drag does. kind=audio: the music's path (e.g. assets/audio/music.mp3) or '<scene>:<audio id>' -> JSON like {\"gainDb\":-3,\"fadeOut\":0.6,\"muted\":false,\"offset\":0}, or with clips (moved or trimmed in the studio; they replace offset and fades) {\"gainDb\":-3,\"clips\":[{\"at\":0,\"from\":4,\"dur\":6.2,\"fadeIn\":0.5,\"fadeOut\":0.8}]}: at in film seconds for the music, scene seconds for a scene's sound, from = the file's in-point (data-media-start); baked as one <audio> per clip (the first keeps the id, the others <id>--c2, ...), which is also how to make clips permanent. Omit value to clear. The studio updates live; re-run the generator to bake it into renders.",
+  properties: { kind: { type: "string", enum: ["text", "color", "style", "token", "timing", "length", "audio", "transform", "hidden", "box", "scene", "trim", "keyframes", "insert"] }, key: { type: "string" }, value: { type: "string" },
+                format: { type: "string", description: "For transform, hidden, box, scene, trim, keyframes and insert: the format id from scrubline_project (default: the first)" } },
   required: ["kind", "key"],
 }, async ({ kind, key, value, format }) => {
   need(); await syncIn(true);
   const o = await call("overrides");
-  if (["transform", "hidden", "box", "scene", "trim", "keyframes"].includes(kind)) {
+  if (["transform", "hidden", "box", "scene", "trim", "keyframes", "insert"].includes(kind)) {
     const p = await call("project"), f = format ? p.formats.find((x) => x.id === format) : p.formats[0];
     if (!f) throw new Error(`no format ${format}; formats: ${p.formats.map((x) => x.id).join(", ")}`);
+    if (kind === "insert" && !(INSERT_KEY.test(key) && f.scenes.some((sc) => sc.cid === key.split(":")[0]))) throw new Error(`key must be '<scene>:ins-<n>' with a scene of ${f.id}: ${f.scenes.map((sc) => sc.cid).join(", ")}`);
     if (kind === "scene" ? !f.scenes.some((sc) => sc.cid === key) : !/^[\w-]+:[^:\s]+$/.test(key)) throw new Error(kind === "scene" ? `key must be a scene id of ${f.id}: ${f.scenes.map((sc) => sc.cid).join(", ")}` : "key must be '<scene>:<element id>'");
     const clear = value == null || value === "";
-    const PROPS = { transform: { x: "number", y: "number", scale: "number", scaleX: "number", scaleY: "number", rotate: "number" }, box: { width: "number", fontScale: "number" },
+    const obj = /^[\w-]+:@/.test(key);
+    const PROPS = { transform: obj ? { x: "number", y: "number", z: "number", rx: "number", ry: "number", rz: "number", sx: "number", sy: "number", sz: "number" } : { x: "number", y: "number", scale: "number", scaleX: "number", scaleY: "number", rotate: "number", rotateX: "number", rotateY: "number" }, box: { width: "number", fontScale: "number" },
                     scene: { duration: "number", removed: "boolean", holdExit: "boolean" }, trim: { in: "number", out: "number", fade: "number" } };
     if (kind === "hidden") setEdit(o, { bucket: "hidden", format: f.id, key }, clear || value === "false" ? undefined : true);
+    else if (kind === "insert") {
+      let v = null; if (!clear) { try { v = cleanInsert(JSON.parse(value)); } catch {}
+        if (!v) throw new Error('insert value must be JSON like {"kind":"image","src":"assets/img/badge.png","at":1.2,"dur":3,"box":{"x":1320,"y":140,"w":360,"h":360},"z":"top"}: kind image, video, text or shape; src a file inside the project; text, style (CSS values), at, dur, box {x, y, w, h}, z (top, bottom or {"above": id})'); }
+      setEdit(o, { bucket: "inserts", format: f.id, key }, clear ? undefined : v);
+    }
     else if (kind === "keyframes") {
       const c = { bucket: "keyframes", format: f.id, key };
       if (clear) setEdit(o, c, undefined);
       else {
         let v; try { v = JSON.parse(value); } catch { throw new Error('keyframes value must be JSON, e.g. {"opacity":[{"t":0,"v":0},{"t":0.4,"v":1}]}'); }
         if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("keyframes value must be an object of properties");
-        const KP = ["position", "scale", "rotation", "opacity", "color", "backgroundColor", "blur"], cur = { ...(getEdit(o, c) || {}) };
+        const KP = obj ? ["pos3", "rot3", "scale3", "fov"] : ["position", "scale", "rotation", "opacity", "color", "backgroundColor", "blur", "bright", "contrast", "sat", "hue", "grey", "anchor", "tiltX", "tiltY", "depth", "persp", "skew"], cur = { ...(getEdit(o, c) || {}) };
+        const XY = ["position", "anchor", "skew"], pair = (x) => Array.isArray(x) && x.length === 2 && x.every((n) => typeof n === "number" && isFinite(n));
         for (const [p, keys] of Object.entries(v)) {
+          if (p === "_preset") { if (keys == null) delete cur._preset; else if (typeof keys === "object" && !Array.isArray(keys) && Object.keys(keys).every((s) => ["in", "out", "loop"].includes(s) && keys[s] && typeof keys[s].id === "string" && +keys[s].dur > 0)) cur._preset = keys; else throw new Error('_preset must be like {"in":{"id":"pop","dur":0.4}}'); continue; }
           if (!KP.includes(p)) throw new Error(`unknown keyframe property ${p}; use ${KP.join(", ")}`);
           if (keys == null) { delete cur[p]; continue; }
           if (!Array.isArray(keys) || !keys.length) throw new Error(p + " must be a list of keys {t, v, ease}");
           cur[p] = keys.map((k) => {
             const t = +k?.t; if (!(t >= 0)) throw new Error(`bad ${p} key time: ${JSON.stringify(k)}`);
-            const ok = p === "position" ? Array.isArray(k.v) && k.v.length === 2 && k.v.every((n) => typeof n === "number" && isFinite(n)) : /color$/i.test(p) ? typeof k.v === "string" && /^#[0-9a-f]{3,8}$/i.test(k.v) : typeof k.v === "number" && isFinite(k.v);
+            const ok = /3$/.test(p) ? Array.isArray(k.v) && k.v.length === 3 && k.v.every((n) => typeof n === "number" && isFinite(n)) : XY.includes(p) ? pair(k.v) : p === "scale" && Array.isArray(k.v) ? pair(k.v) : /color$/i.test(p) ? typeof k.v === "string" && /^#[0-9a-f]{3,8}$/i.test(k.v) : typeof k.v === "number" && isFinite(k.v);
             if (!ok) throw new Error(`bad ${p} key value: ${JSON.stringify(k.v)}`);
             const out = { t, v: k.v }; if (k.ease != null) out.ease = k.ease; return out;
           }).sort((a, b) => a.t - b.t);
@@ -705,8 +783,9 @@ server.tool("scrubline_set_override", {
     await publish(OVERRIDES_FILE(), `Scrubline: ${clear ? "clear" : "set"} ${kind} override ${f.id} ${key}`);
     return text(o);
   }
+  const before = { timing: (o.timing || {})[key], duration: (o.duration || {})[key] };
   const bucket = kind === "text" ? (o.text ||= {}) : kind === "token" ? (o.tokens ||= {}) : kind === "timing" ? (o.timing ||= {}) : kind === "length" ? (o.duration ||= {}) : kind === "audio" ? (o.audio ||= {}) : (o.styles ||= {});
-  const STYLE_KEYS = ["color", "fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "lineHeight", "textAlign", "textTransform"];
+  const STYLE_KEYS = ["color", "fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "lineHeight", "textAlign", "textTransform", "mixBlendMode"];
   if (kind === "color" && (value == null || value === "")) { const v = { ...(bucket[key] || {}) }; delete v.color; if (Object.keys(v).length) bucket[key] = v; else delete bucket[key]; }
   else if (kind === "style" && value != null && value !== "") {
     let v; try { v = JSON.parse(value); } catch { throw new Error('style value must be JSON, e.g. {"fontSize":"96px","y":"-40px"}'); }
@@ -717,13 +796,17 @@ server.tool("scrubline_set_override", {
   }
   else if (value == null || value === "") delete bucket[key];
   else if (kind === "length") { const v = parseFloat(value); if (!(v > 0)) throw new Error("length value must be seconds, e.g. 0.55"); bucket[key] = v; }
-  else if (kind === "audio") { let v; try { v = JSON.parse(value); } catch { throw new Error('audio value must be JSON, e.g. {"gainDb":-3,"fadeOut":0.6}'); } if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("audio value must be an object"); bucket[key] = v; }
+  else if (kind === "audio") { let v; try { v = JSON.parse(value); } catch { throw new Error('audio value must be JSON, e.g. {"gainDb":-3,"fadeOut":0.6}'); } if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("audio value must be an object");
+    if (v.clips != null && (!Array.isArray(v.clips) || !v.clips.length || v.clips.some((c) => !c || typeof c !== "object" || !(+c.dur > 0) || !(+c.at >= 0) || !(+(c.from ?? 0) >= 0)))) throw new Error('audio clips must be a list like [{"at":0,"from":4,"dur":6.2,"fadeIn":0.5,"fadeOut":0.8}] (seconds; dur > 0)');
+    bucket[key] = v; }
   else if (kind === "color") bucket[key] = { ...(bucket[key] || {}), color: value };
   else if (kind === "timing") { const v = parseFloat(value); if (isNaN(v)) throw new Error("timing value must be seconds, e.g. 0.326"); bucket[key] = v; }
   else bucket[key] = value;
+  const warnings = [];
+  if (kind === "timing" || kind === "length") await keysFollow(o, key, before).catch((e) => warnings.push(`${key}'s keyframes were not moved with it (${String(e.message || e).split("\n")[0]}): move them with kind=keyframes.`));
   await call("overrides", { method: "PUT", body: JSON.stringify(o) });
   await publish(OVERRIDES_FILE(), `Scrubline: ${value == null || value === "" ? "clear" : "set"} ${kind} override ${key}`);
-  const warnings = await timingWarnings(o).catch(() => []);
+  warnings.push(...(await timingWarnings(o).catch(() => [])));
   return text(warnings.length ? { overrides: o, warnings } : o);
 });
 

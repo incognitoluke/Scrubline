@@ -2,6 +2,22 @@
 
 Status: proposed · Part of [Studio editor](README.md) · Phase 5 · Depends on [01](01-edit-model.md), [02](02-workspace-and-timeline.md)
 
+> **Built (build order steps 1–2).** Requests: comments carry an optional `request` (`{ type, …fields }`, §7.2 types),
+> checked by `cleanRequest` in `src/merge-core.js` (studio server `POST /api/comments`, broker `comment.add`); the composer
+> has an *Ask Claude for* type select with per-type fields; *Ask Claude* sits in the layer inspector's header, in every
+> "Can't edit this directly" place and on a scene (*Ask Claude for a scene after it*); pending requests draw as dashed
+> ghosts (a *Requested* row under Scenes for `new-scene`, a dashed outline and status chip on the layer otherwise);
+> `scrubline_comments` returns `request`, and the server instructions and `skills/review/SKILL.md` give a recipe per type.
+> Inserts: `inserts` is a format bucket (`FORMAT_BUCKETS` in merge-core and `tools/overrides.py`), checked by
+> `cleanInsert`/`cleanInserts` (studio server PUT also resolves `src` inside the project; broker `overrides.put`; bake
+> `_safe_src`). Drag an image or video from Assets onto the picture or the timeline; the *Text* tool (button, `T`) types
+> in place. `mountScene` adds inserts before the scene's scripts (`addInserts`), `tools/overrides.py` writes the same
+> markup into the baked copy (`insert_html`, `_inserts`), and a change remounts the scene (`syncInserts` → `swapScenes`).
+> Inspector *Remove* drops an insert with its edits. MCP: `scrubline_overrides` returns `inserts`,
+> `scrubline_set_override` takes `kind: "insert"`. Not yet: duplicate, replace, reorder, uploads, shapes UI and text
+> starters, the per-person id suffix (`ins-5-b`; two people picking the same id today is a merge conflict, never a loss),
+> `scrubline_project` listing inserts as layers, and the stale-insert placeholder beyond a dashed box on a missing file.
+
 ## 1. Why
 
 In CapCut you drag a photo onto the timeline, type a title, duplicate a sticker, swap a clip, reorder shots. In

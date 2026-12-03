@@ -70,6 +70,20 @@ There are two modes (`scrubline_open` picks one; pass `mode` only if the user as
 - Keep element ids stable. Layers, overrides, comments and retiming are keyed by them.
 - Keep the project deterministic: no `Math.random`, `Date.now` or network at render time. Run
   `npx hyperframes lint` in the project after each unit when it's available.
+- three.js (or any WebGL) objects you animate on a scene's GSAP timeline: list them right after registering the
+  timeline, with stable ids (like element ids), so the studio shows each as a layer whose position, rotation, scale and
+  camera field of view can be keyframed and offset (overrides keyed `<scene>:@<id>`; rotations in radians):
+
+  ```js
+  window.__timelines["hero"] = tl;
+  (window.__scrublineObjects ||= {})["hero"] = {
+    render: () => renderer.render(scene, camera),        // how to redraw after values change
+    objects: {
+      phone:  { target: phone,  label: "Phone",  kind: "mesh" },     // position, rotation, scale
+      camera: { target: camera, label: "Camera", kind: "camera" },   // + field of view
+    },
+  };
+  ```
 - If the user loses the link, `scrubline_status` returns it, with the project's other open review rounds.
   `scrubline_close` stops the studio; the branch stays.
 - Everything stays on the `scrubline/*` branch: Scrubline never merges a round into the main branch or opens a pull

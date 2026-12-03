@@ -170,7 +170,55 @@ try {
   ov = json(await call("scrubline_overrides"));
   assert.ok(!(ov.duration && "features:feat-card-bolt" in ov.duration) && !ov.audio, "cleared");
   assert.ok(!ov.duration || Object.keys(ov.duration).length, "an emptied duration bucket isn't written");   // (the sample may carry length edits of its own)
-  console.log("overrides: length and audio edits round-trip ✓");
+  // adjustments and an animation preset (keyframes with the studio's "_preset" hint), and a blend mode
+  const pk = { bright: [{ t: 0, v: 1.4 }], opacity: [{ t: 1.8, v: 0, ease: "power2.out" }, { t: 2.2, v: 1 }], _preset: { in: { id: "fade", dur: 0.4 } } };
+  await call("scrubline_set_override", { kind: "keyframes", key: "features:feat-card-bolt", value: JSON.stringify(pk) });
+  await call("scrubline_set_override", { kind: "style", key: "feat-glow", value: JSON.stringify({ mixBlendMode: "screen" }) });
+  ov = json(await call("scrubline_overrides"));
+  assert.deepEqual(ov.keyframes[Object.keys(ov.keyframes)[0]]["features:feat-card-bolt"], pk); assert.equal(ov.styles["feat-glow"].mixBlendMode, "screen");
+  await call("scrubline_set_override", { kind: "keyframes", key: "features:feat-card-bolt" }); await call("scrubline_set_override", { kind: "style", key: "feat-glow" });
+  console.log("overrides: length and audio edits round-trip ✓ · adjustments, a preset's keys and a blend mode ✓");
+  // a layer's keyframes follow it when Claude moves or stretches it, as a studio drag does; clips read its edits in one place
+  {
+    const k = "features:feat-w1", kt = (o) => o.keyframes.landscape[k].opacity.map((x) => x.t), near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 2e-3);
+    await call("scrubline_set_override", { kind: "keyframes", format: "landscape", key: k, value: JSON.stringify({ opacity: [{ t: 0.7, v: 0 }, { t: 1.0, v: 1 }] }) });
+    ov = json(await call("scrubline_overrides")); const k0 = kt(ov);
+    assert.ok(ov.clips && ov.clips[k] && ov.clips[k].landscape.keyed.includes("opacity"), "clips: the layer's keyed properties, per format");
+    await call("scrubline_set_override", { kind: "timing", key: k, value: "0.25" });
+    ov = json(await call("scrubline_overrides"));
+    assert.ok(near(kt(ov), k0.map((t) => t + 0.25)), "kind=timing moves the keys: " + kt(ov)); assert.match(ov.clips[k].start, /moved \+0\.25 s/);
+    let lenNote = "skipped (no browser)";
+    if (pw) {                                                                  // a new length stretches them from the layer's start (its span is read in a headless studio)
+      await call("scrubline_set_override", { kind: "length", key: k, value: "0.5" }); const k1 = kt(json(await call("scrubline_overrides")));
+      await call("scrubline_set_override", { kind: "length", key: k, value: "1" }); const k2 = kt(json(await call("scrubline_overrides")));
+      assert.ok(Math.abs((k2[1] - k2[0]) - 2 * (k1[1] - k1[0])) < 2e-3, `kind=length stretches the keys: ${k1} → ${k2}`);
+      await call("scrubline_set_override", { kind: "length", key: k }); lenNote = "stretch ✓";
+    }
+    await call("scrubline_set_override", { kind: "timing", key: k });
+    ov = json(await call("scrubline_overrides")); assert.ok(near(kt(ov), k0), "and back: " + kt(ov));
+    await call("scrubline_set_override", { kind: "keyframes", format: "landscape", key: k });
+    console.log(`overrides: keys follow kind=timing ✓ · kind=length ${lenNote} · clips summary ✓`);
+  }
+  // inserts (07 §2): set, read, refused outside the project, cleared
+  await call("scrubline_set_override", { kind: "insert", format: "landscape", key: "title:ins-1", value: JSON.stringify({ kind: "text", text: "Out now", at: 0.5, dur: 1, box: { x: 100, y: 200 } }) });
+  assert.deepEqual(json(await call("scrubline_overrides")).inserts, { landscape: { "title:ins-1": { kind: "text", text: "Out now", at: 0.5, dur: 1, box: { x: 100, y: 200 } } } });
+  const bad = await client.callTool({ name: "scrubline_set_override", arguments: { kind: "insert", format: "landscape", key: "title:ins-2", value: JSON.stringify({ kind: "image", src: "../../etc/passwd" }) } });
+  assert.ok(bad.isError && /inside the project/.test(bad.content[0].text), "an insert's file must be in the project");
+  await call("scrubline_set_override", { kind: "insert", format: "landscape", key: "title:ins-1" });
+  assert.ok(!json(await call("scrubline_overrides")).inserts, "insert cleared");
+  // a typed request from the studio's Ask Claude reaches scrubline_comments with its fields
+  const reqC = await (await fetch(origin + "/api/comments", { method: "POST", headers: { Cookie: ck, "Content-Type": "application/json" }, body: JSON.stringify({ t: 4.2, format: "landscape", scene: "features", x: null, y: null, text: "A short 'why' scene before the outro", request: { type: "new-scene", after: "features", length: 3 } }) })).json();
+  const withReq = JSON.parse((await call("scrubline_comments")).content[0].text).find((c) => c.id === reqC.id);
+  assert.deepEqual(withReq.request, { type: "new-scene", after: "features", length: 3 }, "the request reaches scrubline_comments");
+  await call("scrubline_reply", { id: reqC.id, reply: "Smoke: noted.", resolve: true });
+  console.log("inserts: set, read, refused outside the project, cleared ✓ · a new-scene request reaches scrubline_comments with its fields ✓");
+  // 3D keys (spec 03): tiltX and a non-uniform scale are accepted, a bad value refused, then cleared
+  await call("scrubline_set_override", { kind: "keyframes", format: "landscape", key: "title:title-w0", value: JSON.stringify({ tiltX: [{ t: 0.6, v: -90 }, { t: 0.92, v: -20 }], scale: [{ t: 0, v: [1.2, 1] }] }) });
+  ov = json(await call("scrubline_overrides"));
+  assert.deepEqual(ov.keyframes.landscape["title:title-w0"].tiltX.map((k) => k.v), [-90, -20]); assert.deepEqual(ov.keyframes.landscape["title:title-w0"].scale[0].v, [1.2, 1]);
+  await assert.rejects(call("scrubline_set_override", { kind: "keyframes", format: "landscape", key: "title:title-w0", value: JSON.stringify({ skew: [{ t: 0, v: 5 }] }) }), /skew key value/);
+  await call("scrubline_set_override", { kind: "keyframes", format: "landscape", key: "title:title-w0" });
+  ov = json(await call("scrubline_overrides")); assert.ok(!ov.keyframes?.landscape?.["title:title-w0"], "keys cleared");
 
   // an edit shows up as uncommitted, then as a commit on the branch
   const scene = path.join(repo, "video", proj.formats[0].scenes[0].file);

@@ -258,6 +258,16 @@ try {
   assert.match((await rpc({ id: 9005, op: "read", args: { kind: "../../package.json" } })).error, /Bad kind/);
   assert.match((await rpc({ id: 9006, op: "comment.add", args: { t: 1, format: "landscape", x: 0, y: 0, text: "" } })).error, /Bad comment/);
   assert.match((await rpc({ id: 9007, op: "overrides.put", args: { value: { text: { a: { evil: 1 } } } } })).error, /Bad/);
+  // inserts (07 §2): a file outside the project, markup, or an unknown field never reaches the branch; a typed request needs a known type
+  for (const [i, ins] of [{ kind: "image", src: "../../secret.png" }, { kind: "image", src: "https://evil.example/x.png" }, { kind: "text", text: "x", html: "<script>" }, { kind: "text", style: { color: "red; background: url(x)" } }].entries())
+    assert.match((await rpc({ id: 9010 + i, op: "overrides.put", args: { value: { inserts: { landscape: { "title:ins-1": ins } } } } })).error, /Bad insert/, JSON.stringify(ins));
+  assert.match((await rpc({ id: 9015, op: "comment.add", args: { t: 1, format: "landscape", x: 0, y: 0, text: "x", request: { type: "exec" } } })).error, /Bad request/);
+  { // two people's inserts merge key by key (the broker's held edits and the git driver share merge-core); the same id both ways is a conflict, never lost
+    const { mergeOverrides } = await import("../src/merge-core.js"), A = { inserts: { landscape: { "title:ins-1": { kind: "text", text: "A" } } } };
+    const r = mergeOverrides({}, A, { inserts: { landscape: { "title:ins-2": { kind: "image", src: "assets/icons/star.svg" } } } });
+    assert.deepEqual(Object.keys(r.merged.inserts.landscape).sort(), ["title:ins-1", "title:ins-2"]); assert.equal(r.conflicts.length, 0);
+    assert.equal(mergeOverrides({}, A, { inserts: { landscape: { "title:ins-1": { kind: "text", text: "B" } } } }).conflicts[0]?.bucket, "inserts");
+  }
   const hello = (await rpc({ id: 9008, op: "hello" })).result;
   assert.equal(hello.branch, BRANCH); assert.ok(!JSON.stringify(hello).includes(tok), "hello carries no token");
   // a message that isn't from the scenes frame is ignored (here: the broker page posting to itself)
@@ -795,6 +805,17 @@ try {
     t0 = tipOf(); await pg.click("#b-cf-save"); await until("settled", () => since(t0) === 1);
     assert.deepEqual(fileAtTip().transform.landscape["title:title-eb"], { y: -45, rotate: 5 });
     await until("Saved", async () => (await status()) === "All changes saved");
+    // keyframes merge per property (spec 03): two people key Tilt X and Opacity on one element, both are kept, no conflict
+    const keysOf = (key) => sf.evaluate((k) => ((window.scrubline.state.overrides.keyframes || {}).landscape || {})[k], key);
+    await sf.evaluate(() => { const o = window.scrubline.state.overrides; o.keyframes = { landscape: { "title:title-w0": { tiltX: [{ t: 0.6, v: -90 }, { t: 0.92, v: -20 }] } } }; return window.SCRUBLINE_API("overrides", { method: "PUT", body: JSON.stringify(o) }); });
+    await remote((v) => { v.keyframes = { landscape: { "title:title-w0": { opacity: [{ t: 0.6, v: 0 }, { t: 1, v: 0.5 }] } } }; });
+    await until("keys merged live", async () => { const k = await keysOf("title:title-w0"); return k && k.tiltX && k.opacity; }, 15000);
+    assert.ok(!(await pg.isVisible("#b-conflicts")), "no conflict: different properties");
+    t0 = tipOf(); await pg.click("#b-savenow"); await until("keys saved", () => since(t0) === 1);
+    assert.deepEqual(Object.keys(fileAtTip().keyframes.landscape["title:title-w0"]).sort(), ["opacity", "tiltX"]);
+    assert.equal(fileAtTip().keyframes.landscape["title:title-w0"].tiltX[1].v, -20);
+    await until("Saved", async () => (await status()) === "All changes saved");
+    console.log("  keyframes: Tilt X here and Opacity there on one element merge per property ✓");
     await remote((v) => { v.transform.landscape["title:gone-logo"] = { x: 4 }; v.hidden = { landscape: ["features:gone-card"] }; });
     await pg.reload(); sf = await loaded(pg);
     await until("layout flagged", () => sf.evaluate(() => /2 of your edits no longer apply/.test(document.getElementById("scrubline-insp").textContent)), 15000);
@@ -1001,7 +1022,7 @@ try {
     assert.ok(await sf.evaluate(() => { const a = document.querySelector("#scrubline-cmp-before").getBoundingClientRect(), b = document.getElementById("scrubline-frame").getBoundingClientRect();
       return Math.abs(a.width - b.width) < 2 && Math.abs(a.height - b.height) < 2 && a.right <= b.left; }), "two full frames of the same size, before on the left");
     await sf.evaluate(() => window.scrubline.seek(3.3));
-    await until("both sides on the same time", () => sf.evaluate(() => Math.abs(document.querySelector(".scrubline-pool iframe.is-shown").contentWindow.scrubline.state.cur - 3.3) < 0.01 && /00:03\.30/.test(document.getElementById("scrubline-cmp-tc").textContent)));
+    await until("both sides on the same time", () => sf.evaluate(() => Math.abs(document.querySelector(".scrubline-pool iframe.is-shown").contentWindow.scrubline.state.cur - 3.3) < 0.01 && /00:03:09/.test(document.getElementById("scrubline-cmp-tc").textContent)));
     await shot(pg, "6-5-compare");
     await sf.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     await until("compare closed, the picture back on the stage", () => sf.evaluate(() => !document.querySelector(".scrubline-cmp2") && document.getElementById("scrubline-frame").parentElement.id === "scrubline-stagewrap"));
@@ -1034,12 +1055,12 @@ try {
     await until("the picture refits bigger", async () => (await k()) > k0 + 0.005);
     await sf.click('.scrubline-rail[data-panel="left"]');
     await until("the assets panel is back", async () => (await box(".sl-studio__left")).w === 272 && Math.abs((await k()) - k0) < 0.002);
-    // the timeline collapses to its transport row with its key (\), and comes back
-    await sf.press("body", "Backslash");
+    // the timeline collapses to its transport row with its key (⇧\; \ alone fits the film), and comes back
+    await sf.press("body", "Shift+Backslash");
     await until("the timeline is its transport row", async () => (await box(".sl-studio__deck")).h === 49 && !(await sf.isVisible("#scrubline-tl")));
     assert.ok(await sf.isVisible("#scrubline-play") && await sf.isVisible("#scrubline-tc"), "play and the timecode stay");
-    assert.equal(await sf.getAttribute('.scrubline-collapse[data-panel="deck"]', "aria-label"), "Expand timeline (\\)");
-    await sf.press("body", "Backslash");
+    assert.equal(await sf.getAttribute('.scrubline-collapse[data-panel="deck"]', "aria-label"), "Expand timeline (⇧\\)");
+    await sf.press("body", "Shift+Backslash");
     await until("the timeline is back", async () => (await box(".sl-studio__deck")).h === 336);
     // drag the edges: each panel takes the new size; the picture refits; the timeline re-renders to the new width
     await drag(".scrubline-split--left", 80, 0);
@@ -1067,7 +1088,7 @@ try {
     await sf.dblclick(".scrubline-split--left");
     await until("reset", async () => (await box(".sl-studio__left")).w === 272);
     await c15.close();
-    console.log("15 panels: collapse to a rail and back ✓ · the timeline to its transport (\\) ✓ · drag resizes, the picture refits, the timeline re-renders ✓ · keys ✓ · remembered across a reload ✓");
+    console.log("15 panels: collapse to a rail and back ✓ · the timeline to its transport (⇧\\) ✓ · drag resizes, the picture refits, the timeline re-renders ✓ · keys ✓ · remembered across a reload ✓");
   }
 
 

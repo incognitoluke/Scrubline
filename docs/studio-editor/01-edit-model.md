@@ -137,3 +137,42 @@ A caption explains in one line what is edited: *Moved +0.30 s · plays at 80 % �
 `test:canvas`: each gesture writes exactly one store (assert the diff of `overrides.json`); speed field ↔ `duration`;
 keys follow move and speed, not trim. `smoke`: `scrubline_set_override kind=timing` moves keys. `test:render`: a layer
 with offset + keyframes on different properties matches.
+
+## 11. Built
+
+Steps 1–5 of §9, in `public/app.js`, `public/app.css` and `src/mcp.mjs`; tests in `test/canvas.mjs` (section "the clip") and
+`test/mcp-smoke.mjs`.
+
+- **`clipOf(key)` / `setClip(key, patch, { save, group })`.** `clipOf` returns the shape in §3 (plus `retimable`, `m0`,
+  `shift`, `len`, `len0`, `fade`, `trim`, and `edited.hidden`); `in` / `out` are film seconds and default to the
+  entrance start and the on-screen end when there's no trim. `setClip` takes `{ start }`, `{ speed }` or `{ len }`,
+  `{ in }`, `{ out }`, `{ fade }` (null resets a field). `setTiming` is gone; the bar drag (move, trim, speed), the
+  focused bar's ←/→ and ⇧←/→, multi-select moves, the *Starts after the scene ends* Reset and the inspector all go
+  through `setClip`. `test:canvas` asserts the `overrides.json` diff of each gesture.
+- **Bars.** Badges after the bar (`⏱ 80 %`, `✂`, `↔ +0.30 s`); titles on the bar and on each end; with Alt held the
+  right end shows a speed cursor; the speed drag's tooltip reads `Speed 80 % · 0.60 s → 0.75 s`. A click selects
+  without seeking (also for script-driven bars and in view-only mode); a double-click seeks to the clip's in point
+  (detected on pointerup, since the bar holds the pointer). The edit dot's tooltip lists the edits.
+- **Time section** (inspector group "Time", above Effect Controls): Start, In / Out, Speed % (+ presets 50–200 % and
+  the resulting length), Fade out at Out (checkbox + seconds, only for a layer with no exit; enabled once Out is set),
+  and the one-line caption. The *Time (s)* row in Effect Controls and the Timing group are gone.
+- **Layer menu** (right-click a layer row or bar, ⋯ in the inspector header): Reset time / layout / keyframes / style
+  and text / all edits (all includes un-hiding), each one undo step, plus *Go to its in point*. *Reset time* takes the
+  keys back with the clip. Group resets on Font, Text box, Transform and Effect Controls are removed; the Scene
+  panel's own reset stays (a scene isn't a layer).
+- **MCP.** `scrubline_overrides` adds `clips` (per edited layer: `start`, `speed`, and per format `in`, `out`, `fade`,
+  `offsets`, `keyed`, `removed`). `kind: "timing"` / `"length"` move that layer's keys in every format (`keysFollow`).
+  The instructions and the tool description carry "An offset adds to the scene's own motion; keyframes replace it."
+
+Differs from the spec:
+- **Speed is on the right end only.** Alt on the left end would have to move Start too (two stores), so the left end
+  always trims. The README's modifier table says "speed on a clip end"; it's the out end.
+- **Fields are seconds, not frame timecode** (the frame-accurate timecode field is [02](02-workspace-and-timeline.md)'s).
+- **MCP `clips` speaks in lengths, not Speed %**: the original span lives in the studio's GSAP timeline, which the MCP
+  server doesn't run. For the same reason a `length` change reads the layer's own span in a headless studio page
+  (Playwright, as `scrubline_frame`); without a browser the keys stay and the reply carries a warning. A `timing`
+  change needs no span.
+- The keyframe spec's *Reset all keyframes* button in the Effect Controls footer is left to [03](03-keyframes-and-3d.md)
+  (its rows and track are being rebuilt there); the layer menu's *Reset keyframes* does the same.
+- Not built: dimmed diamonds outside In / Out on a trimmed bar (§8), and the *Driven by script → Ask Claude* menu item
+  ([07]).

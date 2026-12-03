@@ -312,6 +312,23 @@
   const str = (v, max, name, { empty = false } = {}) => { if (typeof v !== "string" || v.length > max || (!empty && !v.trim())) throw err(`Bad ${name}.`, 400); return v; };
   const num = (v, name, lo = -1e6, hi = 1e6) => { if (typeof v !== "number" || !Number.isFinite(v) || v < lo || v > hi) throw err(`Bad ${name}.`, 400); return v; };
   const hex = (v, name) => { if (typeof v !== "string" || !HEX40.test(v)) throw err(`Bad ${name}.`, 400); return v; };
+  const BLENDS = ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "soft-light", "difference"];
+  /** keyframes' "_preset": { in | out | loop: { id, dur, amount?, ease?, beats? } }. */
+  function presetHint(h) {
+    if (!h || typeof h !== "object" || Array.isArray(h)) throw err("Bad preset hint.", 400);
+    const out = {};
+    for (const [slot, x] of Object.entries(h)) {
+      if (!["in", "out", "loop"].includes(slot) || !x || typeof x !== "object" || Array.isArray(x)) throw err("Bad preset hint.", 400);
+      const o = { id: str(x.id, 40, "preset"), dur: num(x.dur, "preset duration", 0.01, 3600) };
+      if (!/^[a-z-]+$/.test(o.id)) throw err("Bad preset.", 400);
+      if (x.amount != null) o.amount = num(x.amount, "preset amount", -1e5, 1e5);
+      if (x.beats != null) o.beats = num(x.beats, "preset beats", 0.01, 1000);
+      if (x.ease != null) { if (typeof x.ease !== "string" || !/^[\w.()-]{1,40}$/.test(x.ease)) throw err("Bad preset ease.", 400); o.ease = x.ease; }
+      for (const k of Object.keys(x)) if (!["id", "dur", "amount", "beats", "ease"].includes(k)) throw err("Bad preset hint: " + k, 400);
+      out[slot] = o;
+    }
+    return out;
+  }
   function overridesValue(v) {
     if (!v || typeof v !== "object" || Array.isArray(v)) throw err("Bad overrides.", 400);
     const out = { text: {}, styles: {}, tokens: {}, timing: {}, duration: {}, audio: {} };
@@ -330,18 +347,32 @@
             else if (ak === "fadeIn" || ak === "fadeOut") a[ak] = num(av, "fade", 0, 3600);
             else if (ak === "offset") a.offset = num(av, "offset", -3600, 3600);
             else if (ak === "muted") { if (typeof av !== "boolean") throw err("Bad mute.", 400); a.muted = av; }
+            else if (ak === "clips") {                                       // [{ at, from, dur, fadeIn, fadeOut, curve }]: moved or trimmed clips (seconds)
+              if (!Array.isArray(av) || !av.length || av.length > 64) throw err("Bad clips.", 400);
+              a.clips = av.map((c) => {
+                if (!c || typeof c !== "object" || Array.isArray(c)) throw err("Bad clip.", 400);
+                const o = { at: num(c.at, "clip start", 0, 3600), from: num(c.from ?? 0, "clip in-point", 0, 3600), dur: num(c.dur, "clip length", 0.01, 3600) };
+                for (const [ck, cv] of Object.entries(c)) {
+                  if (ck === "fadeIn" || ck === "fadeOut") o[ck] = num(cv, "fade", 0, 3600);
+                  else if (ck === "curve") { if (!["linear", "equal", "log"].includes(cv)) throw err("Bad fade curve.", 400); o.curve = cv; }
+                  else if (!(ck in o)) throw err("Bad clip edit: " + ck, 400);
+                }
+                return o;
+              });
+            }
             else throw err("Bad audio edit: " + ak, 400);
           }
           out.audio[key] = a;
         }
-        else if (k === "styles") { if (!val || typeof val !== "object" || Array.isArray(val)) throw err("Bad style.", 400); out.styles[key] = {}; for (const [sk, sv] of Object.entries(val)) out.styles[key][str(sk, 60, "style")] = str(sv, 200, "style value"); }
+        else if (k === "styles") { if (!val || typeof val !== "object" || Array.isArray(val)) throw err("Bad style.", 400); out.styles[key] = {}; for (const [sk, sv] of Object.entries(val)) { out.styles[key][str(sk, 60, "style")] = str(sv, 200, "style value"); if (sk === "mixBlendMode" && !BLENDS.includes(sv)) throw err("Bad blend mode.", 400); } }
         else out[k][key] = str(val, 4000, k, { empty: true });
       }
     }
     if (JSON.stringify(out).length > 200_000) throw err("Overrides too large.", 413);
     // layout and timeline edits, per format: { <format>: { "scene:id": … } }; hidden is a list per format
-    const NUMS = { transform: { x: [-1e5, 1e5], y: [-1e5, 1e5], scale: [0.001, 1000], scaleX: [0.001, 1000], scaleY: [0.001, 1000], rotate: [-3600, 3600] },
+    const NUMS = { transform: { x: [-1e5, 1e5], y: [-1e5, 1e5], scale: [0.001, 1000], scaleX: [0.001, 1000], scaleY: [0.001, 1000], rotate: [-3600, 3600], rotateX: [-3600, 3600], rotateY: [-3600, 3600] },
                    box: { width: [1, 1e5], fontScale: [0.01, 100] }, trim: { in: [0, 3600], out: [0, 3600], fade: [0, 10] }, scenes: { duration: [0.1, 3600] } };
+    const OBJ_T = { x: [-1e5, 1e5], y: [-1e5, 1e5], z: [-1e5, 1e5], rx: [-1000, 1000], ry: [-1000, 1000], rz: [-1000, 1000], sx: [0.001, 1000], sy: [0.001, 1000], sz: [0.001, 1000] };   // a three.js object ("scene:@id"): scene units, radians
     for (const k of ["transform", "box", "hidden", "trim", "scenes"]) {
       const b = v[k]; if (b == null) continue;
       if (typeof b !== "object" || Array.isArray(b)) throw err("Bad overrides." + k, 400);
@@ -358,7 +389,7 @@
             if (k === "scenes" && p === "removed") { if (typeof x !== "boolean") throw err("Bad scene edit.", 400); one.removed = x; continue; }
             if (k === "scenes" && p === "holdExit") { if (typeof x !== "boolean") throw err("Bad scene edit.", 400); one.holdExit = x; continue; }
             if (k === "scenes" && p === "keepExit") { if (typeof x !== "boolean") throw err("Bad scene edit.", 400); one.keepExit = x; continue; }
-            const r = NUMS[k][p]; if (!r) throw err(`Bad ${k} edit: ${p}`, 400); one[p] = num(x, k + " " + p, r[0], r[1]);
+            const r = (k === "transform" && /:@/.test(key) ? OBJ_T : NUMS[k])[p]; if (!r) throw err(`Bad ${k} edit: ${p}`, 400); one[p] = num(x, k + " " + p, r[0], r[1]);
           }
           m[key] = one;
         }
@@ -368,11 +399,17 @@
     }
     if (v.keyframes != null) {                                           // keyframes: { <format>: { "scene:id": { prop: [{ t, v, ease }] } } }
       const b = v.keyframes; if (typeof b !== "object" || Array.isArray(b)) throw err("Bad overrides.keyframes", 400);
-      const PROPS = ["position", "scale", "rotation", "opacity", "color", "backgroundColor", "blur"], fo = {};
+      const PROPS = ["position", "scale", "rotation", "opacity", "color", "backgroundColor", "blur", "bright", "contrast", "sat", "hue", "grey",
+        "anchor", "tiltX", "tiltY", "depth", "persp", "skew"], OBJ_P = ["pos3", "rot3", "scale3", "fov"], fo = {};   // OBJ_P: "scene:@id" keys (three.js objects)
+      const HI = { rotation: 36000, opacity: 1, blur: 1000, bright: 3, contrast: 3, sat: 3, hue: 3600, grey: 1 };
+      const XY = { position: [-1e5, 1e5], anchor: [-500, 600], skew: [-89, 89] };                    // [x, y] values; scale may be [sx, sy] too
+      const R = { tiltX: [-3600, 3600], tiltY: [-3600, 3600], depth: [-20000, 20000], persp: [0, 100000] };
       const val1 = (p, x) => {
-        if (p === "position") { if (!Array.isArray(x) || x.length !== 2) throw err("Bad position keyframe.", 400); return x.map((n) => num(n, "position", -1e5, 1e5)); }
+        if (OBJ_P.includes(p)) { if (p === "fov") return num(x, "field of view", 1, 179); if (!Array.isArray(x) || x.length !== 3) throw err("Bad 3D keyframe.", 400); return x.map((n) => num(n, p, p === "scale3" ? 0 : -1e5, 1e5)); }
+        if (XY[p] || (p === "scale" && Array.isArray(x))) { if (!Array.isArray(x) || x.length !== 2) throw err("Bad " + p + " keyframe.", 400); const r = XY[p] || [0, 1000]; return x.map((n) => num(n, p, r[0], r[1])); }
+        if (R[p]) return num(x, p, R[p][0], R[p][1]);
         if (p === "color" || p === "backgroundColor") { if (typeof x !== "string" || !/^#[0-9a-fA-F]{3,8}$/.test(x)) throw err("Bad colour keyframe.", 400); return x; }
-        return num(x, p, p === "rotation" ? -36000 : p === "scale" ? 0 : 0, p === "rotation" ? 36000 : p === "opacity" ? 1 : p === "blur" ? 1000 : 1000);
+        return num(x, p, p === "rotation" || p === "hue" ? -HI[p] : 0, HI[p] || 1000);
       };
       const ease1 = (e) => {
         if (e === undefined) return undefined;
@@ -386,7 +423,8 @@
           str(key, 200, "keyframes key"); if (!e || typeof e !== "object" || Array.isArray(e)) throw err("Bad keyframes edit.", 400);
           const one = {};
           for (const [p, keys] of Object.entries(e)) {
-            if (!PROPS.includes(p) || !Array.isArray(keys) || keys.length > 200) throw err("Bad keyframes edit: " + p, 400);
+            if (p === "_preset") { one._preset = presetHint(keys); continue; }   // the studio's preset hint (chip): a fixed shape
+            if (!(/:@/.test(key) ? OBJ_P : PROPS).includes(p) || !Array.isArray(keys) || keys.length > 200) throw err("Bad keyframes edit: " + p, 400);
             const l = keys.map((k) => { if (!k || typeof k !== "object") throw err("Bad keyframe.", 400); const o = { t: num(k.t, "keyframe time", 0, 3600), v: val1(p, k.v) }, ez = ease1(k.ease); if (ez !== undefined) o.ease = ez; return o; });
             if (l.length) one[p] = l;
           }
@@ -395,6 +433,9 @@
         if (Object.keys(m).length) fo[fmt] = m;
       }
       if (Object.keys(fo).length) out.keyframes = fo;
+    }
+    if (v.inserts != null) {                                             // inserted layers: { <format>: { "scene:ins-<n>": { kind, src, text, … } } }, files inside the project only
+      try { const ins = M().cleanInserts(v.inserts); if (Object.keys(ins).length) out.inserts = ins; } catch (e) { throw err(e.message, 400); }
     }
     for (const k of ["duration", "audio"]) if (!Object.keys(out[k]).length) delete out[k];          // newer buckets: only when used
     return out;
@@ -587,11 +628,14 @@
     },
     "comment.add": async (v) => {
       await flush("comment");                                               // Claude sees the comment and the edits together
+      if (v.kind === "marker") { const mk = { id: rid(), ...M().markerOf({ t: num(v.t, "time", 0, 1e5), format: str(v.format, 60, "format"), label: v.label == null ? "" : str(v.label, 80, "label", { empty: true }), color: v.color }), author: G.login || "you", created: new Date().toISOString() };
+        return writeData("comments", (list) => ({ value: [...list, mk], result: mk }), `Scrubline: marker at ${mk.t.toFixed(2)}s`); }   // a marker on the ruler (no number, never a review comment)
       const target = v.target == null ? null : str(v.target, 200, "target");
       const sound = !!target && target.startsWith("audio:");               // a comment on a sound has no point in the frame
       const c = { id: rid(), t: num(v.t, "time", 0, 1e5), format: str(v.format, 60, "format"), scene: v.scene == null ? null : str(v.scene, 120, "scene"),
                   x: sound && v.x == null ? null : num(v.x, "x"), y: sound && v.y == null ? null : num(v.y, "y"), target, text: str(v.text, 4000, "comment"),
                   author: G.login || "you", status: "open", created: new Date().toISOString(), replies: [] };
+      if (v.request != null) { const r = M().cleanRequest(v.request); if (!r) throw err("Bad request to Claude.", 400); c.request = r; }   // a typed request (new scene, captions, …)
       return writeData("comments", (list) => { const n = { ...c, n: M().nextN(list) }; return { value: [...list, n], result: n }; }, `Scrubline: comment at ${c.t.toFixed(2)}s`);
     },
     "comment.update": async (v) => {
@@ -599,6 +643,12 @@
       const id = str(v.id, 40, "id"); if (!/^[\w-]+$/.test(id)) throw err("Bad id.", 400);
       if (v.status != null && !M().STATUSES.includes(v.status)) throw err("Bad status.", 400);
       const reply = v.reply == null ? null : str(v.reply, 4000, "reply");
+      if (v.marker || v.remove) return writeData("comments", (list) => {                // a marker: moved, renamed, recoloured or removed (markers only)
+        const c = list.find((x) => x && x.id === id); if (!c || c.kind !== "marker") throw err("No such marker (it may have been removed).", 404);
+        if (v.remove) return { value: list.filter((x) => x !== c), result: c };
+        const w = v.marker || {}; Object.assign(c, M().markerOf({ ...c, ...(w.t != null ? { t: num(w.t, "time", 0, 1e5) } : {}), ...(w.label != null ? { label: str(w.label, 80, "label", { empty: true }) } : {}), ...(w.color != null ? { color: w.color } : {}) }));
+        return { value: list, result: c };
+      }, `Scrubline: ${v.remove ? "remove" : "change"} marker ${id}`);
       return writeData("comments", (list) => {
         const c = list.find((x) => x && x.id === id);
         if (!c) throw err("No such comment (it may have been removed).", 404);

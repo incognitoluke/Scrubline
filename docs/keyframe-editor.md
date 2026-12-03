@@ -183,8 +183,8 @@ A new per-format key, alongside `transform`, `box`, `hidden`, `trim`, `scenes`:
 ```
 
 - `t` is seconds in **scene time** (from the scene's start), like `trim`. When the layer is moved or stretched in the
-  studio (Start, Length, dragging its bar), its keys are rewritten to follow it (`kfFollow`); a `timing` or `duration`
-  set elsewhere (for example by Claude through MCP) doesn't move them.
+  studio (Start, Length, dragging its bar), its keys are rewritten to follow it (`kfFollow`); so is a `timing` or `duration`
+  set by Claude through MCP (`scrubline_set_override`, [studio-editor/01](studio-editor/01-edit-model.md)).
 - `v` is the value in the property's display unit's base form: opacity 0–1, scale as a factor, rotation degrees,
   position `[x, y]` px offsets (the same space GSAP's `x`/`y` use), colours `#RRGGBB`/`#RRGGBBAA`.
 - `ease` describes the segment from this key to the next: a name (`linear`, `hold`, or any GSAP core ease such as
@@ -300,7 +300,8 @@ handles on bezier segments), clip keyframes on the main timeline's selected bar,
 bake, broker validation, merge driver, MCP), undo, Apply to all formats (all but position), stale-edit cleanup.
 
 Differs from the spec above:
-- **The Timing group is gone** (as §2 asks): its Start and Length are one row, **Time (s)** (start, length), at the top
+- (Superseded by [studio-editor/01](studio-editor/01-edit-model.md): the inspector's **Time** section, above Effect
+  Controls, holds Start, In / Out, Speed and Fade out at Out.) **The Timing group is gone** (as §2 asks): its Start and Length are one row, **Time (s)** (start, length), at the top
   of Effect Controls, as a clip's span heads Premiere's panel. The On screen In/Out fields are gone: the ends of the
   layer's bar set `trim`, and keyframes do the rest. A `trim` already saved still plays, is shaded on the bar and is
   named under Time with its own Reset (and the 0.2 s fade-out option when the layer has no exit). An item that has no
@@ -312,5 +313,5 @@ Differs from the spec above:
 - New keys take the interpolation of the key before them (Linear when there's none), as Premiere's do.
 - Colour rows show for text (and Fill for elements with a background) or when already animated.
 
-Not built yet: Anchor point and Crop rows, non-uniform scale, the Speed graph, Alt-drag to duplicate, copy/paste of keys,
+Not built yet (Anchor point, non-uniform scale and 3D came with [`studio-editor/03`](studio-editor/03-keyframes-and-3d.md)): Crop rows, the Speed graph, Alt-drag to duplicate, copy/paste of keys,
 marquee selection, the narrow-window dock in the timeline area, and comments pinned to a keyframe.

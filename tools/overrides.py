@@ -4,16 +4,21 @@ overrides.json:
   { "text":   { "<element id>": "new text" },            the element's leading text (and <br>s) is replaced; a newline is a <br>
     "styles": { "<element id>": { "color": "#hex", "fontFamily": "\"Instrument Serif\"", "fontSize": "96px", "fontWeight": "700",
                                   "fontStyle": "italic", "letterSpacing": "2px", "lineHeight": "110px", "textAlign": "center",
-                                  "textTransform": "uppercase" } },   inline, !important
+                                  "textTransform": "uppercase", "mixBlendMode": "multiply" } },   inline, !important
     "tokens": { "--brand-accent": "#hex" },             CSS custom properties for the whole film
     "timing": { "<scene>:<element id>": 0.326 },        shift every tween of that layer by N seconds
     "duration": { "<scene>:<element id>": 0.55 },       the layer's new length: its tweens keep their order and scale to fit
     "audio":  { "assets/audio/music.mp3": { "gainDb": -3, "fadeIn": 0, "fadeOut": 0.6, "muted": false, "offset": 0 },
-                "<scene>:<audio id>": { ... } },         level, fades, mute and start of the music (by path) or a scene's audio
+                "<scene>:<audio id>": { ... } },         level, fades, mute and start of the music (by path) or a scene's audio;
+                                                          "clips": [{ "at": 0, "from": 4, "dur": 6.2, "fadeIn": 0.5, "fadeOut": 0.8 }]
+                                                          replaces offset and fades: one <audio> per clip (the first keeps the id,
+                                                          the others are <id>--c2, ...), at in film s (music) or scene s, from = the
+                                                          file's in-point (data-media-start)
     Per format (format id first; a layout edit in 16:9 never moves anything in 9:16):
     "transform": { "landscape": { "<scene>:<element id>": { "x": 0, "y": -48, "scale": 0.85, "rotate": 0 } } },
-                                                          move (video px), scale (or scaleX/scaleY) and rotate (degrees) about the
-                                                          element's centre, for its whole life in the scene, on a wrapper around it
+                                                          move (video px), scale (or scaleX/scaleY), rotate and tilt (rotateX /
+                                                          rotateY, degrees) about the element's centre, for its whole life in the
+                                                          scene, on a wrapper around it
     "hidden":    { "landscape": ["<scene>:<element id>"] },   hidden for the whole scene (layout kept), its sound muted
     "box":       { "landscape": { "<scene>:<element id>": { "width": 1180, "fontScale": 1.15 } } },
                                                           a text box: width (video px; the text rewraps) and type size (× its own)
@@ -21,21 +26,38 @@ overrides.json:
                                                           on-screen time: the entrance starts at in, the exit ends at out (scene s);
                                                           with no exit, hidden from out (fade: optional seconds)
     "keyframes": { "landscape": { "<scene>:<element id>": { "opacity": [{ "t": 0.0, "v": 0, "ease": "linear" }, { "t": 0.4, "v": 1 }] } } },
-                                                          keyframes (Effect Controls), per property: position [x, y] px, scale,
-                                                          rotation (deg), opacity (0-1), color / backgroundColor (#hex), blur (px);
+                                                          keyframes (Effect Controls), per property: position [x, y] px, scale
+                                                          (or [sx, sy]), rotation (deg), opacity (0-1), color / backgroundColor
+                                                          (#hex), blur (px), anchor [x, y] % (transformOrigin), tiltX / tiltY
+                                                          (rotationX / rotationY, deg), depth (z, px), persp
+                                                          (transformPerspective, px; 0 = none), skew [x, y] deg,
+                                                          bright / contrast / sat (factor, 1 = 100 %), hue (deg), grey (0-1): the
+                                                          adjustments compose into one CSS filter (blur, brightness, contrast,
+                                                          saturate, hue-rotate, grayscale) with the element's own;
                                                           t in scene seconds; ease to the next key: linear, hold, a GSAP ease
                                                           name or [x1, y1, x2, y2]. They replace the scene's own animation of
-                                                          that property; its other properties keep playing
+                                                          that property; its other properties keep playing. "_preset" (the
+                                                          studio's animation preset hint: { "in" | "out" | "loop": { "id", "dur" } })
+                                                          is ignored here and by the runtime.
+                                                          A three.js object the scene lists in window.__scrublineObjects is
+                                                          keyed "<scene>:@<id>": keyframes pos3 / rot3 (radians) / scale3
+                                                          [x, y, z] and fov (cameras); transform { x, y, z, rx, ry, rz, sx,
+                                                          sy, sz } added to (scale: times) its own motion. The runtime sets
+                                                          them on the object and calls the registry's render()
     "scenes":    { "landscape": { "<scene>": { "duration": 5.6, "holdExit": true }, "<scene>": { "removed": true } } } }
                                                           scene lengths and deleted scenes, rippled on the root page; holdExit keeps
                                                           the scene's exit animation at its new end
+    "inserts":   { "landscape": { "<scene>:ins-3": { "kind": "image", "src": "assets/img/badge.png", "at": 1.2, "dur": 3,
+                                                     "box": { "x": 1320, "y": 140, "w": 360, "h": 360 }, "z": "top" } } }
+                                                          layers added in the studio (image, video, text, shape), from the project's
+                                                          own files; written into the baked scene before its scripts run
 
 The generators call apply() on every file they write. Elements are matched by id, which the generators keep stable.
 """
 import json, os, re
 
 BUCKETS = ("text", "styles", "tokens", "timing", "duration", "audio")
-FORMAT_BUCKETS = ("transform", "box", "hidden", "trim", "scenes", "keyframes")
+FORMAT_BUCKETS = ("transform", "box", "hidden", "trim", "scenes", "keyframes", "inserts")
 
 def load(project_root):
     try:
@@ -94,33 +116,52 @@ RETIME_JS = ("<script>(function(){if(window.__scrublineLive)return;var D=%s,L=%s
              "Object.defineProperty(T,K,{configurable:true,enumerable:true,get:function(){return v},set:function(tl){if(tl&&tl.getChildren)sh(tl);v=tl;}});})();</script>\n  ")
 
 def _audio(html, key_of, ov):
-    """Level, fades, mute and offset for <audio> elements: data-volume, data-fade-in, data-fade-out, data-start."""
+    """Level, fades, mute and offset for <audio> elements: data-volume, data-fade-in, data-fade-out, data-start; with clips,
+    one element per clip (data-start, data-media-start, data-duration and fades per clip)."""
+    def attr(t, name, val):
+        if re.search(r'\b%s="[^"]*"' % name, t):
+            return re.sub(r'\b%s="[^"]*"' % name, '%s="%s"' % (name, val), t, count=1)
+        return t[:-1] + ' %s="%s">' % (name, val)
+    n3 = lambda v: ("%.3f" % float(v)).rstrip("0").rstrip(".") or "0"
     def fix(m):
-        tag = m.group(0)
+        tag, close = m.group(1), m.group(2)
         key = key_of(tag)
         a = ov.get("audio", {}).get(key) if key else None
         if not a:
-            return tag
-        def attr(t, name, val):
-            if re.search(r'\b%s="[^"]*"' % name, t):
-                return re.sub(r'\b%s="[^"]*"' % name, '%s="%s"' % (name, val), t, count=1)
-            return t[:-1] + ' %s="%s">' % (name, val)
+            return m.group(0)
+        clips = [c for c in a.get("clips") or [] if isinstance(c, dict)] if isinstance(a.get("clips"), list) else []
+        if clips:
+            out = []
+            for i, c in enumerate(clips):
+                t = level(tag, a)
+                if i:
+                    eid = re.search(r'\bid="([^"]+)"', t)
+                    if eid:
+                        t = attr(t, "id", "%s--c%d" % (eid.group(1), i + 1))
+                for k, name in (("at", "data-start"), ("from", "data-media-start"), ("dur", "data-duration"), ("fadeIn", "data-fade-in"), ("fadeOut", "data-fade-out")):
+                    t = attr(t, name, n3(max(0.0, float(c.get(k) or 0))))
+                out.append(t + (close or "</audio>"))
+            return "\n      ".join(out)
+        tag = level(tag, a)
+        for k, name in (("fadeIn", "data-fade-in"), ("fadeOut", "data-fade-out")):
+            if a.get(k) is not None:
+                tag = attr(tag, name, n3(a[k]))
+        if a.get("offset"):
+            st = re.search(r'\bdata-start="([\d.]+)"', tag)
+            tag = attr(tag, "data-start", n3(float(st.group(1) if st else 0) + float(a["offset"])))
+        return tag + (close or "")
+    def level(tag, a):
         vol = re.search(r'\bdata-volume="([\d.]+)"', tag)
         base = float(vol.group(1)) if vol else 1.0
         level = 0.0 if a.get("muted") else base * (10 ** (float(a.get("gainDb") or 0) / 20))
         if a.get("muted") or a.get("gainDb"):
-            tag = attr(tag, "data-volume", ("%.4f" % level).rstrip("0").rstrip("."))
-        for k, name in (("fadeIn", "data-fade-in"), ("fadeOut", "data-fade-out")):
-            if a.get(k) is not None:
-                tag = attr(tag, name, ("%.3f" % float(a[k])).rstrip("0").rstrip(".") or "0")
-        if a.get("offset"):
-            st = re.search(r'\bdata-start="([\d.]+)"', tag)
-            tag = attr(tag, "data-start", ("%.3f" % (float(st.group(1) if st else 0) + float(a["offset"]))).rstrip("0").rstrip("."))
+            tag = attr(tag, "data-volume", ("%.4f" % level).rstrip("0").rstrip(".") or "0")
         return tag
-    return re.sub(r'<audio\b[^>]*>', fix, html)
+    return re.sub(r'(<audio\b[^>]*>)(\s*</audio\s*>)?', fix, html)
 
 STYLE_CSS = {"color": "color", "fontFamily": "font-family", "fontSize": "font-size", "fontWeight": "font-weight", "fontStyle": "font-style",
-             "letterSpacing": "letter-spacing", "lineHeight": "line-height", "textAlign": "text-align", "textTransform": "text-transform"}
+             "letterSpacing": "letter-spacing", "lineHeight": "line-height", "textAlign": "text-align", "textTransform": "text-transform",
+             "mixBlendMode": "mix-blend-mode"}
 
 def _css_val(v):
     """A style value safe to put in a style attribute: no declaration breaks, no markup, no url()."""
@@ -128,6 +169,76 @@ def _css_val(v):
     if not v or len(v) > 200 or re.search(r'[;{}<>\\]|url\(|expression', v, re.I):
         return None
     return v.replace('"', "&quot;")
+
+INSERT_CSS = dict(STYLE_CSS, backgroundColor="background-color", borderRadius="border-radius", objectFit="object-fit", opacity="opacity")
+_VOID = ("img", "br", "hr", "input", "meta", "link", "source", "wbr", "area", "col", "embed", "param", "track")
+
+def _safe_src(s):
+    """A project file's path, relative to the project's root and inside it (src/merge-core.js safeSrc)."""
+    return (isinstance(s, str) and 0 < len(s) <= 300 and not re.match(r'^[a-zA-Z][\w+.-]*:|^/', s) and not re.search(r'[\\\x00-\x1f"<>]', s)
+            and all(p and p not in (".", "..") and not p.startswith(".") for p in s.split("/")))
+
+def insert_html(iid, v):
+    """An insert's markup, as the studio builds it (public/app.js insertEl): a Hyperframes timed clip, positioned in video px."""
+    kind = v.get("kind") if isinstance(v, dict) else None
+    if kind not in ("image", "video", "text", "shape") or not re.match(r'^ins-\d+(-[a-z0-9]+)?$', iid):
+        return None
+    if kind in ("image", "video") and not _safe_src(v.get("src")):
+        return None
+    b = v.get("box") if isinstance(v.get("box"), dict) else {}
+    st = v.get("style") if isinstance(v.get("style"), dict) else {}
+    css = ["position: absolute"]
+    for k, prop in (("x", "left"), ("y", "top"), ("w", "width"), ("h", "height")):
+        n = _number(b.get(k))
+        if n is not None:
+            css.append("%s: %spx" % (prop, _num(n)))
+    if kind == "text":
+        css.append("white-space: pre-wrap")
+    for k, prop in INSERT_CSS.items():
+        val = _css_val(st.get(k) or "")
+        if val:
+            css.append("%s: %s" % (prop, val))
+    at, dur = _number(v.get("at")), _number(v.get("dur"))
+    attrs = ' id="%s" class="clip" data-scrubline-insert="%s" data-start="%s"%s style="%s"' % (
+        iid, kind, _num(max(0.0, at or 0.0)), ' data-duration="%s"' % _num(dur) if dur and dur > 0 else "", "; ".join(css))
+    if kind == "image":
+        return '<img%s src="%s" alt="">' % (attrs, v["src"])
+    if kind == "video":
+        return '<video%s src="%s" muted playsinline></video>' % (attrs, v["src"])
+    return '<div%s>%s</div>' % (attrs, _esc(str(v.get("text") or "")) if kind == "text" else "")
+
+def _end_of(html, m):
+    """Where the element opened by match m ends (after its closing tag; a void element ends with its opening tag)."""
+    tag = m.group(1).lower()
+    if tag in _VOID or m.group(0).endswith("/>"):
+        return m.end()
+    depth = 1
+    for t in re.finditer(r'<(/?)%s\b[^>]*>' % re.escape(tag), html[m.end():], re.I):
+        depth += -1 if t.group(1) else 1
+        if depth == 0:
+            return m.end() + t.end()
+    return None
+
+def _inserts(html, cid, items):
+    """Write a scene's inserts into its markup, inside the composition root, before any script runs: z "top" (the root's
+    last child, the default), "bottom" (its first) or {"above": id} (right after that element)."""
+    root_re = r'<([a-zA-Z][\w-]*)\b[^>]*\bdata-composition-id="%s"[^>]*>' % re.escape(cid)
+    order = lambda kv: int(re.match(r'ins-(\d+)', kv[0]).group(1))
+    for iid, v in sorted(((k, v) for k, v in items.items() if re.match(r'ins-\d+', k)), key=order):
+        el, root = insert_html(iid, v), re.search(root_re, html)
+        if not el or not root:
+            continue
+        z, at = v.get("z") or "top", None
+        if isinstance(z, dict) and isinstance(z.get("above"), str):
+            ref = re.search(r'<([a-zA-Z][\w-]*)\b[^>]*\bid="%s"[^>]*>' % re.escape(z["above"]), html)
+            at = _end_of(html, ref) if ref and ref.start() > root.start() else None
+        if at is None and z == "bottom":
+            at = root.end()
+        if at is None:
+            end = _end_of(html, root)
+            at = end - len("</%s>" % root.group(1)) if end else root.end()
+        html = html[:at] + "\n    " + el + html[at:]
+    return html
 
 def _num(v):
     return ("%.3f" % v).rstrip("0").rstrip(".") or "0"
@@ -230,12 +341,15 @@ def _scenes(html, E, read=None):
     out.append(html[last:])
     html = "".join(out)
     html = re.sub(_TAG, lambda m2: _set_attr(m2.group(0), "data-duration", _num(t)) if _attrs(m2.group(0)).get("data-composition-id") == "main" else m2.group(0), html)
-    def music(mm):                                         # the root's music: cut at the film's end; its fade-out follows the cut
-        tag = mm.group(0); d = re.search(r'\bdata-duration="([\d.]+)"', tag)
-        if d and float(d.group(1)) > t:
-            tag = tag.replace(d.group(0), 'data-duration="%s"' % _num(t))
-        return tag
-    return re.sub(r'<audio\b[^>]*>', music, html)
+    def music(mm):                                         # the root's music: cut at the film's end (with clips: the last one); its fade-out follows the cut
+        tag = mm.group(1); d = re.search(r'\bdata-duration="([\d.]+)"', tag); s = re.search(r'\bdata-start="([\d.]+)"', tag)
+        at = float(s.group(1)) if s else 0.0
+        if at >= t - eps and re.search(r'\bid="[^"]*--c\d+"', tag):   # a later clip that starts after the end: gone
+            return ""
+        if d and at + float(d.group(1)) > t:
+            tag = tag.replace(d.group(0), 'data-duration="%s"' % _num(max(0.0, t - at)))
+        return tag + (mm.group(2) or "")
+    return re.sub(r'(<audio\b[^>]*>)(\s*</audio\s*>)?', music, html)
 
 def _esc(s):
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -243,6 +357,12 @@ def _esc(s):
 def apply(html, ov, is_index=False, fmt=None, base_dir=None):
     """Apply overrides to one composition file. fmt: its format id (format_of()); default: from its size. base_dir: the
     file's folder, so a scene mount without an id can be read from its file (as the studio does)."""
+    sc0 = None if is_index else re.search(r'data-composition-id="([\w-]+)"', html)
+    if sc0:                                    # inserts first: the text and style edits below, and the scene's scripts, see them
+        pre = sc0.group(1) + ":"
+        items = {k[len(pre):]: v for k, v in _for(ov, "inserts", fmt or _fmt_from_html(html)).items() if k.startswith(pre) and isinstance(v, dict)}
+        if items:
+            html = _inserts(html, sc0.group(1), items)
     for eid, txt in ov["text"].items():
         # <tag ... id="eid" ...>TEXT<br>MORE  -> replace the leading text (and <br>s) after the opening tag
         new = "<br>".join(_esc(line) for line in str(txt).split("\n"))

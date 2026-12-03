@@ -385,6 +385,18 @@
 .sl-fade--in { background:linear-gradient(to bottom right, var(--sl-surface-1) 50%, transparent 50%); }
 .sl-fade--out { background:linear-gradient(to bottom left, var(--sl-surface-1) 50%, transparent 50%); }
 .sl-gain { position:absolute; left:0; right:0; height:0; border-top:1px dashed var(--sl-text-secondary); }
+.sl-wave.is-edit { cursor:grab; }
+.sl-gain.is-edit::before { content:""; position:absolute; left:0; right:0; top:-4px; height:8px; cursor:ns-resize; }
+.scrubline-ah { position:absolute; top:0; bottom:0; width:6px; cursor:ew-resize; z-index:1; }
+.scrubline-ah--l { left:0; } .scrubline-ah--r { right:0; }
+.sl-wave.is-sel .scrubline-ah, .sl-wave.is-edit:hover .scrubline-ah { background:rgba(127,127,127,.35); }
+.scrubline-afh { position:absolute; top:3px; width:8px; height:8px; border-radius:2px; background:var(--sl-surface-1); border:1.5px solid var(--sl-layer-audio); cursor:ew-resize; z-index:2; }
+.scrubline-meter { display:flex; flex-direction:column; justify-content:center; gap:2px; width:40px; height:16px; padding:0; border:0; background:none; cursor:pointer; }
+.scrubline-meter > i { display:block; height:3px; width:0; border-radius:1px; background:linear-gradient(to right, #30a46c 70%, #e6b800 85%, #e5484d); background-size:40px 100%; }
+.scrubline-meter.is-clip { box-shadow:inset -3px 0 0 #e5484d; }
+.sl-tl__lbl.is-audio { position:relative; }
+.scrubline-lmeter { position:absolute; left:0; bottom:0; right:0; height:2px; pointer-events:none; }
+.scrubline-lmeter > i { display:block; height:100%; width:0; background:var(--sl-layer-audio); }
 .sl-ms { display:inline-grid; place-items:center; width:20px; height:20px; border:1px solid var(--sl-line-strong); border-radius:var(--sl-radius-2); background:transparent; color:var(--sl-text-secondary); font:600 10px/1 var(--sl-font-mono); padding:0; cursor:pointer; flex:none; }
 .sl-ms[aria-pressed="true"] { background:var(--sl-text-primary); border-color:var(--sl-text-primary); color:var(--sl-text-inverse); }
 .sl-range { -webkit-appearance:none; appearance:none; height:4px; border-radius:2px; background:var(--sl-surface-3); accent-color:var(--sl-select); }
@@ -942,16 +954,34 @@ body.frame-mode .scrubline-canvas, .sl-studio.is-full .scrubline-canvas { displa
 .cv-box.is-also { outline: 1.5px dashed var(--sl-select); }
 .scrubline-frame { touch-action: none; }
 
-/* ── The eye on a layer: hide it in this studio only ── */
+/* ── Layer switches (docs/studio-editor/02 §2.5): eye = in the film (saved), solo, lock, and hidden in this studio only (H) ── */
 .scrubline-lrow { position: relative; }
-.scrubline-eye { position: absolute; left: 6px; top: 50%; transform: translateY(-50%); z-index: 1; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px;
-  padding: 0; border: 0; border-radius: var(--sl-radius-2); background: none; color: var(--sl-text-tertiary); cursor: pointer; opacity: .55; }
-.scrubline-lrow:hover .scrubline-eye, .scrubline-eye:focus-visible { opacity: 1; }
-.scrubline-eye:hover { background: var(--sl-surface-3); color: var(--sl-text-primary); }
-.scrubline-lrow.is-peeked .scrubline-eye { opacity: 1; color: var(--sl-text-primary); }
-.scrubline-lrow.is-peeked .sl-tl__lbl > :not(code) { opacity: .45; }
-.sl-tl.is-lbl-off .scrubline-eye { display: none; }
+.scrubline-lsw { position: absolute; left: 4px; top: 50%; transform: translateY(-50%); z-index: 1; display: flex; gap: 1px; }
+.scrubline-sw { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--sl-radius-2); background: none;
+  color: var(--sl-text-tertiary); cursor: pointer; opacity: .55; font: 600 10px/1 var(--sl-font-mono); }
+.scrubline-lrow:hover .scrubline-sw, .scrubline-sw:focus-visible { opacity: 1; }
+.scrubline-sw:hover { background: var(--sl-surface-3); color: var(--sl-text-primary); }
+.scrubline-sw:disabled { cursor: default; background: none; }
+.scrubline-eye[aria-pressed="false"] { opacity: 1; color: var(--sl-status-unsaved); }
+.scrubline-solo[aria-pressed="true"] { opacity: 1; background: var(--sl-p-ochre-500); color: var(--sl-p-ink-975); }
+.scrubline-lock[aria-pressed="true"] { opacity: 1; color: var(--sl-text-primary); background: var(--sl-surface-3); }
+.scrubline-peek { opacity: .8; }
+.scrubline-lrow .sl-tl__lbl.is-sub { padding-left: 66px; }
+.scrubline-lrow.is-peeked .sl-tl__lbl.is-sub { padding-left: 85px; }
+.scrubline-lrow.is-peeked .sl-tl__lbl > :not(code), .scrubline-lrow.is-locked .sl-tl__lbl > * { opacity: .45; }
+.scrubline-lrow.is-locked .sl-tl__lbl { cursor: not-allowed; }
+.sl-tl.is-lbl-off .scrubline-lsw { display: none; }
+.sl-tl.is-lbl-off .scrubline-lrow .sl-tl__lbl.is-sub { padding-left: 7px; }
 .sl-tbar.is-peeked { opacity: .3; }
+/* the clip (docs/studio-editor/01-edit-model.md): badges for what's changed, a speed cursor on the right end with Alt, the Time section */
+.scrubline-cbadge { position: absolute; top: 50%; transform: translateY(-50%); display: inline-flex; gap: 4px; pointer-events: none; white-space: nowrap; z-index: 1; }
+.scrubline-cbadge > i { font: 500 10px/14px var(--sl-font-mono); font-style: normal; padding: 0 4px; border-radius: 2px; color: var(--sl-text-secondary); background: var(--sl-surface-2); box-shadow: inset 0 0 0 1px var(--sl-line-hair); pointer-events: auto; }
+.sl-tbar.is-grab .sl-rbar__h { cursor: col-resize; }
+.sl-studio.is-alt .sl-tbar.is-grab .sl-rbar__h--r { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cg fill='none' stroke='%23000' stroke-width='3'%3E%3Cpath d='M2 16h20M2 16l4-4M2 16l4 4M22 16l-4-4M22 16l-4 4'/%3E%3Ccircle cx='12' cy='6' r='4.5' fill='%23fff'/%3E%3C/g%3E%3Cg fill='none' stroke='%23fff' stroke-width='1.5'%3E%3Cpath d='M2 16h20M2 16l4-4M2 16l4 4M22 16l-4-4M22 16l-4 4'/%3E%3C/g%3E%3Cpath d='M12 3.5V6h2' fill='none' stroke='%23000' stroke-width='1.2'/%3E%3C/svg%3E") 12 16, ew-resize; }
+.scrubline-clen { flex: none; padding-left: 6px; }
+.scrubline-speeds { display: flex; width: fit-content; margin: 0 0 6px 80px; } .scrubline-speeds .sl-seg__opt { padding: 0 6px; font-size: 11px; }
+.scrubline-fadeout { display: flex; align-items: center; gap: 10px; margin: 2px 0 6px 80px; } .scrubline-fadeout .scrubline-num { max-width: 90px; }
+.scrubline-eh .scrubline-lmenu-b { margin-left: 4px; flex: none; }
 /* "Record a draft" (hosted): only the picture is on screen while the broker records this tab */
 .sl-studio.is-recording .scrubline-full, .sl-studio.is-recording #scrubline-canvas, .sl-studio.is-recording .sl-pin, .sl-studio.is-recording .scrubline-workstrip,
 .sl-studio.is-recording .scrubline-toasts { visibility: hidden !important; }
@@ -973,7 +1003,6 @@ body.frame-mode .scrubline-canvas, .sl-studio.is-full .scrubline-canvas { displa
    key, its colour the property; hollow-ish = the scene's own key, solid = edited, burgundy ring = selected. ── */
 .scrubline-ec { --ec-row: 28px; --ec-props: 268px; min-width: 0; }
 /* the clip's span (Start · Length) heads Effect Controls */
-.scrubline-ec__clip { padding: 0 0 10px; margin-bottom: 10px; border-bottom: 1px solid var(--sl-line-hair); }
 .scrubline-trimnote { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .scrubline-ec__sub { margin: 0 0 6px; font-size: 11px; overflow-wrap: anywhere; }
 .scrubline-ec__grid { display: grid; grid-template-columns: var(--ec-props) minmax(120px, 1fr); border: 1px solid var(--sl-line-hair); border-radius: var(--sl-radius-4); overflow: hidden; outline: none; }
@@ -999,6 +1028,8 @@ span.scrubline-ec__tw2 { cursor: default; }
 .scrubline-ec__val { width: 46px; height: 20px; box-sizing: border-box; border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--sl-text-primary);
   font: 500 12px/1 var(--sl-font-mono); text-align: right; padding: 0 3px; text-decoration: underline dotted var(--sl-text-tertiary); text-underline-offset: 3px; }
 .scrubline-ec__val:hover { border-color: var(--sl-line-hair); }
+.scrubline-ec__val.is-v3 { width: 38px; padding: 0 2px; font-size: 11px; }
+.scrubline-ec:has(.scrubline-ec__val.is-v3) { --ec-props: 324px; }                 /* three numbers a row (3D objects) */
 .scrubline-ec__val:focus { outline: none; border-color: var(--sl-focus-ring); background: var(--sl-surface-1); text-decoration: none; }
 .scrubline-ec__u { font: 400 11px/1 var(--sl-font-mono); color: var(--sl-text-tertiary); min-width: 10px; }
 .scrubline-ec__col { display: flex; align-items: center; gap: 4px; cursor: pointer; }
@@ -1047,17 +1078,20 @@ span.scrubline-ec__rs { cursor: default; }
 .scrubline-kf:active { cursor: grabbing; }
 .kf-position { --kfc: var(--sl-layer-3d); } .kf-scale { --kfc: var(--sl-layer-fx); } .kf-rotation { --kfc: var(--sl-p-ochre-300); }
 .sl-light .kf-rotation { --kfc: var(--sl-p-ochre-700); }
-.kf-opacity { --kfc: var(--sl-layer-text); } .kf-blur { --kfc: var(--sl-layer-media); } .kf-color, .kf-backgroundColor { --kfc: var(--sl-text-secondary); }
+.kf-pos3 { --kfc: var(--sl-layer-3d); } .kf-scale3 { --kfc: var(--sl-layer-fx); } .kf-rot3 { --kfc: var(--sl-p-ochre-300); } .sl-light .kf-rot3 { --kfc: var(--sl-p-ochre-700); } .kf-fov { --kfc: var(--sl-layer-text); }
+.kf-opacity { --kfc: var(--sl-layer-text); } .kf-blur, .kf-bright, .kf-contrast, .kf-sat, .kf-hue, .kf-grey { --kfc: var(--sl-layer-media); } .kf-color, .kf-backgroundColor { --kfc: var(--sl-text-secondary); }
 .kf-color .scrubline-kf > span, .kf-backgroundColor .scrubline-kf > span { outline: 1px solid var(--sl-line-strong); }
 .scrubline-ec__lane.kf-color .scrubline-kf > span, .scrubline-ec__lane.kf-backgroundColor .scrubline-kf > span { box-shadow: inset 0 0 0 1px var(--sl-line-strong); }
 
 /* the value graph */
 .scrubline-ec__curve { fill: none; stroke: var(--kfc, var(--sl-text-secondary)); stroke-width: 1.6; }
 .scrubline-ec__curve.is-y { stroke-dasharray: 4 3; }
+.scrubline-ec__curve.is-z { stroke-dasharray: 1 3; }
 .scrubline-ec__hl { stroke: var(--sl-text-primary); stroke-width: 1; opacity: .7; }
 .scrubline-ec__lane.is-graph[data-ec-graphlane="position"] { --kfc: var(--sl-layer-3d); } .scrubline-ec__lane.is-graph[data-ec-graphlane="scale"] { --kfc: var(--sl-layer-fx); }
 .scrubline-ec__lane.is-graph[data-ec-graphlane="rotation"] { --kfc: var(--sl-p-ochre-300); } .scrubline-ec__lane.is-graph[data-ec-graphlane="opacity"] { --kfc: var(--sl-layer-text); }
 .scrubline-ec__lane.is-graph[data-ec-graphlane="blur"] { --kfc: var(--sl-layer-media); }
+.scrubline-ec__lane.is-graph[data-ec-graphlane="pos3"] { --kfc: var(--sl-layer-3d); } .scrubline-ec__lane.is-graph[data-ec-graphlane="rot3"] { --kfc: var(--sl-p-ochre-300); } .scrubline-ec__lane.is-graph[data-ec-graphlane="scale3"] { --kfc: var(--sl-layer-fx); }
 .scrubline-ec__dot { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--kfc, var(--sl-text-secondary)); border: 1px solid var(--sl-surface-1); cursor: ns-resize; z-index: 3; }
 .scrubline-ec__hd { position: absolute; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; background: var(--sl-text-primary); cursor: move; z-index: 3; }
 .scrubline-ec__gy { position: absolute; right: 4px; top: 3px; font-size: 10px; color: var(--sl-text-tertiary); pointer-events: none; }
@@ -1092,3 +1126,105 @@ span.scrubline-ec__rs { cursor: default; }
 .scrubline-kfm.is-out { clip-path: path("M4.5 0 A4.5 4.5 0 0 1 4.5 9 L0 4.5Z"); }
 /* the inspector widens for Effect Controls: its group spans the panel */
 .sl-studio--kf .scrubline-grp[data-grp="kf"] > .scrubline-grp__b { padding: 6px 10px 12px; }
+
+/* ── Workspace (docs/studio-editor/02): timecode modes, loop range, speed, zoom slider, markers on the ruler ── */
+.i-loop{--i:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><path d='M4 11V9a3 3 0 0 1 3-3h12l-3-3M20 13v2a3 3 0 0 1-3 3H5l3 3'/></svg>")}
+.sl-transport button.sl-tc { padding: 4px 6px; border: 0; border-radius: var(--sl-radius-2); background: none; color: inherit; cursor: pointer; }
+.sl-transport button.sl-tc:hover { background: var(--sl-surface-2); }
+.scrubline-loopctl { display: flex; align-items: center; }
+.scrubline-loopctl #scrubline-loop-range:empty { display: none; }
+.scrubline-loopctl #scrubline-loop-range { font-size: 11px; }
+#scrubline-loop[aria-pressed="true"] { color: var(--sl-p-ochre-500); }
+.scrubline-rate { appearance: none; -webkit-appearance: none; padding: 0 8px; min-width: 48px; text-align: center; }
+.scrubline-rate.is-shuttle { color: var(--sl-p-ochre-500); }
+.scrubline-zoomctl { display: flex; align-items: center; gap: 2px; }
+.scrubline-zoomctl .sl-range { width: 96px; }
+.sl-ruler > .scrubline-loopstrip { position: absolute; left: 0; right: 0; top: 0; height: 6px; cursor: col-resize; }
+.sl-ruler > .scrubline-loopstrip:hover { background: color-mix(in srgb, var(--sl-p-ochre-500) 18%, transparent); }
+.sl-ruler > .scrubline-loopband { position: absolute; top: 0; height: 6px; background: color-mix(in srgb, var(--sl-text-tertiary) 45%, transparent); cursor: col-resize; }
+.sl-ruler > .scrubline-loopband.is-on { background: color-mix(in srgb, var(--sl-p-ochre-500) 70%, transparent); }
+.scrubline-marker { position: absolute; top: 14px; height: 14px; min-width: 9px; margin-left: -4.5px; padding: 0; border: 0; background: none; cursor: grab; z-index: 2; display: flex; align-items: flex-start; --mk: var(--sl-p-ochre-500); }
+.scrubline-marker::before { content: ""; width: 9px; height: 9px; flex: none; background: var(--mk); clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%); }
+.scrubline-marker::after { content: ""; position: absolute; left: 4px; top: 9px; width: 1px; height: 6px; background: var(--mk); }
+.scrubline-marker > span { margin-left: 3px; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 10px/9px var(--sl-font-ui); color: var(--sl-text-secondary); }
+.scrubline-marker:focus-visible { outline: 2px solid var(--sl-focus-ring); }
+.mk-yellow { --mk: var(--sl-p-ochre-500); } .mk-red { --mk: #D9534F; } .mk-orange { --mk: #E08A3C; } .mk-green { --mk: var(--sl-p-pine-400); } .mk-blue { --mk: #4F8FD9; } .mk-purple { --mk: #9B6BD3; }
+.scrubline-mkedit { position: absolute; z-index: 60; width: 240px; padding: 10px; display: grid; gap: 8px; background: var(--sl-surface-1); border: 1px solid var(--sl-line-strong); border-radius: var(--sl-radius-3, 6px); box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.scrubline-mkcols { display: flex; gap: 6px; }
+.scrubline-mkcol { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: var(--mk); cursor: pointer; }
+.scrubline-mkcol[aria-checked="true"] { box-shadow: 0 0 0 2px var(--sl-surface-1), 0 0 0 3.5px var(--sl-text-primary); }
+/* the transport keeps to one row as the deck narrows (it spans the picture only when the comments panel is open) */
+.sl-transport { container-type: inline-size; }
+@container (max-width: 1100px) { .scrubline-loopctl #scrubline-loop-range, .scrubline-beat { display: none; } .scrubline-zoomctl .sl-range { width: 64px; } .scrubline-vol .sl-range { width: 48px; } }
+@container (max-width: 860px) { .scrubline-vol .sl-range, .sl-transport .sl-tc span { display: none; } #scrubline-snap { font-size: 0; gap: 0; } }
+@container (max-width: 720px) { .scrubline-zoomctl .sl-range, #scrubline-prev, #scrubline-next { display: none; } }
+
+/* ── Animation presets (docs/studio-editor/06-effects-and-presets.md): the Presets tab, the Animate popover, the chip on a layer bar ── */
+
+.scrubline-presets { display: flex; flex-direction: column; gap: 14px; padding: 12px; }
+.scrubline-pshelf { display: flex; flex-direction: column; gap: 6px; }
+.scrubline-pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
+.scrubline-pcard { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 6px 4px; border: 1px solid var(--sl-line-hair); border-radius: var(--sl-radius-4); background: var(--sl-surface-1); color: var(--sl-text-secondary); font: 500 11px/1.2 var(--sl-font-ui); cursor: pointer; text-align: center; }
+.scrubline-pcard:hover, .scrubline-pcard:focus-visible { border-color: var(--sl-line-strong); color: var(--sl-text-primary); }
+.scrubline-pcard.is-on { border-color: var(--sl-select); color: var(--sl-text-primary); box-shadow: inset 0 0 0 1px var(--sl-select); }
+.scrubline-pv { position: relative; width: 44px; height: 32px; border-radius: 2px; background: var(--sl-surface-3); overflow: hidden; perspective: 120px; }
+.scrubline-pv i { position: absolute; left: 14px; top: 8px; width: 16px; height: 16px; border-radius: 2px; background: var(--sl-text-tertiary);
+  --x: 0px; --y: 0px; --s: 1; --r: 0deg; --rx: 0deg; --o: 0; --b: 0px; animation: scrubline-pin 1.8s ease-out infinite; }
+.scrubline-pv[class*="-out"] i, .pv-sink i { animation-name: scrubline-pout; animation-timing-function: ease-in; }
+@keyframes scrubline-pin { 0% { transform: translate(var(--x), var(--y)) scale(var(--s)) rotateX(var(--rx)); opacity: var(--o); filter: blur(var(--b)); } 40%, 85% { transform: none; opacity: 1; filter: none; } 100% { transform: none; opacity: 1; filter: none; } }
+@keyframes scrubline-pout { 0%, 15% { transform: none; opacity: 1; filter: none; } 55%, 100% { transform: translate(var(--x), var(--y)) scale(var(--s)) rotateX(var(--rx)); opacity: var(--o); filter: blur(var(--b)); } }
+.pv-slide-up i { --y: 14px; } .pv-slide-down i { --y: -14px; } .pv-slide-left i { --x: 16px; } .pv-slide-right i { --x: -16px; }
+.pv-slide-up-out i { --y: -14px; } .pv-slide-down-out i { --y: 14px; } .pv-slide-left-out i { --x: -16px; } .pv-slide-right-out i { --x: 16px; }
+.pv-pop i { --s: .4; animation-timing-function: cubic-bezier(.34, 1.7, .64, 1); } .pv-pop-out i { --s: .4; animation-timing-function: cubic-bezier(.36, 0, .66, -0.56); }
+.pv-zoom-in i, .pv-zoom-out i { --s: .15; } .pv-tilt-in i, .pv-tilt-out i { --rx: 90deg; } .pv-blur-in i, .pv-blur-out i { --b: 5px; } .pv-rise i, .pv-sink i { --y: 6px; }
+.pv-pulse i { animation: scrubline-ppulse 1.2s ease-in-out infinite; } .pv-float i { animation: scrubline-pfloat 1.6s ease-in-out infinite; }
+.pv-sway i { animation: scrubline-psway 1.6s ease-in-out infinite; } .pv-spin i { animation: scrubline-pspin 1.6s linear infinite; } .pv-wiggle i { animation: scrubline-pwiggle .8s linear infinite; }
+@keyframes scrubline-ppulse { 50% { transform: scale(1.25); } }
+@keyframes scrubline-pfloat { 25% { transform: translateY(-4px); } 75% { transform: translateY(4px); } }
+@keyframes scrubline-psway { 25% { transform: rotate(-12deg); } 75% { transform: rotate(12deg); } }
+@keyframes scrubline-pspin { to { transform: rotate(360deg); } }
+@keyframes scrubline-pwiggle { 20% { transform: translate(2px, -2px); } 40% { transform: translate(-2px, 1px); } 60% { transform: translate(1px, 2px); } 80% { transform: translate(-1px, -2px); } }
+@media (prefers-reduced-motion: reduce) { .scrubline-pv i { animation: none !important; opacity: 1; } }
+.scrubline-anim { position: fixed; z-index: 60; width: 340px; max-height: calc(100vh - 16px); overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--sl-surface-1); border: 1px solid var(--sl-line-hair); border-radius: var(--sl-radius-6); box-shadow: var(--sl-elevation-dialog); }
+.scrubline-anim__h { display: flex; align-items: baseline; gap: 8px; }
+.scrubline-anim__slots { align-self: flex-start; }
+.scrubline-anim__o { display: flex; flex-direction: column; gap: 6px; }
+.scrubline-anim__o .scrubline-prop__c { display: flex; align-items: center; gap: 8px; }
+.scrubline-anim__curve polyline { fill: none; stroke: var(--sl-select); stroke-width: 1.5; }
+.scrubline-anim__warn { display: flex; gap: 6px; align-items: center; color: var(--sl-status-open); }
+.scrubline-anim__f { display: flex; align-items: center; gap: 8px; }
+.scrubline-pchip { position: absolute; top: 50%; transform: translateY(-50%); height: 16px; padding: 0 6px; border: 0; border-radius: 2px; background: var(--sl-surface-3); color: var(--sl-text-primary); font: 500 10px/16px var(--sl-font-mono); white-space: nowrap; z-index: 2; cursor: pointer; }
+.scrubline-pchip:hover { background: var(--sl-select); color: var(--sl-p-ink-975); }
+
+/* ── Inserts and requests to Claude (docs/studio-editor/07-structural-edits.md) ── */
+.sl-frame.is-texting { cursor: text; box-shadow: 0 0 0 2px var(--sl-action-primary); }
+.sl-frame.is-dropping, .sl-tl__tracks.is-dropping { outline: 2px dashed var(--sl-action-primary); outline-offset: -2px; }
+#stage [data-scrubline-insert][contenteditable] { outline: 2px solid var(--sl-action-primary); outline-offset: 4px; cursor: text; }
+#stage [data-scrubline-missing] { outline: 2px dashed var(--sl-status-conflict, #e5484d); background: repeating-linear-gradient(135deg, rgba(229,72,77,.18) 0 8px, transparent 8px 16px); min-width: 40px; min-height: 40px; }
+.scrubline-req { display: grid; gap: 6px; margin-bottom: 8px; }
+.scrubline-req:empty { display: none; }
+.scrubline-reqrow { display: grid; grid-template-columns: 96px 1fr; gap: 8px; align-items: center; }
+.scrubline-reqrow .sl-input { min-width: 0; width: 100%; }
+.scrubline-reqghost { position: absolute; top: 3px; bottom: 3px; z-index: 3; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+  border: 1px dashed var(--sl-status-claude, #d97757); border-radius: var(--sl-radius-2, 2px); background: color-mix(in srgb, var(--sl-status-claude, #d97757) 14%, transparent); color: var(--sl-text-primary); font: 500 10px/1 var(--sl-font-mono); text-align: left; }
+.sl-tbar.is-request { outline: 1.5px dashed var(--sl-status-claude, #d97757); outline-offset: 2px; }
+.scrubline-reqchip { position: absolute; top: 4px; height: 18px; z-index: 3; max-width: 240px; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+  border: 1px dashed var(--sl-status-claude, #d97757); border-radius: 2px; background: var(--sl-surface-1); color: var(--sl-text-secondary); font: 500 10px/16px var(--sl-font-mono); }
+.scrubline-reqghost.is-fixed, .scrubline-reqchip.is-fixed { border-style: solid; }
+.scrubline-reqline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 2px 0 6px 32px; color: var(--sl-text-secondary); }
+
+/* spec 03: 3D and non-uniform scale in Effect Controls; tilt arcs on the selection */
+.cv-tilt { position: absolute; border: 1px dashed var(--sl-select); border-radius: 50%; opacity: .7; pointer-events: none; box-sizing: border-box; }
+.cv-tilt--y { left: -18px; right: -18px; top: 30%; bottom: 30%; }
+.cv-tilt--x { top: -18px; bottom: -18px; left: 30%; right: 30%; }
+.cv-tg { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--sl-p-sage-0); border: 1.5px solid var(--sl-select); box-sizing: border-box; pointer-events: auto; touch-action: none; }
+.cv-tg--y { left: calc(100% + 18px); top: 50%; cursor: ew-resize; }
+.cv-tg--x { left: 50%; top: calc(100% + 18px); cursor: ns-resize; }
+.kf-anchor, .kf-depth { --kfc: var(--sl-layer-3d); } .kf-tiltX, .kf-tiltY { --kfc: var(--sl-p-ochre-300); } .sl-light .kf-tiltX, .sl-light .kf-tiltY { --kfc: var(--sl-p-ochre-700); }
+.kf-persp, .kf-skew { --kfc: var(--sl-layer-fx); }
+.scrubline-ec__add3d { margin-left: auto; font-size: 11px; }
+.scrubline-ec__add3d + .scrubline-ec__fx { margin-left: 6px; }
+.scrubline-ec__link { all: unset; width: 16px; height: 18px; display: grid; place-items: center; color: var(--sl-text-tertiary); cursor: pointer; border-radius: 2px; }
+.scrubline-ec__link.is-on { color: var(--sl-text-secondary); }
+.scrubline-ec__link:disabled { cursor: default; }
+.scrubline-ec__link:focus-visible { outline: 2px solid var(--sl-focus-ring); }
