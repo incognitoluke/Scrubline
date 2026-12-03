@@ -163,8 +163,29 @@ function summary(g) {
     upstream: g.upstream, ...(g.upstream ? { ahead: g.ahead, behind: g.behind } : { pushed: false }), links: g.links };
 }
 
+// Session start: the person should have the live link before any work happens, so they can follow along from the first edit.
+// The server looks at the folder Claude starts in once, at launch, and the instructions say what to open first.
+// SCRUBLINE_AUTO_OPEN=0 turns this off (the link then comes when someone asks for Scrubline).
+function sessionStart() {
+  if (process.env.SCRUBLINE_AUTO_OPEN === "0") return "";
+  const kind = DEFAULT_MODE === "github"
+    ? `mode "github"${CLOUD ? " (this is a cloud session)" : ""}: the link opens the hosted studio, backed by the session branch on GitHub, in any browser`
+    : `mode "local" (Claude runs on the user's computer): the link is a private localhost studio that opens on this computer`;
+  const give = `give the user the studio_link it returns, exactly, on its own line, and say it's live: they can watch the video change there as you work. Use ${kind}; don't pass another mode unless the user asks`;
+  if (S?.external) return `Session start: in your first reply, before anything else, give the user this studio link on its own line, so they can watch the video change live as you work: ${S.url}`;
+  let found = [];
+  try { found = findProjects(process.cwd()); } catch {}
+  const names = found.map((f) => f || path.basename(process.cwd()));
+  if (found.length === 1)
+    return `Session start: this folder holds the Hyperframes project ${names[0]}. In your first reply, before anything else and whatever the user asked, call scrubline_open (it resumes the project's own scrubline/* branch) and ${give}; then carry on with their message.`;
+  if (found.length > 1)
+    return `Session start: this folder holds ${found.length} Hyperframes projects (${names.slice(0, 8).join(", ")}${found.length > 8 ? ", …" : ""}). In your first reply, before anything else: if the user's message names one, call scrubline_open with that project and ${give}; otherwise ask which one to open, then do so.`;
+  return `Session start: when the session is about a Hyperframes video, call scrubline_open before any other work and ${give}.`;
+}
+
 // The method, for every MCP client (skills are a Claude Code feature; these instructions reach any agent).
 const METHOD = [
+  sessionStart(),
   "Scrubline is a live timeline studio for Hyperframes (HTML/GSAP) video projects. Start with scrubline_open and give the user the studio link it returns exactly; the person watches the video change as you work.",
   "Work in small units, so the video changes one fix at a time, as it happens:",
   "1. Plan first (scrubline_plan): one unit per review comment (scrubline_comments), or one per scene when building or restyling a whole video.",
@@ -181,13 +202,13 @@ const METHOD = [
   "three.js (or any WebGL) objects you animate on a scene's timeline: list them after registering the timeline, `(window.__scrublineObjects ||= {})[\"<scene id>\"] = { render: () => renderer.render(scene, camera), objects: { phone: { target: phone, label: \"Phone\", kind: \"mesh\" }, camera: { target: camera, label: \"Camera\", kind: \"camera\" } } }`, so the studio shows each as a layer whose position, rotation, scale and camera field of view can be edited (overrides keyed '<scene>:@<id>').",
   "Only the session's scrubline/* branch and the project's folder are ever written. Keep element ids stable; keep the project deterministic (no Math.random, Date.now or network at render time).",
   "Animate 3D with GSAP's rotationX, rotationY, z and transformPerspective (not raw CSS transform strings), so reviewers can see and edit them in the studio's Effect Controls.",
-].join("\n");
+].filter(Boolean).join("\n");
 const server = createServer({ name: "scrubline", version: VERSION, instructions: METHOD });
 
 server.tool("scrubline_open", {
   title: "Start an editing session",
   description: "Start (or resume) a Scrubline editing session: picks the GitHub repository and the Hyperframes project inside it, switches the working tree to the session branch " +
-    "(scrubline/<project>, created from the current branch if needed), and starts the studio. Returns the studio link: give it to the user as is. " +
+    "(scrubline/<project>, created from the current branch if needed), and starts the studio. Returns the studio link: give it to the user as is. Call it at the start of the session, before other work, so the user can follow along live from the first change. " +
     "It resumes the project's review round scrubline/<project>; it never makes a numbered or new round by itself (other open rounds are listed in other_review_rounds). " +
     "Scrubline only writes to its own scrubline/* branch and only commits the project's folder: never the default branch, never other files. " +
     "mode=local: a private studio on this computer (localhost link with the session's secret). " +

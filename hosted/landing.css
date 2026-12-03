@@ -262,6 +262,20 @@ body:has(.mm-landing) > .b-bar { display: none; }
 .mm-fig__head h2 { font:400 44px/1.1 var(--sl-font-display); margin:0; }
 .mm-fig__frame { position:relative; width:1143px; max-width:100%; overflow:hidden; border:10px solid var(--sl-p-ink-warm); box-shadow:14px 14px 0 var(--sl-p-burgundy-800); background:#0E1312; }
 .mm-fig__frame img { display:block; width:100%; height:auto; aspect-ratio:1440 / 900; }
+/* install in Claude Code, under Fig. 1 */
+.mm-install { width:1143px; max-width:100%; margin-top:40px; display:grid; gap:12px; }
+.mm-install__list { list-style:none; margin:0; padding:0; background:var(--sl-p-ink-warm); color:var(--sl-p-paper-50); border:1.5px solid var(--sl-p-ink-warm); }
+.mm-install__row { display:grid; grid-template-columns:minmax(0, 220px) minmax(0, 1fr) auto; align-items:center; gap:20px; padding:10px 10px 10px 20px; }
+.mm-install__row + .mm-install__row { border-top:1px solid #3A3430; }
+.mm-install__note { font:400 13px/1.4 var(--sl-font-ui); color:#B8AEA2; }
+.mm-install__cmd { font:400 15px/1.5 var(--sl-font-mono); color:var(--sl-p-paper-50); overflow-wrap:anywhere; }
+.mm-install__cmd::before { content:"\203A\00A0"; color:var(--sl-p-ochre-500); }
+.mm-copy { display:grid; place-items:center; width:40px; height:40px; padding:0; border:1px solid #4A423D; background:transparent; color:#D8CFC3; cursor:pointer; }
+.mm-copy:hover { color:#fff; border-color:var(--sl-p-ochre-500); }
+.mm-copy .mm-copy__ico--done, .mm-copy.is-done .mm-copy__ico--copy { display:none; }
+.mm-copy.is-done .mm-copy__ico--done { display:block; color:var(--sl-p-ochre-500); }
+.mm-install :focus-visible { outline-color:var(--sl-p-ochre-500); }
+.mm-install__status { margin:0; min-height:1.4em; font:400 13px/1.4 var(--sl-font-ui); color:#3A3430; }
 /* fine print */
 .mm-fine { padding-top:80px; padding-bottom:80px; display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:32px; border-bottom:4px double var(--sl-p-ink-warm); }
 .mm-fine > div { display:grid; gap:8px; align-content:start; min-width:200px; }
@@ -295,6 +309,9 @@ body:has(.mm-landing) > .b-bar { display: none; }
   .mm-fig { padding-top:64px; padding-bottom:64px; }
   .mm-caps { font-size:52px; }
   .mm-fig__head h2 { font-size:32px; }
+  .mm-install__row { grid-template-columns:minmax(0, 1fr) auto; gap:4px 12px; padding:12px 8px 12px 14px; }
+  .mm-install__note { grid-column:1 / -1; }
+  .mm-copy { width:44px; height:44px; }
   .mm-fig__frame { border-width:6px; box-shadow:8px 8px 0 var(--sl-p-burgundy-800); }
   .mm-fine { grid-template-columns:minmax(0, 1fr); padding-top:56px; padding-bottom:56px; }
   .mm-foot { height:auto; padding-top:24px; padding-bottom:24px; }
