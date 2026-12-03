@@ -52,7 +52,12 @@ export const EDITS = {
       position: [{ t: 0.2, v: [0, 0], ease: [0.33, 0, 0.2, 1] }, { t: 2.0, v: [-260, 120] }],
     },
     "outro:outro-url": { color: [{ t: 0.4, v: "#F4EDE0", ease: "linear" }, { t: 1.6, v: "#E09378" }] },   // a colour change
+    "features:feat-card-board": { bright: [{ t: 0, v: 1.6 }], blur: [{ t: 0, v: 0, ease: "linear" }, { t: 3, v: 6 }] },   // adjustments: brightness + blur compose
+    "outro:outro-word": { bright: [{ t: 0, v: 0.6 }], sat: [{ t: 0, v: 0 }] },  // over the scene's own blur tween
+    "features:feat-w0": {                                                        // the Pop preset (In), as the studio writes it
+      scale: [{ t: 0.4, v: 0.5, ease: "back.out(1.7)" }, { t: 0.8, v: 1 }], opacity: [{ t: 0.4, v: 0, ease: "power2.out" }, { t: 0.8, v: 1 }], _preset: { in: { id: "pop", dur: 0.4 } } },
   } },
+  styles: { "title-glow": { mixBlendMode: "screen" } },                        // a blend mode (a static style)
   scenes: { landscape: {
     "features": { duration: 4.2 },                                              // shorter: the outro moves up to 6.6 s
     "outro": { duration: 3.8, holdExit: true },                                 // longer, its exit (added below) at the new end

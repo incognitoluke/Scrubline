@@ -146,7 +146,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   // scene, one first and one last among the scene timeline's children: GSAP renders children first → last going forward and
   // last → first going back, so either way a driver renders after the scene's own tweens and its values are the ones drawn.
   // They write through GSAP's own setters (x, y, scale, rotation, opacity) or inline styles (colours, blur).
-  var KF_PROPS = { position: 1, scale: 1, rotation: 1, opacity: 1, color: 1, backgroundColor: 1, blur: 1 };
+  var KF_PROPS = { position: 1, scale: 1, rotation: 1, opacity: 1, color: 1, backgroundColor: 1, blur: 1, bright: 1, contrast: 1, sat: 1, hue: 1, grey: 1 };
   var lin = function (p) { return p; };
   /** A CSS-style cubic-bezier(x1, y1, x2, y2) as an ease function (bisection on x; deterministic). */
   function cubic(x1, y1, x2, y2) {
@@ -197,12 +197,44 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     }
     return keys[n - 1].v;
   }
-  var CSSP = { color: "color", backgroundColor: "background-color", blur: "filter" };
+  // ---- filters (adjustments): every keyed filter part of an element composes into one `filter`, in a fixed order, with the
+  // element's own filter (its other functions kept; a keyed one replaces the element's own of the same kind). The element's
+  // own is what it had when its first part was keyed, or what the scene's animation last wrote there (not what we wrote).
+  var FILTERS = [["blur", "blur", "px"], ["bright", "brightness", ""], ["contrast", "contrast", ""], ["sat", "saturate", ""], ["hue", "hue-rotate", "deg"], ["grey", "grayscale", ""]];
+  var FILTER_P = {}; FILTERS.forEach(function (f) { FILTER_P[f[0]] = f; });
+  var fState = typeof WeakMap === "function" ? new WeakMap() : null;
+  /** A filter string's functions: [[name, args], …]. */
+  function fParse(f) { var out = [], re = /([\w-]+)\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g, m; f = f && f !== "none" ? String(f) : ""; while ((m = re.exec(f))) out.push([m[1], m[2]]); return out; }
+  function fDraw(el, s) {
+    var cur = el.style.getPropertyValue("filter");
+    if (cur !== s.wrote) s.own = cur || s.own0;            // the scene's animation (or nothing) wrote the filter since our last draw
+    var own = fParse(s.own), parts = [];
+    FILTERS.forEach(function (f) {
+      if (s.parts[f[0]] != null) { var v = +s.parts[f[0]] || 0; if (f[0] !== "hue") v = Math.max(0, v); parts.push(f[1] + "(" + +v.toFixed(4) + f[2] + ")"); }
+      else own.forEach(function (o) { if (o[0] === f[1]) parts.push(o[0] + "(" + o[1] + ")"); });
+    });
+    own.forEach(function (o) { if (!FILTERS.some(function (f) { return f[1] === o[0]; })) parts.push(o[0] + "(" + o[1] + ")"); });
+    s.wrote = parts.join(" ") || "none"; el.style.setProperty("filter", s.wrote, s.prio);
+  }
+  function fSet(el, prop, v) { var s = fState.get(el); if (!s) return; s.parts[prop] = v; fDraw(el, s); }
+  function fSnap(el, prop) {
+    var s = fState.get(el), inl = el.style.getPropertyValue("filter"), cf;
+    if (!s) { cf = inl || getComputedStyle(el).filter; s = { inl: inl, prio: el.style.getPropertyPriority("filter"), own0: cf && cf !== "none" ? cf : "", parts: {}, wrote: null }; s.own = s.own0; fState.set(el, s); }
+    return { filter: prop };
+  }
+  function fRestore(el, prop) {
+    var s = fState.get(el); if (!s) return; delete s.parts[prop];
+    if (Object.keys(s.parts).length) return fDraw(el, s);
+    if (s.inl) el.style.setProperty("filter", s.inl, s.prio); else el.style.removeProperty("filter");
+    fState.delete(el);
+  }
+  var CSSP = { color: "color", backgroundColor: "background-color" };
   var GSP = { position: ["x", "y", "xPercent", "yPercent"], scale: ["scaleX", "scaleY"], rotation: ["rotation"], opacity: ["opacity"] };
   /** Draw one property's value on an element. */
   function kfSet(el, prop, v, gs) {
     if (v == null) return;
-    if (CSSP[prop]) { var css = CSSP[prop], val = prop === "blur" ? "blur(" + Math.max(0, +v || 0) + "px)" : String(v); el.style.setProperty(css, val, el.style.getPropertyPriority(css)); return; }
+    if (FILTER_P[prop]) return fSet(el, prop, v);
+    if (CSSP[prop]) { var css = CSSP[prop]; el.style.setProperty(css, String(v), el.style.getPropertyPriority(css)); return; }
     if (!gs) return;
     var o = {};
     if (prop === "position") { o.x = +v[0] || 0; o.y = +v[1] || 0; o.xPercent = 0; o.yPercent = 0; }
@@ -213,11 +245,13 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   }
   /** What a property was before keyframes drew it, to put back when its keys are removed. */
   function kfSnap(el, prop, gs) {
+    if (FILTER_P[prop]) return fSnap(el, prop);
     if (CSSP[prop]) return { css: [el.style.getPropertyValue(CSSP[prop]), el.style.getPropertyPriority(CSSP[prop])] };
     var o = {}; (GSP[prop] || []).forEach(function (k) { o[k] = gs ? gs.getProperty(el, k) : 0; });
     return { gs: o, vis: prop === "opacity" ? el.style.visibility : null };
   }
   function kfRestore(el, prop, b, gs) {
+    if (b.filter) return fRestore(el, prop);
     if (b.css) { if (b.css[0]) el.style.setProperty(CSSP[prop], b.css[0], b.css[1]); else el.style.removeProperty(CSSP[prop]); return; }
     if (gs && b.gs) gs.set(el, b.gs);
     if (b.vis != null) el.style.visibility = b.vis;
@@ -245,9 +279,9 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       var b = st.base.get(el); if (!b) st.base.set(el, (b = {}));
       Object.keys(props).forEach(function (p) { if (!b[p]) b[p] = kfSnap(el, p, gs); props[p] = props[p].slice().sort(function (x, y) { return x.t - y.t; }); });
     });
-    tl.__slkf = { map: map, base: st.base, drivers: [] };
+    tl.__slkf = { map: map, base: st.base, drivers: [], sort: st.sort != null ? st.sort : tl._sort };
     if (restored) { var t0 = tl.time(); tl.time(t0 > 0 ? 0 : Math.min(1e-3, tl.duration()), true); tl.time(t0, true); }
-    if (!map.size) return;
+    if (!map.size) { tl._sort = tl.__slkf.sort; return; }
     // GSAP defers a tween's first render to the end of the tick ("lazy") when it starts mid-render: that render would come
     // after the drivers and win, depending on timing. The keyed elements' own tweens render at once instead (same values).
     tl.getChildren(true, true, false).forEach(function (tw) { if (ours(tw)) return; var tg = []; try { tg = tw.targets(); } catch (er) {} if (tg.some(function (x) { return map.has(x); })) tw.vars.lazy = false; });
@@ -259,6 +293,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       d.data = "scrubline"; tl.add(d, 0); return d;
     };
     var a = mk(), z = mk(); relink(tl, a, true); relink(tl, z, false);
+    tl._sort = false;                     // or GSAP re-sorts the children by start time when the timeline is next dirty, and the tail driver is no longer last
     tl.__slkf.drivers = [a, z];
     draw(tl.time());
   }
@@ -293,7 +328,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     run();
     if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(run);
   }
-  return { KF_PROPS: KF_PROPS, keyframes: keyframes, kfAt: kfAt, easeOf: easeOf, cubic: cubic, rgba: rgba, hexOf: hexOf, absSpan: absSpan, tweensOf: tweensOf, WRAP: WRAP, GAP: GAP, phases: phases, trim: trim, ours: ours, wrap: wrap, wrapOf: wrapOf, rest: rest, transform: transform, box: box, hide: hide, clusters: clusters, away: away, exitOf: exitOf, install: install, ident: ident };
+  return { KF_PROPS: KF_PROPS, FILTERS: FILTERS, fParse: fParse, keyframes: keyframes, kfAt: kfAt, easeOf: easeOf, cubic: cubic, rgba: rgba, hexOf: hexOf, absSpan: absSpan, tweensOf: tweensOf, WRAP: WRAP, GAP: GAP, phases: phases, trim: trim, ours: ours, wrap: wrap, wrapOf: wrapOf, rest: rest, transform: transform, box: box, hide: hide, clusters: clusters, away: away, exitOf: exitOf, install: install, ident: ident };
 })();
 /* </scrubline-runtime> */
 
@@ -816,7 +851,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   // ------------------------------------------------------------ overrides (text / per-element colour / brand tokens / timing / length / audio)
   // Studio styles: element id -> { color, fontFamily, fontSize, fontWeight, fontStyle, letterSpacing, lineHeight, textAlign, textTransform }
   // (all strings, CSS values), inline and !important. Layout edits (move, resize, rotate, hide) are per format: see the canvas section.
-  const STYLE_CSS = { color: "color", fontFamily: "font-family", fontSize: "font-size", fontWeight: "font-weight", fontStyle: "font-style", letterSpacing: "letter-spacing", lineHeight: "line-height", textAlign: "text-align", textTransform: "text-transform" };
+  const STYLE_CSS = { color: "color", fontFamily: "font-family", fontSize: "font-size", fontWeight: "font-weight", fontStyle: "font-style", letterSpacing: "letter-spacing", lineHeight: "line-height", textAlign: "text-align", textTransform: "text-transform", mixBlendMode: "mix-blend-mode" };
+  const BLENDS = [["normal", "Normal"], ["multiply", "Multiply"], ["screen", "Screen"], ["overlay", "Overlay"], ["darken", "Darken"], ["lighten", "Lighten"], ["color-dodge", "Colour dodge"], ["soft-light", "Soft light"], ["difference", "Difference"]];
   const styleOrig = new WeakMap(), textCur = new WeakMap(), textOrig = new WeakMap();
   function unstyle(el) {
     const o = styleOrig.get(el); if (!o) return;
@@ -1368,6 +1404,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         if (hid) bar += `<span class="scrubline-hchip" style="left:${Math.max(0, x(ly.a)) + 4}px">Hidden${S.canEdit ? ` <button type="button" data-restore-bar="${esc(ly.key)}">Restore</button>` : ""}</span>`;
         else if (!L.m.root && L.m.dur > 0 && ly.a >= L.m.start + L.m.dur - 1e-3 && ly.key in (S.overrides.timing || {}))   // moved past its scene's end: it never plays
           bar += `<span class="scrubline-hchip is-warn" style="left:${clamp(x(L.m.start + L.m.dur) - 180, 0, Math.max(0, trackW() - 180))}px" title="Its animation is moved +${(+S.overrides.timing[ly.key]).toFixed(2)} s, past the end of the scene">Starts after the scene ends${S.canEdit ? ` <button type="button" data-untime-bar="${esc(ly.key)}">Reset</button>` : ""}</span>`;
+        const pch = !hid && ly.el ? pChipText((fov("keyframes")[ly.key] || {})._preset || {}) : [];   // presets on it, until their keys are edited
+        if (pch.length) bar += `<button type="button" class="scrubline-pchip" data-pchip="${esc(ly.key)}" style="left:${Math.max(0, x(ly.a)) + 4}px" title="Animation preset: click for its options">${esc(pch.join(" · "))}</button>`;
         th += `<div class="sl-tlrow${sel ? " is-sel" : ""}" data-key="${esc(ly.key)}">${bar}</div>`;
       }
     }
@@ -1688,7 +1726,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       n += b === "hidden" ? mine.length : Object.keys(mine).length;
     }
     for (const [k, props] of Object.entries(fov("keyframes"))) {          // keyframes too, but not positions: pixels differ by frame size
-      const unitless = Object.fromEntries(Object.entries(props || {}).filter(([p]) => p !== "position")); if (!Object.keys(unitless).length) continue;
+      const unitless = Object.fromEntries(Object.entries(props || {}).filter(([p]) => p !== "position" && p !== "_preset")); if (!Object.keys(unitless).length) continue;
       const all = (S.overrides.keyframes ||= {});
       for (const id of ids) { const f = all[id] && typeof all[id] === "object" ? all[id] : (all[id] = {}); f[k] = { ...(f[k] || {}), ...JSON.parse(JSON.stringify(unitless)) }; }
       n += 1;
@@ -1920,7 +1958,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     for (const k of fov("hidden")) out.push({ b: "hidden", k, html: `Hid ${esc(nameOf(idOfKey(k)))}` });
     for (const [k, v] of Object.entries(fov("box"))) out.push({ b: "box", k, html: `Text box of ${esc(nameOf(idOfKey(k)))}: ${esc([v.width ? `width ${Math.round(v.width)}` : "", v.fontScale ? `type ×${fmtN(v.fontScale, 2)}` : ""].filter(Boolean).join(", "))}` });
     for (const [k, v] of Object.entries(fov("trim"))) out.push({ b: "trim", k, html: `On screen: ${esc(nameOf(idOfKey(k)))} ${esc([v.in != null ? `from ${(+v.in).toFixed(2)} s` : "", v.out != null ? `until ${(+v.out).toFixed(2)} s` : "", v.fade ? "fading" : ""].filter(Boolean).join(" "))}` });
-    for (const [k, v] of Object.entries(fov("keyframes"))) out.push({ b: "keyframes", k, html: `Keyframes of ${esc(nameOf(idOfKey(k)))}: ${esc(Object.entries(v || {}).map(([p, l]) => `${(EC_P[p] || { label: p }).label.toLowerCase()} (${(l || []).length})`).join(", "))}` });
+    for (const [k, v] of Object.entries(fov("keyframes"))) out.push({ b: "keyframes", k, html: `Keyframes of ${esc(nameOf(idOfKey(k)))}: ${esc(Object.entries(v || {}).filter(([p]) => p !== "_preset").map(([p, l]) => `${(EC_P[p] || { label: p }).label.toLowerCase()} (${(l || []).length})`).join(", "))}` });
     for (const [cid, v] of Object.entries(fov("scenes"))) out.push({ b: "scenes", k: cid, html: `Scene ${esc(sceneName(cid))}: ${esc(v.removed ? "deleted" : `${(+v.duration).toFixed(2)} s${v.holdExit ? ", exit at the end" : ""}`)}` });
     return out;
   }
@@ -1963,12 +2001,17 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   // is the interpolation out of the key, its colour the property. Keys come from the scene's own tweens (sampled, so from,
   // fromTo and relative values all read right) until someone edits a property; then that property's keys are an override
   // (overrides.keyframes[format]["scene:id"][prop]), which the shared runtime plays instead of the scene's own animation of it.
-  const EC_GROUPS = [["motion", "Motion", ["position", "scale", "rotation"]], ["opacity", "Opacity", ["opacity"]], ["colour", "Colour", ["color", "backgroundColor"]], ["effects", "Effects", ["blur"]]];
+  const EC_GROUPS = [["motion", "Motion", ["position", "scale", "rotation"]], ["opacity", "Opacity", ["opacity"]], ["colour", "Colour", ["color", "backgroundColor"]], ["effects", "Effects", ["blur", "bright", "contrast", "sat", "hue", "grey"]]];
   const EC_P = {
     position: { label: "Position", unit: "px", step: 1, dp: 0, kind: "pos" }, scale: { label: "Scale", unit: "%", k: 100, step: 1, dp: 1, min: 0, max: 100000 },
     rotation: { label: "Rotation", unit: "°", step: 1, dp: 1, min: -36000, max: 36000 }, opacity: { label: "Opacity", unit: "%", k: 100, step: 1, dp: 0, min: 0, max: 100 },
     color: { label: "Text colour", kind: "col" }, backgroundColor: { label: "Fill", kind: "col" }, blur: { label: "Blur", unit: "px", step: 0.5, dp: 1, min: 0, max: 1000 },
+    bright: { label: "Brightness", unit: "%", k: 100, step: 1, dp: 0, min: 0, max: 300, dflt: 1 }, contrast: { label: "Contrast", unit: "%", k: 100, step: 1, dp: 0, min: 0, max: 300, dflt: 1 },
+    sat: { label: "Saturation", unit: "%", k: 100, step: 1, dp: 0, min: 0, max: 300, dflt: 1 }, hue: { label: "Hue", unit: "°", step: 1, dp: 0, min: -180, max: 180, dflt: 0 }, grey: { label: "Greyscale", unit: "%", k: 100, step: 1, dp: 0, min: 0, max: 100, dflt: 0 },
   };
+  const FILTER_OF = { blur: "blur", brightness: "bright", contrast: "contrast", saturate: "sat", "hue-rotate": "hue", grayscale: "grey" };   // CSS filter function → property
+  /** The adjustment properties a filter value names (a tween's filter, a computed filter). */
+  const filterProps = (f) => window.ScrublineRuntime.fParse(String(f || "")).map(([n]) => FILTER_OF[n]).filter(Boolean);
   const KF_VAR = { x: "position", y: "position", xPercent: "position", yPercent: "position", scale: "scale", scaleX: "scale", scaleY: "scale", rotation: "rotation", rotate: "rotation", rotationZ: "rotation",
     opacity: "opacity", autoAlpha: "opacity", color: "color", backgroundColor: "backgroundColor", filter: "blur" };
   const kfKind = (e) => (e === "hold" ? "hold" : Array.isArray(e) ? "bez" : !e || e === "linear" || e === "none" ? "lin" : /\.inOut$/.test(e) ? "io" : /\.in$/.test(e) ? "in" : /\.out$/.test(e) ? "out" : "bez");
@@ -1984,7 +2027,10 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (p === "scale") return +(+gs.getProperty(el, "scaleX")).toFixed(4);
     if (p === "rotation") return +gp("rotation").toFixed(3);
     if (p === "opacity") { const o = gs.getProperty(el, "opacity"); return +(+(o === "" || o == null ? 1 : o)).toFixed(4); }
-    if (p === "blur") { const m = (getComputedStyle(el).filter || "").match(/blur\(([\d.]+)px\)/); return m ? +m[1] : 0; }
+    if (EC_P[p] && EC_P[p].dflt != null || p === "blur") {                  // an adjustment: its function in the computed filter, else its neutral value
+      const f = RT.fParse(getComputedStyle(el).filter).find(([n]) => FILTER_OF[n] === p); if (!f) return EC_P[p].dflt || 0;
+      const x = parseFloat(f[1]) || 0; return +(/%/.test(f[1]) ? x / 100 : /turn/.test(f[1]) ? x * 360 : /rad/.test(f[1]) ? x * 180 / Math.PI : x).toFixed(4);
+    }
     const cs = getComputedStyle(el); return RT.hexOf(RT.rgba(p === "color" ? cs.color : cs.backgroundColor));
   }
   /** The scene's own keyframes for an element: two per tween (its start and its end) on each property it animates,
@@ -2001,7 +2047,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       if (Array.isArray(v.keyframes)) for (const k of v.keyframes) for (const n of Object.keys(k || {})) names.add(n);
       let ease = typeof v.ease === "string" ? v.ease : v.ease ? "power1.inOut" : "power1.out";
       if (ease === "none") ease = "linear";
-      const props = new Set([...names].map((n) => (n === "filter" && !/blur/.test(String(v.filter || (v.startAt || {}).filter || "")) ? null : KF_VAR[n])).filter(Boolean));
+      const props = new Set([...names].flatMap((n) => (n === "filter" ? filterProps(String(v.filter || "") + " " + String((v.startAt || {}).filter || "")) : [KF_VAR[n]])).filter(Boolean));
       for (const p of props) if (!mine[p]) (segs[p] ||= []).push({ s: sp.s, e: sp.e, ease });
     }
     const t0 = tl.time(), samples = new Map(), at = (t) => { t = +t.toFixed(4); if (!samples.has(t)) { tl.time(t, true); const o = {}; for (const p of Object.keys(segs)) o[p] = kfRead(el, p); samples.set(t, o); } return samples.get(t); };
@@ -2045,7 +2091,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     const K = { ...fov("keyframes") }, e = { ...(K[key] || {}) };
     if (keys == null) delete e[p];
     else e[p] = keys.slice().sort((a, b) => a.t - b.t).map((k) => { const o = { t: +Math.max(0, +k.t).toFixed(4), v: kfRound(p, k.v) }; if (k.ease != null && k.ease !== "linear") o.ease = k.ease; return o; });
-    if (Object.keys(e).length) K[key] = e; else delete K[key];
+    if (e._preset) { const h = { ...e._preset }; for (const sl of Object.keys(h)) if (!PRESET[(h[sl] || {}).id] || PRESET[h[sl].id].props.includes(p)) delete h[sl]; if (Object.keys(h).length) e._preset = h; else delete e._preset; }   // edited: no longer the preset
+    if (Object.keys(e).some((x) => x !== "_preset")) K[key] = e; else delete K[key];
     setFov("keyframes", K); applyKeyframes();
     if (save) saveOverrides({ group }); else applyOverrides();
     renderEC(); renderTimelineSoon();
@@ -2402,8 +2449,181 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   function kfFollow(ly, A0, L0, A1, L1) {
     const K = fov("keyframes")[ly.key]; if (!K || (Math.abs(A0 - A1) < 1e-6 && Math.abs(L0 - L1) < 1e-6) || !(L0 > 0)) return;
     const m0 = (ecMount(ly) || {}).start || 0, e = {};
-    for (const [p, keys] of Object.entries(K)) e[p] = keys.map((k) => ({ ...k, t: +Math.max(0, A1 + (m0 + k.t - A0) * (L1 / L0) - m0).toFixed(4) }));
+    for (const [p, keys] of Object.entries(K)) e[p] = Array.isArray(keys) ? keys.map((k) => ({ ...k, t: +Math.max(0, A1 + (m0 + k.t - A0) * (L1 / L0) - m0).toFixed(4) })) : keys;
     setFov("keyframes", { ...fov("keyframes"), [ly.key]: e });
+  }
+  // ------------------------------------------------------------ animation presets (docs/studio-editor/06-effects-and-presets.md)
+  // A preset is a recipe that writes ordinary keyframes: (layer, slot, options) → keys per property, relative to the element's
+  // resting values (sampled from the scene at the end of an In, the start of an Out or a Loop), plus a "_preset" hint
+  // ({ in | out | loop: { id, dur, … } }) for the chip on the layer bar; the runtime and the bake ignore the hint. The keys are
+  // ordinary keys: editing one drops the hint (kfWrite). Deterministic: Wiggle's noise is seeded from the layer key.
+  const P_SHELF = [["in", "In"], ["out", "Out"], ["loop", "Loop"]];
+  const P_IN = {                                       // the start state (In) or end state (Out) from the resting values r and the amount a
+    fade: { name: "Fade", d: (r) => ({ opacity: 0 }) },
+    "slide-up": { name: "Slide up", amt: ["Distance", "px", 120], flip: 1, d: (r, a) => ({ position: [r.position[0], r.position[1] + a], opacity: 0 }) },
+    "slide-down": { name: "Slide down", amt: ["Distance", "px", 120], flip: 1, d: (r, a) => ({ position: [r.position[0], r.position[1] - a], opacity: 0 }) },
+    "slide-left": { name: "Slide left", amt: ["Distance", "px", 160], flip: 1, d: (r, a) => ({ position: [r.position[0] + a, r.position[1]], opacity: 0 }) },
+    "slide-right": { name: "Slide right", amt: ["Distance", "px", 160], flip: 1, d: (r, a) => ({ position: [r.position[0] - a, r.position[1]], opacity: 0 }) },
+    pop: { name: "Pop", amt: ["Start size", "%", 50], ease: { scale: "back.out(1.7)" }, d: (r, a) => ({ scale: r.scale * a / 100, opacity: 0 }) },
+    "zoom-in": { name: "Zoom in", amt: ["Start size", "%", 20], ease: { scale: "power3.out" }, d: (r, a) => ({ scale: r.scale * a / 100, opacity: 0 }) },
+    "tilt-in": { name: "Tilt in", amt: ["Angle", "°", 90], needs: "tiltX", d: (r, a) => ({ tiltX: r.tiltX + a, opacity: 0 }) },   // 3D: needs the tiltX property (spec 03)
+    "blur-in": { name: "Blur in", amt: ["Blur", "px", 24], d: (r, a) => ({ blur: r.blur + a, opacity: 0 }) },
+    rise: { name: "Rise and fade", amt: ["Distance", "px", 40], ease: { position: "power3.out" }, d: (r, a) => ({ position: [r.position[0], r.position[1] + a], opacity: 0 }) },
+  };
+  const P_OUTID = { fade: "fade-out", "zoom-in": "zoom-out", "tilt-in": "tilt-out", "blur-in": "blur-out", rise: "sink" }, P_OUTNAME = { fade: "Fade out", pop: "Pop out", "zoom-in": "Zoom out", "tilt-in": "Tilt out", "blur-in": "Blur out", rise: "Sink and fade" };
+  const P_LOOP = {
+    pulse: { name: "Pulse", amt: ["Amount", "%", 6], props: ["scale"], ease: { scale: "sine.inOut" } }, float: { name: "Float", amt: ["Distance", "px", 12], props: ["position"] },
+    sway: { name: "Sway", amt: ["Angle", "°", 4], props: ["rotation"] }, spin: { name: "Spin", amt: ["Per cycle", "°", 360], props: ["rotation"] },
+    wiggle: { name: "Wiggle", amt: ["Distance", "px", 10], props: ["position"] },
+  };
+  /** Every preset: id → { slot, name, props, src (the In it mirrors), … }. */
+  const PRESET = (() => {
+    const out = {}, props = (d) => Object.keys(d({ position: [0, 0], scale: 1, rotation: 0, opacity: 1, blur: 0, tiltX: 0 }, 1));
+    for (const [id, p] of Object.entries(P_IN)) { out[id] = { ...p, slot: "in", props: props(p.d), src: id }; out[P_OUTID[id] || id + "-out"] = { ...p, slot: "out", name: P_OUTNAME[id] || p.name, props: props(p.d), src: id }; }
+    for (const [id, p] of Object.entries(P_LOOP)) out[id] = { ...p, slot: "loop" };
+    return out;
+  })();
+  const P_EASES = ["power1", "power2", "power3", "back", "expo", "sine", "linear"];
+  const pAvail = (id) => !PRESET[id].needs || !!window.ScrublineRuntime.KF_PROPS[PRESET[id].needs];
+  const pBeat = () => (S.beats.length > 1 ? beatLen() : 0);
+  /** A preset's length in seconds (an In or Out; a Loop's cycle): its own option, else one beat (two for a loop) when there's a beat map, else 0.4 s (1.2 s). */
+  const pDur = (slot, o = {}) => (o.beats && pBeat() ? o.beats * pBeat() : o.dur > 0 ? +o.dur : pBeat() ? pBeat() * (slot === "loop" ? 2 : 1) : slot === "loop" ? 1.2 : 0.4);
+  /** The ease a preset writes on a property: the option (a family, made .out for an In, .in for an Out, .inOut for a loop), else its own, else power2. */
+  function pEase(def, p, slot, ease) {
+    const dir = slot === "in" ? "out" : slot === "out" ? "in" : "inOut", fam = ease || ((def.ease || {})[p] || "power2.out").replace(/\.(out|in|inOut)\b/, "");
+    if (fam === "linear") return "linear";
+    return fam.replace(/^([a-z]+\d?)(.*)$/, (m, f, rest) => `${f}.${dir}${rest.replace(/^\.\w+/, "")}`);
+  }
+  /** The scene time window a preset fills on a layer: an In from the layer's start, an Out up to when it leaves the screen, a Loop between the two. */
+  function pWin(ly, slot, dur, hint = {}) {
+    const m = ecMount(ly) || { start: 0 }, a = lySpan(ly).a, b = Math.max(a + 0.05, onScreenEnd(ly) - m.start);
+    if (slot === "in") return { t0: a, t1: Math.min(a + dur, b) };
+    if (slot === "out") return { t0: Math.max(a, b - dur), t1: b };
+    const t0 = a + (hint.in ? +hint.in.dur || 0 : 0), t1 = b - (hint.out ? +hint.out.dur || 0 : 0);
+    return t1 - t0 >= 0.1 ? { t0, t1 } : { t0: a, t1: b };
+  }
+  /** The element's values at scene time t (the scene's animation and the keys drawn there), for the properties asked. */
+  function pSample(ly, t, props) {
+    const m = ecMount(ly), tl = m && window.__timelines[m.cid], out = {}, el = ly.el;
+    const rd = (p) => (p === "tiltX" ? +window.gsap.getProperty(el, "rotationX") || 0 : kfRead(el, p));
+    if (!tl) { for (const p of props) out[p] = rd(p); return out; }
+    const t0 = tl.time(); tl.time(clamp(t, 0, tl.duration()), true); for (const p of props) out[p] = rd(p); tl.time(t0, true);
+    if (out.opacity != null && out.opacity < 0.05) out.opacity = 1;                       // not on screen yet: it rests visible
+    if (out.scale != null && Math.abs(out.scale) < 0.05) out.scale = 1;
+    return out;
+  }
+  /** A small deterministic noise (mulberry32) seeded from a string. */
+  const pSeed = (s) => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return () => { h = (h + 0x6d2b79f5) | 0; let t = Math.imul(h ^ (h >>> 15), 1 | h); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
+  /** The keys a preset writes: { prop: [{ t, v, ease }] } (scene time), its window and the resting values it read. */
+  function presetKeys(ly, id, o = {}) {
+    const def = PRESET[id], slot = def.slot, dur = pDur(slot, o), hint = (fov("keyframes")[ly.key] || {})._preset || {}, win = pWin(ly, slot, dur, hint);
+    const ph = phasesOf(ly), entEnd = ph && ph.entrance ? ph.entrance.e : win.t1, exS = ph && ph.exit && ph.exit !== ph.entrance ? ph.exit.s : win.t0;
+    const at = slot === "in" ? Math.max(win.t1, Math.min(entEnd, win.t1 + 2)) : slot === "out" ? Math.min(win.t0, exS) : win.t0;
+    const r = pSample(ly, at, slot === "loop" ? def.props : [...new Set([...def.props, "position", "scale", "opacity"])]), keys = {};
+    const a = o.amount != null && Number.isFinite(+o.amount) ? +o.amount : def.amt ? def.amt[2] : 0;
+    if (slot !== "loop") {
+      const to = def.d(r, slot === "out" && def.flip ? -a : a);
+      for (const p of def.props) {
+        const e = pEase(def, p, slot, o.ease), rest = p === "opacity" ? r.opacity : r[p];
+        keys[p] = slot === "in" ? [{ t: win.t0, v: to[p], ease: e }, { t: win.t1, v: rest }] : [{ t: win.t0, v: rest, ease: e }, { t: win.t1, v: to[p] }];
+      }
+      return { keys, win, dur, slot };
+    }
+    const span = win.t1 - win.t0, n = Math.max(1, Math.min(40, Math.round(span / dur))), step = span / n, p = def.props[0], rv = r[p], l = [];
+    const pos = (dx, dy) => [+(rv[0] + dx).toFixed(2), +(rv[1] + dy).toFixed(2)];
+    if (id === "pulse") for (let i = 0; i <= 2 * n; i++) l.push({ t: win.t0 + i * step / 2, v: rv * (i % 2 ? 1 + a / 100 : 1), ease: pEase(def, p, slot, o.ease) });
+    else if (id === "spin") for (let i = 0; i <= n; i++) l.push({ t: win.t0 + i * step, v: rv + i * a, ease: o.ease ? pEase(def, p, slot, o.ease) : "linear" });
+    else if (id === "wiggle") { const rnd = pSeed(ly.key + "|wiggle"); for (let i = 0; i <= 4 * n; i++) { const edge = i === 0 || i === 4 * n; l.push({ t: win.t0 + i * step / 4, v: edge ? pos(0, 0) : pos((rnd() * 2 - 1) * a, (rnd() * 2 - 1) * a), ease: "sine.inOut" }); } }
+    else for (let i = 0; i <= 4 * n; i++) {                          // a sine: quarter cycles, out of the middle, into the ends
+      const w = [0, -1, 0, 1][i % 4] * a; l.push({ t: win.t0 + i * step / 4, v: p === "position" ? pos(0, w) : rv + w, ease: i % 2 ? "sine.in" : "sine.out" });
+    }
+    keys[p] = l; return { keys, win, dur, slot };
+  }
+  const pInWin = (k, w) => k.t >= w.t0 - 1e-3 && k.t <= w.t1 + 1e-3;
+  const pNorm = (p, keys) => keys.slice().sort((a, b) => a.t - b.t).slice(0, 200).map((k) => { const o = { t: +Math.max(0, +k.t).toFixed(4), v: kfRound(p, k.v) }; if (k.ease != null && k.ease !== "linear") o.ease = k.ease; return o; });
+  /** Which of the scene's own animations a preset would replace there: property labels. */
+  function presetReplaces(ly, id, o = {}) {
+    const { win } = presetKeys(ly, id, o), tr = kfTracks(ly);
+    return PRESET[id].props.filter((p) => { const t = tr[p]; if (!t || t.edited) return false; const k = t.keys;
+      return k.some((x) => pInWin(x, win)) || k.some((x, i) => k[i + 1] && x.t < win.t0 && k[i + 1].t > win.t0 && !sameV(x.v, k[i + 1].v)); }).map((p) => (EC_P[p] || { label: p }).label.toLowerCase());
+  }
+  /** Apply a preset to a layer: its keys replace the keys in its window (the scene's own keys elsewhere are kept, copied), and the hint is saved. */
+  function presetApply(ly, id, o = {}) {
+    const def = PRESET[id]; if (!def || !pAvail(id) || !ly || !ly.el) return;
+    const { keys, win, dur, slot } = presetKeys(ly, id, o), K = { ...fov("keyframes") }, e = { ...(K[ly.key] || {}) }, hint = { ...(e._preset || {}) }, old = hint[slot];
+    if (old && PRESET[old.id]) { const ow = pWin(ly, slot, +old.dur || 0.4, hint); for (const p of PRESET[old.id].props) if (!keys[p] && Array.isArray(e[p])) { const l = e[p].filter((k) => !pInWin(k, ow)); if (l.length) e[p] = l; else delete e[p]; } }
+    for (const [p, l] of Object.entries(keys)) e[p] = pNorm(p, [...(Array.isArray(e[p]) ? e[p] : ecKeys(ly, p)).filter((k) => !pInWin(k, win)), ...l]);
+    hint[slot] = { id, dur: +dur.toFixed(4) }; if (o.amount != null && Number.isFinite(+o.amount)) hint[slot].amount = +o.amount; if (o.ease) hint[slot].ease = o.ease; if (o.beats && pBeat()) hint[slot].beats = +o.beats;
+    e._preset = hint; K[ly.key] = e; setFov("keyframes", K); applyKeyframes(); saveOverrides();
+    renderEC(); renderTimeline(); if (S.leftTab === "presets") renderLeft();
+  }
+  /** Take a slot's preset off: its keys in its window go (a property left with none plays the scene's own animation again). */
+  function presetRemove(ly, slot) {
+    const K = { ...fov("keyframes") }, e = { ...(K[ly.key] || {}) }, hint = { ...(e._preset || {}) }, old = hint[slot]; if (!old) return;
+    const w = pWin(ly, slot, +old.dur || 0.4, hint);
+    for (const p of (PRESET[old.id] || { props: [] }).props) if (Array.isArray(e[p])) { const l = e[p].filter((k) => !pInWin(k, w)); if (l.length) e[p] = l; else delete e[p]; }
+    delete hint[slot]; if (Object.keys(hint).length) e._preset = hint; else delete e._preset;
+    if (Object.keys(e).length) K[ly.key] = e; else delete K[ly.key];
+    setFov("keyframes", K); applyKeyframes(); saveOverrides(); renderEC(); renderTimeline(); if (S.leftTab === "presets") renderLeft();
+  }
+  /** A preset card: its looping demo (CSS, on a grey square) and its name. */
+  const pCard = (id, on) => `<button type="button" class="scrubline-pcard${on ? " is-on" : ""}" data-preset="${id}" aria-pressed="${!!on}" title="${esc(PRESET[id].name)}${PRESET[id].slot === "loop" ? "" : " · " + PRESET[id].slot}"><span class="scrubline-pv pv-${id}" aria-hidden="true"><i></i></span><span class="scrubline-pcard__n">${esc(PRESET[id].name)}</span></button>`;
+  const pShelves = (cur, only) => P_SHELF.filter(([s]) => !only || s === only).map(([s, name]) => `<div class="scrubline-pshelf"><span class="sl-eyebrow">${name}</span><div class="scrubline-pgrid">${Object.keys(PRESET).filter((id) => PRESET[id].slot === s && pAvail(id)).map((id) => pCard(id, cur && cur[s] && cur[s].id === id)).join("")}</div></div>`).join("");
+  const pChipText = (h) => P_SHELF.filter(([s]) => h[s] && PRESET[h[s].id]).map(([s, n]) => `${n} · ${PRESET[h[s].id].name}`);
+  /** Left panel → Presets: the shelves; a click applies one to the selected layer (default options; Animate has the options). */
+  function renderPresets(box) {
+    const ly = ecLy(), h = ly ? (fov("keyframes")[ly.key] || {})._preset || {} : {};
+    box.innerHTML = `<div class="scrubline-presets"><p class="t-caption c-3">${ly ? `Click a preset to animate <b>${esc(ly.name)}</b>${pBeat() ? " (one beat)" : ""}. Options: <b>Animate</b> in the inspector.` : "Select a layer, then click a preset to animate it."}</p>${pShelves(h)}</div>`;
+    box.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => {
+      const l = ecLy(); if (!l || !S.canEdit) return toast({ icon: "i-alert", title: l ? "View only" : "Select a layer first", text: l ? "" : "Click a layer in the timeline or the picture, then a preset." });
+      const id = b.dataset.preset; presetApply(l, id, pBeat() ? { beats: PRESET[id].slot === "loop" ? 2 : 1 } : {});
+      toast({ title: `${P_SHELF.find(([s]) => s === PRESET[id].slot)[1]} · ${PRESET[id].name}`, text: `Applied to ${l.name}. Its keys are ordinary keyframes: edit them in Effect Controls.` });
+    }));
+  }
+  /** The Animate popover (inspector header, or a preset chip on a layer bar): the shelves and the options for the selected layer. */
+  function openAnimate(anchor, key, slot) {
+    document.getElementById("scrubline-anim")?.remove();
+    const ly = selItem(key); if (!ly || !ly.el) return;
+    const h0 = (fov("keyframes")[key] || {})._preset || {};
+    slot ||= ["in", "out", "loop"].find((s) => h0[s]) || "in";
+    const cur = h0[slot], A = S.anim = { key, slot, id: cur ? cur.id : null, beat: !!pBeat() && (!cur || !!cur.beats || !cur.dur), beats: cur && cur.beats || (slot === "loop" ? 2 : 1), dur: cur ? cur.dur : null, amount: cur && cur.amount, ease: cur && cur.ease || "" };
+    const pop = document.createElement("div"); pop.id = "scrubline-anim"; pop.className = "scrubline-anim"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Animate " + ly.name);
+    root.appendChild(pop);
+    const opts = () => ({ ...(A.beat && pBeat() ? { beats: +A.beats || 1 } : { dur: +A.dur || pDur(A.slot) }), ...(A.amount != null && A.amount !== "" ? { amount: +A.amount } : {}), ...(A.ease ? { ease: A.ease } : {}) });
+    const curve = (e) => { const f = window.ScrublineRuntime.easeOf(e, window.gsap), pts = []; for (let i = 0; i <= 24; i++) pts.push(`${(i / 24 * 40).toFixed(1)},${(26 - f(i / 24) * 22).toFixed(1)}`); return `<svg class="scrubline-anim__curve" viewBox="0 -4 40 34" width="48" height="30" aria-hidden="true"><polyline points="${pts.join(" ")}"/></svg>`; };
+    const draw = () => {
+      const l = selItem(key); if (!l) return close();
+      const h = (fov("keyframes")[key] || {})._preset || {}, def = A.id && PRESET[A.id], dis = S.canEdit ? "" : " disabled";
+      const rep = def ? presetReplaces(l, A.id, opts()) : [], dirs = def && def.src && /^slide-/.test(def.src) ? ["up", "down", "left", "right"] : null;
+      const durRow = A.beat && pBeat() ? `<input class="sl-input scrubline-num__in" data-an="beats" inputmode="decimal" value="${esc(String(A.beats))}" aria-label="Beats"${dis}><span class="scrubline-num__u">${A.slot === "loop" ? "beats a cycle" : "beats"}</span>`
+        : `<input class="sl-input scrubline-num__in" data-an="dur" inputmode="decimal" value="${esc(fmtN(A.dur || pDur(A.slot), 2))}" aria-label="Duration"${dis}><span class="scrubline-num__u">${A.slot === "loop" ? "s a cycle" : "s"}</span>`;
+      const e0 = def ? pEase(def, def.props.find((p) => p !== "opacity") || def.props[0], A.slot, A.ease || (A.id === "spin" ? "linear" : "")) : "power2.out";
+      pop.innerHTML = `<div class="scrubline-anim__h"><b class="t-title-s">Animate</b><span class="t-caption c-3">${esc(l.name)}</span><button type="button" class="sl-btn sl-btn--quiet sl-btn--icon sl-btn--sm scrubline-ml" data-an-x aria-label="Close">${icon("i-x")}</button></div>
+        <div class="sl-seg scrubline-anim__slots">${P_SHELF.map(([s, n]) => `<button type="button" class="sl-seg__opt" data-an-slot="${s}" aria-pressed="${s === A.slot}">${n}${h[s] ? " ●" : ""}</button>`).join("")}</div>
+        ${pShelves({ [A.slot]: A.id ? { id: A.id } : null }, A.slot)}
+        ${def ? `<div class="scrubline-anim__o">
+          <label class="scrubline-prop"><span class="scrubline-prop__l">${A.slot === "loop" ? "Cycle" : "Duration"}</span><span class="scrubline-prop__c"><span class="scrubline-num">${durRow}</span>${pBeat() ? `<label class="scrubline-check t-caption"><input type="checkbox" data-an-beat${A.beat ? " checked" : ""}${dis}> Match the beat</label>` : ""}</span></label>
+          ${def.amt ? `<label class="scrubline-prop"><span class="scrubline-prop__l">${esc(def.amt[0])}</span><span class="scrubline-prop__c"><span class="scrubline-num"><input class="sl-input scrubline-num__in" data-an="amount" inputmode="decimal" value="${esc(String(A.amount ?? def.amt[2]))}" aria-label="${esc(def.amt[0])}"${dis}><span class="scrubline-num__u">${esc(def.amt[1])}</span></span></span></label>` : ""}
+          <label class="scrubline-prop"><span class="scrubline-prop__l">Ease</span><span class="scrubline-prop__c"><select class="sl-input scrubline-sel" data-an="ease" aria-label="Ease"${dis}><option value="">Preset's own</option>${P_EASES.map((x) => `<option value="${x}"${x === A.ease ? " selected" : ""}>${x === "linear" ? "Linear" : x.replace(/^\w/, (c) => c.toUpperCase())}</option>`).join("")}</select>${curve(e0)}</span></label>
+          ${dirs ? `<div class="scrubline-prop"><span class="scrubline-prop__l">Direction</span><div class="scrubline-prop__c sl-seg">${dirs.map((d) => `<button type="button" class="sl-seg__opt" data-an-dir="${d}" aria-pressed="${def.src === "slide-" + d}">${d[0].toUpperCase() + d.slice(1)}</button>`).join("")}</div></div>` : ""}
+          ${rep.length ? `<p class="t-caption scrubline-anim__warn">${icon("i-alert")} Replaces the scene's own ${A.slot === "in" ? "entrance" : A.slot === "out" ? "exit" : "animation"} of ${esc(rep.join(" and "))}.</p>` : ""}
+        </div>` : `<p class="t-caption c-3">Pick a preset. It writes keyframes you can edit afterwards.</p>`}
+        <div class="scrubline-anim__f">${h[A.slot] && S.canEdit ? `<button type="button" class="sl-btn sl-btn--sm sl-btn--quiet" data-an-rm>Remove ${esc(P_SHELF.find(([s]) => s === A.slot)[1])}</button>` : ""}<span class="scrubline-ml"></span><button type="button" class="sl-btn sl-btn--sm sl-btn--primary" data-an-apply${def && S.canEdit ? "" : " disabled"}>Apply</button></div>`;
+      pop.querySelector("[data-an-x]").addEventListener("click", close);
+      pop.querySelectorAll("[data-an-slot]").forEach((b) => b.addEventListener("click", () => { A.slot = b.dataset.anSlot; const c = h[A.slot]; A.id = c ? c.id : null; A.amount = c && c.amount; A.ease = c && c.ease || ""; A.beats = c && c.beats || (A.slot === "loop" ? 2 : 1); A.dur = c ? c.dur : null; draw(); }));
+      pop.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => { if (A.id !== b.dataset.preset) { A.id = b.dataset.preset; A.amount = null; } draw(); }));
+      pop.querySelectorAll("[data-an-dir]").forEach((b) => b.addEventListener("click", () => { A.id = A.slot === "in" ? "slide-" + b.dataset.anDir : "slide-" + b.dataset.anDir + "-out"; draw(); }));
+      pop.querySelector("[data-an-beat]")?.addEventListener("change", (e) => { A.beat = e.target.checked; draw(); });
+      pop.querySelectorAll("[data-an]").forEach((inp) => { inp.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") inp.blur(); }); inp.addEventListener("change", () => { const k = inp.dataset.an; A[k] = k === "ease" ? inp.value : inp.value === "" ? null : parseFloat(inp.value); draw(); }); });
+      pop.querySelector("[data-an-rm]")?.addEventListener("click", () => { presetRemove(l, A.slot); draw(); });
+      pop.querySelector("[data-an-apply]").addEventListener("click", () => { presetApply(l, A.id, opts()); draw(); });
+      const r = anchor && anchor.isConnected ? anchor.getBoundingClientRect() : { left: innerWidth / 2, right: innerWidth / 2, bottom: 120 }, pr = pop.getBoundingClientRect();
+      pop.style.left = clamp(r.right - pr.width, 8, innerWidth - pr.width - 8) + "px"; pop.style.top = clamp(r.bottom + 6, 8, innerHeight - pr.height - 8) + "px";
+    };
+    const close = () => { pop.remove(); S.anim = null; document.removeEventListener("pointerdown", out, true); document.removeEventListener("keydown", esck, true); };
+    const out = (e) => { if (!pop.contains(e.target) && !(anchor && anchor.contains(e.target))) close(); }, esck = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+    setTimeout(() => { document.addEventListener("pointerdown", out, true); document.addEventListener("keydown", esck, true); });
+    draw();
   }
   function renderInspector() {
     if (FRAME_MODE || !S.fmt) return;
@@ -2428,7 +2648,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     else if (ly) {
       const el = ly.el, k = KIND[ly.kind] || KIND.shape, tws = ly.tws.length || ly.segs.length;
       const st = (el && el.id && (S.overrides.styles || {})[el.id]) || {}, cs = el ? getComputedStyle(el) : null;
-      h += `<div class="scrubline-ih"><div class="scrubline-eh"><span class="sl-i ${k[0]}" style="color:${k[1]}" aria-hidden="true"></span><b class="t-title-m">${esc(ly.name)}</b><span class="sl-chip">${esc(ly.kind.toUpperCase())}</span>${S.canEdit ? `<button class="sl-btn sl-btn--sm sl-btn--icon sl-btn--quiet scrubline-lmenu-b" type="button" data-lmenu title="Layer menu: reset its edits" aria-label="Layer menu" aria-haspopup="menu">⋯</button>` : ""}</div>
+      h += `<div class="scrubline-ih"><div class="scrubline-eh"><span class="sl-i ${k[0]}" style="color:${k[1]}" aria-hidden="true"></span><b class="t-title-m">${esc(ly.name)}</b><span class="sl-chip">${esc(ly.kind.toUpperCase())}</span>${el && ly.scene && S.mounts.some((x) => x.cid === ly.scene) && !isHidden(ly.key) && !many.length ? `<button class="sl-btn sl-btn--sm scrubline-ml" type="button" data-animate title="Animation presets: In, Out, Loop"${dis}>Animate</button>` : ""}${S.canEdit ? `<button class="sl-btn sl-btn--sm sl-btn--icon sl-btn--quiet scrubline-lmenu-b" type="button" data-lmenu title="Layer menu: reset its edits" aria-label="Layer menu" aria-haspopup="menu">⋯</button>` : ""}</div>
         <p class="t-mono c-3 scrubline-ih__sub">${esc(ly.id)} · ${esc(sceneName(ly.scene))} · ${ly.a.toFixed(2)}–${ly.b.toFixed(2)} s</p></div>`;
       const fields = textFields(el);
       if (fields.length) {
@@ -2480,11 +2700,15 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         xb += `<p class="t-caption c-3">Applies for the whole scene${S.project.formats.length > 1 ? ", in this format" : ""}. The element's own animation still plays. Or drag it in the picture.</p>`;
         h += grp("xf", "Transform", xb, { edits: ["x", "y", "rotate", "scale", "scaleX"].filter((k2) => k2 in t).length });
       } else if (el && !ek) h += `<div class="sl-section"><p class="t-body-s c-2">${esc(CANT)}</p></div>`;
+      if (el && el.id && !hid && !many.length) {                              // blend mode: a static style (not keyframable)
+        const bm = st.mixBlendMode || cs.mixBlendMode || "normal";
+        h += grp("look", "Appearance", prow("Blend", `<select class="sl-input scrubline-sel" data-blend aria-label="Blend mode"${dis}>${BLENDS.map(([v, l]) => `<option value="${v}"${v === bm ? " selected" : ""}>${esc(l)}</option>`).join("")}${BLENDS.some(([v]) => v === bm) ? "" : `<option value="${esc(bm)}" selected>${esc(bm)}</option>`}</select>`, { prop: "mixBlendMode", edited: "mixBlendMode" in st }), { dflt: false, edits: "mixBlendMode" in st ? 1 : 0 });
+      }
       // Time: the clip's four handles, one store each (docs/studio-editor/01-edit-model.md): Start (timing), In / Out (trim), Speed (duration)
       const ck = isRetimable(ly) && clipOf(ly.key);
       if (ck) h += grp("time", "Time", timeSection(ly), { edits: ["time", "speed", "trim"].filter((f) => ck.edited[f]).length });
       const hasEC = el && !hid && ly.scene && S.mounts.some((x) => x.cid === ly.scene) && !many.length;
-      if (hasEC) h += grp("kf", "Effect Controls", `<div class="scrubline-ec" id="scrubline-ec"></div>`, { dflt: false, edits: Object.keys(fov("keyframes")[ly.key] || {}).length });
+      if (hasEC) h += grp("kf", "Effect Controls", `<div class="scrubline-ec" id="scrubline-ec"></div>`, { dflt: false, edits: Object.keys(fov("keyframes")[ly.key] || {}).filter((p) => p !== "_preset").length });
       if (!el) h += `<div class="sl-section"><p class="t-body-s c-2">${esc(CANT)}</p></div>`;
     } else if (S.selScene && S.allMounts && S.allMounts.find((m) => m.cid === S.selScene)) {
       const m = S.allMounts.find((x) => x.cid === S.selScene), e = fov("scenes")[m.cid] || {}, ex = sceneExit(m);
@@ -2515,6 +2739,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     wireInspector(box, ly);
     wireAudioPanel(box, lane);
     renderEC(); ecWide();
+    if (S.leftTab === "presets" && S.pKey !== S.sel) { S.pKey = S.sel; renderLeft(); }   // the Presets tab names the selected layer
   }
   /** The inspector's Time section: Start, In / Out (film seconds), Speed % with presets and the length it gives, Fade out at Out, and a caption of what's edited. */
   function timeSection(ly) {
@@ -2580,11 +2805,13 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     box.querySelectorAll("[data-trim-fade]").forEach((b) => b.addEventListener("change", () => { const f = box.querySelector('[data-num="c-fade"]'); setClip(ly.key, { fade: b.checked ? num(f && f.value, 0.2) || 0.2 : null }); renderInspector(); }));
     box.querySelectorAll("[data-speed]").forEach((b) => b.addEventListener("click", () => { setClip(ly.key, { speed: +b.dataset.speed / 100 }); renderInspector(); }));
     box.querySelectorAll("[data-lmenu]").forEach((b) => b.addEventListener("click", (e) => { const r = b.getBoundingClientRect(); e.stopPropagation(); layerMenu(ly.key, r.left, r.bottom + 4); }));
+    box.querySelectorAll("[data-animate]").forEach((b) => b.addEventListener("click", () => openAnimate(b, ly.key)));
     box.querySelectorAll("[data-lock]").forEach((b) => b.addEventListener("click", () => { (S.lock ||= {})[ly.key] = !locked(ly.key); drawSel(); renderInspector(); }));
     if (!id) return;
     box.querySelectorAll("[data-font]").forEach((sel) => sel.addEventListener("change", () => {
       const p = sel.dataset.font; setStyle(id, { [p]: p === "fontFamily" ? cssFam(sel.value) : sel.value }); renderInspector();
     }));
+    box.querySelectorAll("[data-blend]").forEach((sel) => sel.addEventListener("change", () => { setStyle(id, { mixBlendMode: sel.value === "normal" ? null : sel.value }); renderInspector(); }));
     box.querySelectorAll("[data-tog]").forEach((b) => b.addEventListener("click", () => { const on = b.getAttribute("aria-pressed") !== "true"; setStyle(id, { [b.dataset.tog]: on ? b.dataset.on : b.dataset.off }); renderInspector(); }));
     box.querySelectorAll("[data-seg]").forEach((b) => b.addEventListener("click", () => { setStyle(id, { [b.dataset.seg]: b.dataset.v }); renderInspector(); }));
     const fc = $("scrubline-f-color"); if (fc) { fc.addEventListener("input", () => { setStyle(id, { color: fc.value }, "color:" + id); fc.nextElementSibling.textContent = fc.value.toUpperCase(); }); fc.addEventListener("change", renderInspector); }
@@ -2985,9 +3212,10 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (FRAME_MODE || !S.fmt) return;
     root.classList.toggle("sl-studio--assets", S.leftTab === "assets" && !!(!!S.aSel || S.aview === "list" || S.atype !== "all" || !!S.aquery || S.aBrowse));   // wider while browsing
     panels.apply();
-    $("scrubline-tab-assets").setAttribute("aria-selected", S.leftTab === "assets"); $("scrubline-tab-versions").setAttribute("aria-selected", S.leftTab === "versions");
+    $("scrubline-tab-assets").setAttribute("aria-selected", S.leftTab === "assets"); $("scrubline-tab-versions").setAttribute("aria-selected", S.leftTab === "versions"); $("scrubline-tab-presets").setAttribute("aria-selected", S.leftTab === "presets");
     const box = $("scrubline-left");
     if (S.leftTab === "versions") return renderVersions(box);
+    if (S.leftTab === "presets") return renderPresets(box);
     const cid = (sceneAt(S.cur) || {}).cid, base = (a) => a.path.split("/").pop();
     let list = S.assets.filter((a) => (S.atype === "all" || a.type === S.atype) && (!S.aused || a.all || (a.scenes || []).includes(cid)) && (!S.aquery || a.path.toLowerCase().includes(S.aquery.toLowerCase())));
     list = list.sort(S.asort === "size" ? (a, b) => b.size - a.size : S.asort === "type" ? (a, b) => a.type.localeCompare(b.type) || base(a).localeCompare(base(b)) : (a, b) => base(a).localeCompare(base(b)));
@@ -3471,6 +3699,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     $("scrubline-export-btn").hidden = STATIC; $("scrubline-export-btn").addEventListener("click", () => openExport({}));
     $("scrubline-tab-assets").addEventListener("click", () => { S.leftTab = "assets"; renderLeft(); });
     $("scrubline-tab-versions").addEventListener("click", () => { S.leftTab = "versions"; renderLeft(); });
+    $("scrubline-tab-presets").addEventListener("click", () => { S.leftTab = "presets"; renderLeft(); });
     $("scrubline-round").addEventListener("click", (e) => { e.stopPropagation(); const m = $("scrubline-round-menu"); m.hidden = !m.hidden; $("scrubline-round").setAttribute("aria-expanded", !m.hidden); });
     $("scrubline-round-menu").addEventListener("click", (e) => { const b = e.target.closest("[data-round]"); if (!b) return; $("scrubline-round-menu").hidden = true; S.leftTab = "versions"; S.openRound = +b.dataset.round; renderLeft(); });
     document.addEventListener("click", (e) => { if (!e.target.closest(".scrubline-menuwrap")) $("scrubline-round-menu").hidden = true; });
@@ -3601,7 +3830,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       if (e.button === 0 && e.target.closest(".scrubline-loopstrip, .scrubline-loopband")) {   // the ruler's top strip: drag a loop range
         e.preventDefault(); S.ldrag = { x0: e.clientX, t0: snapMarker(tAt(e.clientX - tracks.getBoundingClientRect().left), e.metaKey || e.ctrlKey), was: S.loop, moved: false }; tracks.setPointerCapture(e.pointerId); return;
       }
-      if (e.target.closest("[data-sdel], [data-srestore], [data-restore-bar], [data-untime-bar]")) return;    // buttons on the track: their click does it
+      if (e.target.closest("[data-sdel], [data-srestore], [data-restore-bar], [data-untime-bar], [data-pchip]")) return;    // buttons on the track: their click does it
       if (e.button === 2 && e.target.closest(".sl-tbar[data-key]")) return;                                   // right-click: the layer menu
       const sh = e.target.closest("[data-sh]");
       if (sh && S.canEdit) {                                                  // a scene's right edge: lengthen or shorten it
@@ -3763,6 +3992,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       const sd = e.target.closest("[data-sdel]"); if (sd) { e.stopPropagation(); return deleteScene(sd.dataset.sdel); }
       const sr = e.target.closest("[data-srestore]"); if (sr) { e.stopPropagation(); return setScenes({ [sr.dataset.srestore]: { removed: false } }); }
       const rb = e.target.closest("[data-restore-bar]"); if (rb) { e.stopPropagation(); return setHidden([rb.dataset.restoreBar], false); }
+      const pc = e.target.closest("[data-pchip]"); if (pc) { e.stopPropagation(); return openAnimate(pc, pc.dataset.pchip); }
       const ub = e.target.closest("[data-untime-bar]"); if (ub) { e.stopPropagation(); const ly = allLayers().find((l) => l.key === ub.dataset.untimeBar);
         if (ly) { setClip(ly.key, { start: null }); renderInspector(); } return; } const r = e.target.closest("[data-retry-lane]"); if (r) { const l = S.lanes.find((y) => y.key === r.dataset.retryLane); if (l) { ss.del("scrubline.peaks." + l.path); loadPeaks(l); } } });
     new ResizeObserver(() => renderTimeline()).observe(tracks);

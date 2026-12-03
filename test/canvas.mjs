@@ -367,6 +367,76 @@ try {
   const sc = ov().keyframes.landscape["title:title-star"].scale; assert.ok(sc[1].v > 1.02, "dragging the graph point up raised the value: " + JSON.stringify(sc));
   console.log("keyframes: the scene's own keys per property ✓ · drag (frame snap), only that property overridden ✓ · stopwatch, value → key, Hold ✓ · bar keys, bake ✓ · keys follow the layer ✓ · reset, undo ✓ · playhead scrub, graph drag ✓");
   }
+  // ---------------------------------------------------------------- adjustments, blend mode and animation presets (docs/studio-editor/06-effects-and-presets.md)
+  {
+  // brightness and blur keyed together compose into one filter, in a fixed order; on the subtitle, whose own tween animates
+  // blur (8 → 0 px over 1.5–1.8 s), a keyed brightness composes with the scene's blur as it plays
+  writeOv({ keyframes: { landscape: { "title:title-star": { bright: [{ t: 0, v: 1.5 }], blur: [{ t: 0, v: 0, ease: "linear" }, { t: 1, v: 4 }] },
+    "title:title-sub": { bright: [{ t: 0, v: 0.5 }] } } } });
+  await open("?t=1.5&format=landscape");
+  const filt = (id, t) => S(([id, t]) => { window.scrubline.seek(t); return getComputedStyle(document.getElementById(id)).filter; }, [id, t]);
+  assert.equal(await filt("title-star", 0.5), "blur(2px) brightness(1.5)", "blur and brightness keyed together compose (blur first)");
+  assert.equal(await filt("title-star", 2), "blur(4px) brightness(1.5)");
+  const mid = await filt("title-sub", 1.6), end = await filt("title-sub", 2.2);
+  assert.ok(/^blur\((?!0px)[\d.]+px\) brightness\(0\.5\)$/.test(mid) && /^blur\(0px\) brightness\(0\.5\)$/.test(end), `the scene's own blur tween keeps playing under a keyed brightness: ${mid} · ${end}`);
+  await page.click('.sl-tl__lbl[data-key="title:title-sub"]');
+  const kfg = page.locator('details[data-grp="kf"]'); if (!(await kfg.evaluate((d) => d.open))) await kfg.locator("summary").click();
+  await until("adjustment rows", () => S(() => ["bright", "contrast", "sat", "hue", "grey"].every((p) => document.querySelector(`[data-ec-row="${p}"]`))));
+  assert.ok(await S(() => document.querySelectorAll('.scrubline-kf[data-kf="blur"]').length === 2), "the scene's own blur keys are read from its filter tween");
+  let read = bake(); assert.ok(/"bright": \[\{"t": 0, "v": 0\.5\}\]/.test(read("compositions/01-title.html")), "the bake installs the adjustments");
+  // blend mode: a static style, in the studio and the bake
+  await page.click('.sl-tl__lbl[data-key="title:title-star"]');
+  const look = page.locator('details[data-grp="look"]'); if (!(await look.evaluate((d) => d.open))) await look.locator("summary").click();
+  await page.selectOption("[data-blend]", "screen");
+  await until("blend saved", () => ov().styles?.["title-star"]?.mixBlendMode === "screen");
+  assert.equal(await S(() => getComputedStyle(document.getElementById("title-star")).mixBlendMode), "screen");
+  read = bake(); assert.ok(/id="title-star"[^>]*mix-blend-mode: screen !important/.test(read("compositions/01-title.html")), "the bake writes the blend mode");
+  console.log("adjustments: brightness + blur compose into one filter ✓ · a keyed brightness over the scene's own blur tween ✓ · rows, baked ✓ · blend mode (studio, bake) ✓");
+
+  // presets: Slide up (Animate popover) writes position and opacity keys over one beat from the layer's start, ending at its resting place
+  writeOv({});
+  await open("?t=1.0&format=landscape");
+  await page.click('.sl-tl__lbl[data-key="title:title-star"]');
+  const rest = await S(() => { const e = document.getElementById("title-star"); return [+gsap.getProperty(e, "x"), +gsap.getProperty(e, "y")]; });
+  const beat = await S(() => { const b = window.scrubline.state.beats; return (b[b.length - 1] - b[0]) / (b.length - 1); });
+  await page.click("[data-animate]");
+  await until("animate popover", () => S(() => !!document.querySelector('#scrubline-anim [data-preset="slide-up"]')));
+  await page.click('#scrubline-anim [data-preset="slide-up"]');
+  await until("options", () => S(() => !!document.querySelector("#scrubline-anim [data-an-apply]:not([disabled])")));
+  assert.ok(await S(() => /Replaces the scene's own entrance of opacity/.test(document.getElementById("scrubline-anim").textContent)), "it warns that it replaces the scene's own fade-in");
+  await page.click("#scrubline-anim [data-an-apply]");
+  await until("slide up saved", () => ov().keyframes?.landscape?.["title:title-star"]?._preset?.in?.id === "slide-up");
+  let K = ov().keyframes.landscape["title:title-star"];
+  assert.ok(K.position && K.opacity, "position and opacity keys: " + JSON.stringify(K));
+  assert.equal(K.position[0].t, 0); assert.equal(K.opacity[0].v, 0); assert.ok(Math.abs(K.position[0].v[1] - rest[1] - 120) < 0.01, "it starts 120 px lower");
+  const endK = K.position.find((k) => Math.abs(k.t - beat) < 2e-3);
+  assert.ok(endK && Math.abs(endK.v[0] - rest[0]) < 0.01 && Math.abs(endK.v[1] - rest[1]) < 0.01, `it ends at the resting place after one beat (${beat.toFixed(3)} s): ${JSON.stringify(K.position)} vs ${rest}`);
+  const y0 = await S(() => { window.scrubline.seek(0.02); return +gsap.getProperty(document.getElementById("title-star"), "y"); });
+  assert.ok(y0 > rest[1] + 60, "it plays: lower at the start " + y0);
+  await until("chip", () => S(() => /In · Slide up/.test(document.querySelector('[data-pchip="title:title-star"]')?.textContent || "")));
+  await page.keyboard.press("Escape");
+  // Presets tab: a click applies Pop (replacing Slide up's position keys in its window); Wiggle loops, deterministically
+  await page.click("#scrubline-tab-presets");
+  await until("presets tab", () => S(() => !!document.querySelector('#scrubline-left [data-preset="pop"]')));
+  await page.click('#scrubline-left [data-preset="pop"]');
+  await until("pop saved", () => ov().keyframes?.landscape?.["title:title-star"]?._preset?.in?.id === "pop");
+  K = ov().keyframes.landscape["title:title-star"];
+  assert.ok(K.scale && K.scale[0].ease === "back.out(1.7)" && !K.position, "Pop writes scale (back.out) and takes Slide up's position keys away: " + JSON.stringify(K));
+  await page.click('#scrubline-left [data-preset="wiggle"]');
+  await until("wiggle saved", () => ov().keyframes?.landscape?.["title:title-star"]?._preset?.loop?.id === "wiggle");
+  const w1 = JSON.stringify(ov().keyframes.landscape["title:title-star"].position);
+  await page.click('#scrubline-left [data-preset="wiggle"]'); await page.waitForTimeout(400);
+  assert.equal(JSON.stringify(ov().keyframes.landscape["title:title-star"].position), w1, "Wiggle is seeded: the same keys again");
+  assert.ok(JSON.parse(w1)[0].t >= beat - 2e-3, "the loop starts after the In");
+  await until("two chips", () => S(() => /In · Pop · Loop · Wiggle/.test(document.querySelector('[data-pchip="title:title-star"]')?.textContent || "")));
+  // editing a key drops that preset's chip (its keys are ordinary keys now)
+  await page.click('.sl-tl__lbl[data-key="title:title-star"]');
+  if (!(await kfg.evaluate((d) => d.open))) await kfg.locator("summary").click();
+  await until("scale reset", () => S(() => !!document.querySelector('[data-ec-reset="scale"]')));
+  await page.click('[data-ec-reset="scale"]');
+  await until("pop chip gone", () => !ov().keyframes.landscape["title:title-star"]._preset?.in && ov().keyframes.landscape["title:title-star"]._preset?.loop);
+  console.log("presets: Slide up (popover) writes position + opacity keys ending at the resting place after one beat ✓ · the replace warning ✓ · chip ✓ · Pop from the Presets tab ✓ · seeded Wiggle after the In ✓ · editing drops the chip ✓");
+  }
 
   // ---------------------------------------------------------------- the clip (docs/studio-editor/01-edit-model.md): each gesture writes one store
   // The star (0–0.6 s in the title, no exit, so its bar runs to the scene's end) with keys of its own: they follow Start and Speed, not In / Out.
