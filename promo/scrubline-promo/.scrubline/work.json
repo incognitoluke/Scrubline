@@ -351,10 +351,10 @@
       "after": [
         "r2-media"
       ],
-      "state": "working",
+      "state": "done",
       "owner": "claude",
       "started": "2026-12-03T23:59:37.593Z",
-      "finished": null
+      "finished": "2026-12-03T23:59:43.449Z"
     },
     {
       "id": "r2-outro",
@@ -373,5 +373,5 @@
       "finished": null
     }
   ],
-  "updated": "2026-12-03T23:59:39.813Z"
+  "updated": "2026-12-03T23:59:43.449Z"
 }
