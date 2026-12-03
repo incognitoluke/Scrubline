@@ -26,12 +26,6 @@
   const CELLS = Array.from({ length: COLS * 2 }, (_, i) => (NOTES.has(i) ? "note" : LIT.has(i) ? "lit" : ""));
   const TL_LABELS = ["00:00", "00:02.40", "00:05.10", "00:07.20", "00:10.20"];   // placed by landing.css (.mm-tl__labels > span:nth-child)
 
-  const STEPS = [
-    { n: "I.", h: "Claude builds the cut", t: "From a brief, in your GitHub repository. Real scenes, fonts and music: exactly what renders." },
-    { n: "II.", h: "You watch and pin notes", t: "Press C, click the frame, type. The note keeps the moment, the spot and what it points at." },
-    { n: "III.", h: "Claude fixes and replies", t: "It looks at that exact frame, changes the source and says what changed. Before and after is one click." },
-    { n: "IV.", h: "Every round is kept", t: "Each round is a saved version with its notes and fixes. The history is the audit trail." },
-  ];
   const FINE = [
     { h: "No copies", t: "Scrubline reads the film straight from GitHub and writes comments and edits back as new versions there." },
     { h: "Your sign-in stays put", t: "It lives in your browser and goes only to GitHub. The film’s own code runs separately and never sees it." },
@@ -112,26 +106,7 @@
     </div>
   </section>
 
-  <section class="mm-wrap mm-memosec">
-    <div class="mm-memosec__body">
-      <h2 class="mm-memosec__h">The client wants the headline bigger. Claude can have it done before the coffee’s cold.</h2>
-      <div class="mm-columns">
-        <p class="mm-dropcap">Videos built as code are easy for an agent to write and hard for a person to review. Scrubline puts the real film in front of everyone who has a say, in any browser, and turns their notes into work Claude can act on.</p>
-        <p>Each note is pinned to a moment and a spot in the frame. Claude looks at that exact frame, changes the source, and tells you what it changed. You check the before and after, and resolve it. Small things you can change yourself: a word, a colour, the brand colours for the whole film, the timing of a card or the level of the music.</p>
-      </div>
-    </div>
-  </section>
-
-  <section id="how" class="mm-wood">
-    <div class="mm-wrap mm-wood__in">
-      <div class="mm-wood__head"><h2 class="mm-caps mm-caps--88">A round, <span class="mm-c-ochre">start to finish.</span></h2></div>
-      <ol class="mm-steps">${STEPS.map((s) => `
-        <li><span class="mm-steps__n">${s.n}</span><b>${s.h}</b><span class="mm-steps__t">${s.t}</span></li>`).join("")}
-      </ol>
-    </div>
-  </section>
-
-  <section class="mm-wrap mm-fig">
+  <section id="how" class="mm-wrap mm-fig">
     <div class="mm-fig__head"><h2>The studio, after Claude’s reply.</h2></div>
     <div class="mm-fig__frame"><img src="/art/studio-replied.jpg" width="1440" height="900" loading="lazy" alt="The Scrubline studio on the sample film: a numbered note pinned to the frame, the layered timeline below, and the note with Claude’s reply on the right."></div>
   </section>

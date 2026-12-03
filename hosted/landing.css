@@ -51,8 +51,6 @@ body:has(.mm-landing) > .b-bar { display: none; }
 @media (prefers-reduced-motion: reduce) { .mm-tl__track, .mm-tl__tc { animation:none !important; } }
 .mm-cells > i { display:block; aspect-ratio:1; background:#3A3430; }
 .mm-cells > i.lit { background:#6B625B; } .mm-cells > i.note { background:var(--sl-p-ochre-500); }
-.mm-wood { background:var(--sl-p-walnut-900); color:var(--sl-p-paper-50); }
-.mm-dropcap::first-letter { float:left; font:400 76px/.8 var(--sl-font-display); padding:6px 10px 0 0; color:var(--sl-p-burgundy-800); }
 .mm .t-mono { font:400 12px/1.4 var(--sl-font-mono); font-variant-numeric:tabular-nums; }
 .mm .t-body-s { font:400 13px/1.45 var(--sl-font-ui); }
 /* Comment pin (sl.css), static */
@@ -249,21 +247,6 @@ body:has(.mm-landing) > .b-bar { display: none; }
 .mm-band__row { display:flex; gap:40px; align-items:end; flex-wrap:wrap; }
 .mm-band__lede { flex:1 1 420px; font:400 18px/1.55 var(--sl-font-ui); color:#D8CFC3; max-width:620px; }
 .mm-ctas { display:flex; gap:12px; flex-wrap:wrap; }
-/* memorandum */
-.mm-memosec { padding-top:96px; padding-bottom:96px; display:grid; grid-template-columns:repeat(12, minmax(0, 1fr)); gap:32px; }
-.mm-memosec__body { grid-column:span 8; display:grid; gap:24px; min-width:300px; }
-.mm-memosec__h { font:italic 400 56px/1.05 var(--sl-font-display); margin:0; }
-.mm-columns { columns:2 280px; column-gap:40px; font:400 16px/1.65 var(--sl-font-ui); color:#3A3430; }
-.mm-columns p { margin:0 0 14px; } .mm-columns p:last-child { margin:0; }
-/* a round, on walnut */
-.mm-wood__in { padding-top:88px; padding-bottom:96px; display:grid; gap:40px; }
-.mm-wood__head { display:flex; align-items:end; gap:32px; flex-wrap:wrap; }
-.mm-caps--88 { font-size:88px; color:var(--sl-p-paper-50); }
-.mm-steps { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); border-top:1px solid #8A7055; list-style:none; padding:0; margin:0; }
-.mm-steps li { display:grid; gap:12px; padding:24px 28px 0 0; align-content:start; min-width:200px; }
-.mm-steps__n { font:italic 400 64px/1 var(--sl-font-display); color:var(--sl-p-ochre-500); }
-.mm-steps b { font:600 20px/1.3 var(--sl-font-ui); }
-.mm-steps__t { font:400 15px/1.55 var(--sl-font-ui); color:#E2D6C2; }
 /* Fig. 1 */
 .mm-fig { padding-top:96px; padding-bottom:96px; display:grid; grid-template-columns:minmax(0, 1fr); gap:20px; }
 .mm-fig__head { display:flex; align-items:baseline; gap:20px; flex-wrap:wrap; }
@@ -280,17 +263,14 @@ body:has(.mm-landing) > .b-bar { display: none; }
 .mm-foot__nav { margin-left:auto; display:flex; gap:24px; }
 
 .mm :focus-visible { outline:2px solid var(--sl-p-burgundy-700); outline-offset:3px; }
-.mm-band :focus-visible, .mm-wood :focus-visible { outline-color:var(--sl-p-ochre-500); }
+.mm-band :focus-visible { outline-color:var(--sl-p-ochre-500); }
 
 /* ── Narrow screens: the design's rules (≤ 900px), then a phone layout ── */
 @media (max-width: 900px) {
   .mm-memo { display:none; }
   .mm-hero2__title { left:6%; top:20%; font-size:10cqw; }
-  .mm-caps, .mm-caps--88 { font-size:64px; }
+  .mm-caps { font-size:64px; }
   .mm-cells { gap:3px; }
-  .mm-memosec__body { grid-column:1 / -1; min-width:0; }
-  .mm-steps { grid-template-columns:repeat(2, minmax(0, 1fr)); row-gap:32px; }
-  .mm-steps li { min-width:0; }
   .mm-fine { grid-template-columns:repeat(2, minmax(0, 1fr)); }
   .mm-fine > div { min-width:0; }
 }
@@ -303,13 +283,8 @@ body:has(.mm-landing) > .b-bar { display: none; }
   .mm-btn { height:48px; }
   .mm-ctas, .mm-ctas .mm-btn { width:100%; justify-content:center; }
   .mm-band__lede { flex-basis:100%; font-size:17px; }
-  .mm-memosec, .mm-fig { padding-top:64px; padding-bottom:64px; }
-  .mm-memosec__h { font-size:38px; }
-  .mm-columns { columns:1; }
-  .mm-wood__in { padding-top:64px; padding-bottom:64px; }
-  .mm-caps, .mm-caps--88 { font-size:52px; }
-  .mm-steps { grid-template-columns:minmax(0, 1fr); }
-  .mm-steps li { padding-right:0; }
+  .mm-fig { padding-top:64px; padding-bottom:64px; }
+  .mm-caps { font-size:52px; }
   .mm-fig__head h2 { font-size:32px; }
   .mm-fig__frame { border-width:6px; box-shadow:8px 8px 0 var(--sl-p-burgundy-800); }
   .mm-fine { grid-template-columns:minmax(0, 1fr); padding-top:56px; padding-bottom:56px; }
