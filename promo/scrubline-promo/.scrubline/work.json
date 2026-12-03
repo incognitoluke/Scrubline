@@ -333,9 +333,9 @@
       "after": [
         "r2-media"
       ],
-      "state": "queued",
-      "owner": null,
-      "started": null,
+      "state": "working",
+      "owner": "claude",
+      "started": "2026-12-03T23:59:22.499Z",
       "finished": null
     },
     {
@@ -373,5 +373,5 @@
       "finished": null
     }
   ],
-  "updated": "2026-12-03T23:59:20.428Z"
+  "updated": "2026-12-03T23:59:22.499Z"
 }
