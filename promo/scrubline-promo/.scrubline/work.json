@@ -333,10 +333,10 @@
       "after": [
         "r2-media"
       ],
-      "state": "working",
+      "state": "done",
       "owner": "claude",
       "started": "2026-12-03T23:59:22.499Z",
-      "finished": null
+      "finished": "2026-12-03T23:59:33.572Z"
     },
     {
       "id": "r2-export",
@@ -373,5 +373,5 @@
       "finished": null
     }
   ],
-  "updated": "2026-12-03T23:59:31.669Z"
+  "updated": "2026-12-03T23:59:33.572Z"
 }
