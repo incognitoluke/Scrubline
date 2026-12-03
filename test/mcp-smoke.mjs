@@ -49,7 +49,7 @@ try {
   console.log("tools:", tools.join(", "));
   // the method reaches any MCP client (no skills needed): the initialize result's instructions, and the key rule in the tools
   const ins = client.getInstructions() || "";
-  for (const want of [/Plan first \(scrubline_plan\)/, /in parallel.*at most 4/, /share a file run one after another/, /npx hyperframes lint/, /Never hold finished work for a final checkpoint/, /skeleton/])
+  for (const want of [/^Session start: .*scrubline_open.*studio_link/, /Plan first \(scrubline_plan\)/, /in parallel.*at most 4/, /share a file run one after another/, /npx hyperframes lint/, /Never hold finished work for a final checkpoint/, /skeleton/])
     assert.match(ins, want, "instructions: " + want);
   const desc = Object.fromEntries((await client.listTools()).tools.map((t) => [t.name, t.description]));
   for (const t of ["scrubline_open", "scrubline_comments", "scrubline_checkpoint"]) assert.match(desc[t], /never hold finished work for a final checkpoint/i, t);
