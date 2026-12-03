@@ -2,9 +2,9 @@
   <style>
     #root { position: absolute; inset: 0; }
     .ty { display: inline-block; overflow: hidden; white-space: nowrap; vertical-align: bottom; width: 0; }
-    #pr-head { position: absolute; left: 0; right: 0; top: 80px; text-align: center; font: 400 104px/1 var(--font-display); }
-    #pr-head em { font-style: italic; color: var(--brand-clay); }
-    #pr-term { left: 240px; top: 260px; width: 1440px; height: 600px; }
+    .rig { position: absolute; inset: 0; perspective: 2000px; perspective-origin: 960px 540px; }
+    .tilt { position: absolute; inset: 0; transform-style: preserve-3d; transform-origin: 960px 540px; }
+    #pr-term { left: 240px; top: 220px; width: 1440px; height: 640px; }
     #pr-log { position: absolute; left: 44px; top: 90px; right: 44px; font: 400 30px/1.55 var(--font-mono); }
     #pr-log div { height: 54px; white-space: nowrap; }
     .user { color: var(--brand-muted); }
@@ -20,42 +20,45 @@
   <div id="root" data-composition-id="prompt" data-width="1920" data-height="1080" class="scene">
     <div class="bg-grid" id="pr-grid"></div>
     <div class="bg-glow" id="pr-glow"></div>
-    <h1 id="pr-head">Just <em>ask</em>.</h1>
-    <div class="win" id="pr-term">
-      <div class="win-bar"><i class="dot r"></i><i class="dot y"></i><i class="dot g"></i><span class="win-title">~/driftwood — claude</span></div>
-      <div id="pr-log">
-        <div class="user" id="pr-l0">&gt; Scrubline, make a promo video for my app Driftwood</div>
-        <div class="tool" id="pr-l1"><b>⏺</b> scrubline_open(project: "driftwood-promo")</div>
-        <div class="res" id="pr-l2">⎿ Studio: <span id="pr-link">scrubline.video/?repo=you/driftwood</span></div>
-        <div class="tool" id="pr-l3"><b>⏺</b> scrubline_plan · 6 units queued</div>
-        <div class="tool" id="pr-l4"><b>⏺</b> scrubline_unit_start("skeleton")</div>
+    <div class="rig" id="pr-rig">
+      <div class="tilt" id="pr-tilt">
+        <div class="win" id="pr-term">
+          <div class="win-bar"><i class="dot r"></i><i class="dot y"></i><i class="dot g"></i><span class="win-title">~/lumen — claude</span></div>
+          <div id="pr-log">
+            <div class="user" id="pr-l0">&gt; Scrubline, make a promo video for my app Lumen</div>
+            <div class="tool" id="pr-l1"><b>⏺</b> scrubline_open(project: "lumen-launch")</div>
+            <div class="res" id="pr-l2">⎿ Studio: <span id="pr-link">scrubline.video/?repo=you/lumen</span></div>
+            <div class="tool" id="pr-l3"><b>⏺</b> scrubline_plan · 4 scenes queued</div>
+            <div class="tool" id="pr-l4"><b>⏺</b> scrubline_unit_start("core")</div>
+          </div>
+          <div id="pr-input"><span class="p">&gt;</span><span class="ty" id="pr-type">Scrubline, make a promo video for my app Lumen</span><i id="pr-caret"></i></div>
+        </div>
       </div>
-      <div id="pr-input"><span class="p">&gt;</span><span class="ty" id="pr-type">Scrubline, make a promo video for my app Driftwood</span><i id="pr-caret"></i></div>
     </div>
     <div id="pr-flash"></div>
   </div>
   <script>
     (() => {
       const tl = gsap.timeline({ paused: true });
-      const pop = (id, at) => tl.fromTo(id, { opacity: 0, x: -30, filter: "blur(10px)" }, { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.2, ease: "power3.out" }, at);
-      tl.fromTo("#pr-glow", { scale: 1, x: 0 }, { scale: 1.2, x: 120, duration: 3, ease: "sine.inOut" }, 0);
-      tl.fromTo("#pr-grid", { y: 0 }, { y: 50, duration: 3, ease: "none" }, 0);
-      tl.fromTo("#pr-term", { opacity: 0, scale: 0.75, filter: "blur(24px)" }, { opacity: 1, scale: 1, filter: "blur(0px)", duration: 0.4, ease: "power4.out" }, 0);
-      tl.fromTo("#pr-head", { opacity: 0, y: -40, filter: "blur(14px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.4, ease: "power3.out" }, 0.1);
-      tl.fromTo("#pr-type", { width: "0ch" }, { width: "50ch", duration: 1.0, ease: "steps(50)" }, 0.3);
+      const pop = (id, at) => tl.fromTo(id, { opacity: 0, x: -30, filter: "blur(10px)" }, { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.16, ease: "power3.out" }, at);
+      tl.fromTo("#pr-glow", { scale: 1, x: 0 }, { scale: 1.2, x: 120, duration: 2, ease: "sine.inOut" }, 0);
+      tl.fromTo("#pr-grid", { y: 0 }, { y: 50, duration: 2, ease: "none" }, 0);
+      tl.fromTo("#pr-tilt", { rotationY: 34, rotationX: 16, z: -700 }, { rotationY: 12, rotationX: 6, z: 0, duration: 0.5, ease: "expo.out" }, 0);
+      tl.to("#pr-tilt", { rotationY: -6, rotationX: 4, z: 80, duration: 1.0, ease: "sine.inOut" }, 0.5);
+      tl.fromTo("#pr-rig", { opacity: 0, filter: "blur(24px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.3, ease: "power3.out" }, 0);
+      tl.fromTo("#pr-type", { width: "0ch" }, { width: "46ch", duration: 0.65, ease: "steps(46)" }, 0.15);
       // enter: the prompt moves up into the log
-      tl.set("#pr-type", { width: "0ch" }, 1.42);
-      pop("#pr-l0", 1.45);
-      pop("#pr-l1", 1.65);
-      pop("#pr-l2", 1.85);
-      pop("#pr-l3", 2.05);
-      pop("#pr-l4", 2.2);
-      tl.fromTo("#pr-link", { scale: 1, textShadow: "0 0 0 rgba(228,154,164,0)" }, { scale: 1.08, textShadow: "0 0 18px rgba(228,154,164,.9)", duration: 0.2, yoyo: true, repeat: 1, ease: "sine.inOut" }, 2.1);
+      tl.set("#pr-type", { width: "0ch" }, 0.88);
+      pop("#pr-l0", 0.9);
+      pop("#pr-l1", 1.02);
+      pop("#pr-l2", 1.14);
+      pop("#pr-l3", 1.26);
+      pop("#pr-l4", 1.36);
+      tl.fromTo("#pr-link", { scale: 1, textShadow: "0 0 0 rgba(228,154,164,0)" }, { scale: 1.1, textShadow: "0 0 18px rgba(228,154,164,.9)", duration: 0.12, yoyo: true, repeat: 1, ease: "sine.inOut" }, 1.2);
       // dive into the link: the studio opens from it
-      tl.to("#pr-term", { scale: 3.2, x: 520, y: 160, opacity: 0, filter: "blur(30px)", transformOrigin: "40% 40%", duration: 0.5, ease: "power3.in" }, 2.5);
-      tl.to("#pr-head", { opacity: 0, y: -80, filter: "blur(16px)", duration: 0.35, ease: "power3.in" }, 2.5);
-      tl.fromTo("#pr-flash", { opacity: 0 }, { opacity: 0.35, duration: 0.12, ease: "power2.in" }, 2.88);
-      tl.set({}, {}, 3.0);
+      tl.to("#pr-rig", { scale: 3.2, x: 300, y: 120, opacity: 0, filter: "blur(30px)", transformOrigin: "40% 40%", duration: 0.45, ease: "power3.in" }, 1.55);
+      tl.fromTo("#pr-flash", { opacity: 0 }, { opacity: 0.35, duration: 0.1, ease: "power2.in" }, 1.9);
+      tl.set({}, {}, 2.0);
       window.__timelines = window.__timelines || {};
       window.__timelines["prompt"] = tl;
     })();

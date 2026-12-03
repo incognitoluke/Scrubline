@@ -261,10 +261,10 @@
         "compositions/02-prompt.html"
       ],
       "after": [],
-      "state": "working",
+      "state": "done",
       "owner": "claude",
       "started": "2026-12-03T23:58:58.419Z",
-      "finished": null
+      "finished": "2026-12-03T23:59:11.601Z"
     },
     {
       "id": "r2-studio",
@@ -373,5 +373,5 @@
       "finished": null
     }
   ],
-  "updated": "2026-12-03T23:59:09.582Z"
+  "updated": "2026-12-03T23:59:11.601Z"
 }
