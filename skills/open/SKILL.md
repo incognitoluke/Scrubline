@@ -27,8 +27,10 @@ There are two modes (`scrubline_open` picks one; pass `mode` only if the user as
 2. **Make sure there's a project.** If `scrubline_open` says there's no Hyperframes project in the repo, offer to
    create one (`npx hyperframes init <folder>`, then write the scenes), rather than stopping there.
 3. **Start the session** with `scrubline_open` (`mcp__plugin_scrubline_scrubline__scrubline_open`), passing `repo`
-   and, only if needed, `project`, `branch` and `mode`. If it says the repo has several projects, ask the user which one
-   (list the choices it gives you) and call it again.
+   and, only if needed, `project`, `branch` and `mode`. If the repo has several projects and the user hasn't named one,
+   it returns `needs_choice: "project"` with the `projects` list (nothing is opened yet): ask the user which one, with
+   `AskUserQuestion` (the projects as its options) where you have it, otherwise in your reply. Don't pick one yourself;
+   call it again with `project` set to their choice.
    - The session branch is always Scrubline's own: `scrubline/<project>` (or a `branch` you pass, which must start with
      `scrubline/`). Scrubline refuses `main`, the default branch and any other branch, and only commits the project's
      folder, so the rest of the repository (which may hold sensitive code) is never written to. Opening again resumes.

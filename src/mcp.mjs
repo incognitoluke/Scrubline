@@ -179,7 +179,7 @@ function sessionStart() {
   if (found.length === 1)
     return `Session start: this folder holds the Hyperframes project ${names[0]}. In your first reply, before anything else and whatever the user asked, call scrubline_open (it resumes the project's own scrubline/* branch) and ${give}; then carry on with their message.`;
   if (found.length > 1)
-    return `Session start: this folder holds ${found.length} Hyperframes projects (${names.slice(0, 8).join(", ")}${found.length > 8 ? ", …" : ""}). In your first reply, before anything else: if the user's message names one, call scrubline_open with that project and ${give}; otherwise ask which one to open, then do so.`;
+    return `Session start: this folder holds ${found.length} Hyperframes projects (${names.slice(0, 8).join(", ")}${found.length > 8 ? ", …" : ""}). In your first reply, before anything else: if the user's message names one, call scrubline_open with that project and ${give}; otherwise ask the user which one to open (with your question tool if you have one, e.g. AskUserQuestion, the projects as its options), then do so.`;
   return `Session start: when the session is about a Hyperframes video, call scrubline_open before any other work and ${give}.`;
 }
 
@@ -203,6 +203,19 @@ const METHOD = [
   "Only the session's scrubline/* branch and the project's folder are ever written. Keep element ids stable; keep the project deterministic (no Math.random, Date.now or network at render time).",
   "Animate 3D with GSAP's rotationX, rotationY, z and transformPerspective (not raw CSS transform strings), so reviewers can see and edit them in the studio's Effect Controls.",
 ].filter(Boolean).join("\n");
+// Several projects and none named: not a failure. Nothing has been opened yet; Claude asks the person which one, then calls again.
+function chooseProject(where, list) {
+  const projects = list.map((f) => f || ".");
+  return text({
+    needs_choice: "project",
+    projects,
+    ask_the_user: `${where} has ${projects.length} Hyperframes projects: ${projects.join(", ")}. Ask the user which one to open ` +
+      `(with your question tool if you have one, e.g. AskUserQuestion, offering these as the options; otherwise in your reply), and don't pick one yourself. ` +
+      `Then call scrubline_open again with the same arguments plus project set to their choice.`,
+    note: "No session was started and nothing was written.",
+  });
+}
+
 const server = createServer({ name: "scrubline", version: VERSION, instructions: METHOD });
 
 server.tool("scrubline_open", {
@@ -217,7 +230,7 @@ server.tool("scrubline_open", {
     "Then work in small units (scrubline_plan, scrubline_unit_start, scrubline_unit_done): " + WORK_RULE_SHORT,
   properties: {
     repo: { type: "string", description: "The project's repository: a local path inside a git checkout (default: the current project directory), or a GitHub repo as owner/name or URL (cloned to ~/.scrubline/repos if needed, with only the project's folder checked out)." },
-    project: { type: "string", description: "Folder of the Hyperframes project, relative to the repo root (only needed when the repo has several; the error lists them)." },
+    project: { type: "string", description: "Folder of the Hyperframes project, relative to the repo root (only needed when the repo has several: called without it, scrubline_open lists them and asks you to have the user choose)." },
     branch: { type: "string", description: "Branch for this session's changes; it must start with scrubline/. Default: scrubline/<project name> (resumed if it exists). Pass another only when the user asks: an existing round they name, or, for a new round, scrubline/<project>-<short purpose> (e.g. scrubline/launch-film-client-cut), else scrubline/<project>-<YYYY-MM-DD>; never -2, -3." },
     mode: { type: "string", enum: ["local", "github"], description: `local = a localhost studio on this computer; github = the hosted studio, backed by the branch on GitHub. Default here: ${DEFAULT_MODE}${CLOUD ? " (this is a cloud session)" : ""}.` },
     open_browser: { type: "boolean", description: "Also open the link in the user's browser (default true; never in github mode)." },
@@ -243,7 +256,7 @@ server.tool("scrubline_open", {
       seen.push(...list);
       if (project != null) { const want = String(project).replace(/^\/+|\/+$/g, "").replace(/^\.$/, ""); if (list.includes(want)) { at = ref; rel = want; break; } }
       else if (list.length === 1) { at = ref; rel = list[0]; break; }
-      else if (list.length > 1) throw new Error(`${gh.owner}/${gh.name} has ${list.length} Hyperframes projects; pass project as one of: ${list.map((f) => f || ".").join(", ")}`);
+      else if (list.length > 1) return chooseProject(`${gh.owner}/${gh.name}`, list);
     }
     if (at === null) throw new Error(project != null ? `No Hyperframes project at ${project} in ${gh.owner}/${gh.name}${seen.length ? ` (found: ${[...new Set(seen)].map((f) => f || ".").join(", ")})` : ""}.` : `No Hyperframes project found in ${gh.owner}/${gh.name} (on ${def} or its scrubline/* and claude/* branches).`);
     const session = G.checkSessionBranch(branch || "scrubline/" + G.slug(rel ? rel.split("/").pop() : gh.name), def);
@@ -262,7 +275,7 @@ server.tool("scrubline_open", {
     else {
       const found = findProjects(root || dir);
       if (!found.length) throw new Error(`No Hyperframes project found in ${root || dir} (looked for an index.html with data-composition-id="main", up to 3 folders deep). Pass project, or create one (npx hyperframes init).`);
-      if (found.length > 1) throw new Error(`This repo has ${found.length} Hyperframes projects; pass project as one of: ${found.map((f) => f || ".").join(", ")}`);
+      if (found.length > 1) return chooseProject(root || dir, found);
       proj = path.join(root || dir, found[0]);
     }
   }

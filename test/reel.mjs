@@ -151,6 +151,14 @@ const call = async (name, args = {}) => { const r = await client.callTool({ name
 const json = (r) => JSON.parse(r.content.find((c) => c.type === "text").text);
 let browser = null;
 try {
+  // a folder with several projects and none named: a choice for the user, not an error, and nothing opened
+  const pick = json(await call("scrubline_open", { repo: tmp, open_browser: false }));
+  assert.equal(pick.needs_choice, "project");
+  for (const p of ["reel", "teaser"]) assert.ok(pick.projects.includes(p), "the choices list " + p);
+  assert.match(pick.ask_the_user, /Ask the user which one/);
+  assert.ok(!pick.studio_link, "no studio until the user picks");
+  console.log("mcp: several projects → scrubline_open asks for the user's choice ✓");
+
   const openA = json(await call("scrubline_open", { repo: A, open_browser: false }));
   assert.deepEqual(openA.scenes, { portrait: ["main (index.html)", "captions", "titles", "cta"] }, "scrubline_open says what the studio shows");
   assert.ok(!openA.structure_note, "no inline-only warning: the overlays are scene files");
