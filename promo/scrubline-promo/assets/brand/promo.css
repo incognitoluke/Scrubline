@@ -29,3 +29,59 @@
 .tag.done { background: rgba(120,196,140,.14); color: var(--brand-pine); border: 1px solid rgba(120,196,140,.45); }
 .cursor { position: absolute; width: 40px; height: 40px; z-index: 50; }
 .cursor path { fill: #fff; stroke: #0E1312; stroke-width: 2; }
+
+/* ── The Scrubline studio, as a browser window (scenes 3–6). Window: 1680×920; studio area below the 52 px bar. ── */
+.studio-win { left: 120px; top: 80px; width: 1680px; height: 920px; }
+.studio { position: absolute; left: 0; top: 52px; width: 1680px; height: 868px; background: #0E1312; font-family: var(--font-ui); color: var(--brand-paper); }
+.st-head { position: absolute; left: 0; top: 0; right: 0; height: 56px; display: flex; align-items: center; gap: 16px; padding: 0 22px;
+           border-bottom: 1px solid var(--brand-line); font-size: 20px; }
+.st-head img { width: 30px; height: 30px; }
+.st-head .brand { font: 400 30px var(--font-display); }
+.st-head .crumb { color: var(--brand-muted); }
+.st-head .branch { font: 400 17px var(--font-mono); border: 1px solid var(--brand-line); border-radius: 6px; padding: 4px 10px; color: var(--brand-muted); }
+.st-head .live { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--brand-pine); font-size: 18px; }
+.st-head .live i { width: 10px; height: 10px; border-radius: 50%; background: var(--brand-pine); }
+.st-assets { position: absolute; left: 0; top: 56px; width: 300px; height: 552px; border-right: 1px solid var(--brand-line); padding: 18px; }
+.st-tabs { display: flex; gap: 22px; font-size: 18px; color: var(--brand-muted); border-bottom: 1px solid var(--brand-line); padding-bottom: 10px; margin-bottom: 16px; }
+.st-tabs b { color: var(--brand-paper); font-weight: 500; border-bottom: 2px solid var(--brand-paper); padding-bottom: 9px; margin-bottom: -11px; }
+.asset-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.asset { height: 104px; border-radius: 8px; background: var(--brand-panel-2); border: 1px solid var(--brand-line); position: relative; overflow: hidden; }
+.asset span { position: absolute; left: 8px; bottom: 6px; font: 400 13px var(--font-mono); color: var(--brand-muted); }
+.st-stage { position: absolute; left: 300px; top: 56px; width: 1000px; height: 552px; background: #151515; }
+.preview { position: absolute; left: 60px; top: 28px; width: 880px; height: 495px; overflow: hidden; background: #F4EDE0; box-shadow: 0 0 0 1px #26302E; }
+.st-side { position: absolute; right: 0; top: 56px; width: 380px; height: 812px; border-left: 1px solid var(--brand-line); padding: 18px 20px; }
+.st-tl { position: absolute; left: 0; top: 608px; width: 1300px; height: 260px; border-top: 1px solid var(--brand-line); background: #0E1312; }
+.tl-transport { height: 46px; display: flex; align-items: center; gap: 18px; padding: 0 18px; border-bottom: 1px solid var(--brand-line); }
+.tl-play { width: 40px; height: 30px; border-radius: 6px; background: var(--brand-burgundy); position: relative; }
+.tl-play::after { content: ""; position: absolute; left: 15px; top: 8px; border-left: 12px solid #fff; border-top: 7px solid transparent; border-bottom: 7px solid transparent; }
+.tl-time { font: 500 22px var(--font-mono); }
+.tl-time small { font-size: 16px; color: var(--brand-muted); }
+.tl-rows { position: absolute; left: 0; top: 46px; right: 0; bottom: 0; }
+.tl-row { position: absolute; left: 0; right: 0; height: 34px; border-bottom: 1px solid #1B2321; }
+.tl-row .lbl { position: absolute; left: 0; width: 220px; top: 0; bottom: 0; display: flex; align-items: center; gap: 10px; padding-left: 18px; font-size: 16px; color: var(--brand-muted); border-right: 1px solid var(--brand-line); }
+.tl-row .lbl i { width: 11px; height: 11px; border-radius: 2px; background: var(--brand-muted); }
+.bar { position: absolute; top: 7px; height: 20px; border-radius: 4px; background: #C9D1D1; transform-origin: 0 50%; }
+.bar.scene { top: 4px; height: 26px; background: #222A29; border: 1px solid #3A4442; color: var(--brand-paper); font-size: 14px; padding: 3px 10px; }
+.bar.scene.sel { border-color: var(--brand-rose); }
+.bar.clay { background: var(--brand-clay); } .bar.pine { background: var(--brand-pine); } .bar.ochre { background: var(--brand-ochre); }
+.playhead { position: absolute; top: 46px; bottom: 0; width: 2px; background: #F3F5F4; left: 520px; z-index: 5; }
+.playhead::before { content: ""; position: absolute; left: -7px; top: -2px; width: 16px; height: 12px; background: #F3F5F4; border-radius: 2px; }
+.work-strip { position: absolute; left: 60px; top: 28px; height: 40px; padding: 0 16px; display: flex; align-items: center; gap: 12px; z-index: 6;
+              background: rgba(46,29,23,.92); color: var(--brand-clay); font: 500 17px var(--font-ui); border-radius: 0 0 10px 0; }
+/* Captions that float over the windows: frosted, big serif. */
+.cap { position: absolute; z-index: 40; padding: 18px 34px; border-radius: 22px; background: rgba(14,19,18,.62); backdrop-filter: blur(18px);
+       border: 1px solid rgba(236,239,238,.14); font: 400 64px/1.05 var(--font-display); color: var(--brand-paper); white-space: nowrap; }
+.cap em { font-style: italic; color: var(--brand-rose); }
+/* The sample app's film, "Driftwood" (a fictional travel journal), drawn at 880×495 inside the preview. */
+.df { position: absolute; inset: 0; background: #F4EDE0; color: #20302F; font-family: var(--font-ui); }
+.df-sun { position: absolute; left: 560px; top: 60px; width: 230px; height: 230px; border-radius: 50%; background: #E08A3C; opacity: .9; }
+.df-sea { position: absolute; left: 0; right: 0; bottom: 0; height: 150px; background: #2F7D7A; }
+.df-sea::before { content: ""; position: absolute; left: 0; right: 0; top: -18px; height: 36px; background: repeating-linear-gradient(90deg, #2F7D7A 0 60px, transparent 60px 120px); border-radius: 50%; opacity: .6; }
+.df-kick { position: absolute; left: 56px; top: 98px; font: 500 15px var(--font-mono); letter-spacing: .3em; color: #2F7D7A; text-transform: uppercase; }
+.df-title { position: absolute; left: 52px; top: 126px; width: 520px; font: 400 76px/0.98 var(--font-display); color: #20302F; }
+.df-title em { font-style: italic; color: #2F7D7A; }
+.df-sub { position: absolute; left: 56px; top: 300px; font: 400 21px var(--font-ui); color: #4A5A58; }
+.df-phone { position: absolute; left: 600px; top: 84px; width: 170px; height: 330px; border-radius: 28px; background: #20302F; padding: 12px; box-shadow: 0 18px 40px rgba(32,48,47,.35); }
+.df-phone .scr { width: 100%; height: 100%; border-radius: 18px; background: #FBF8F2; overflow: hidden; position: relative; }
+.df-phone .scr i { position: absolute; left: 12px; right: 12px; height: 10px; border-radius: 5px; background: #D9D0BF; }
+.df-phone .scr b { position: absolute; left: 12px; right: 12px; top: 14px; height: 120px; border-radius: 10px; background: #2F7D7A; }
