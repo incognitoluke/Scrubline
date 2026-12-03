@@ -261,9 +261,9 @@
         "compositions/02-prompt.html"
       ],
       "after": [],
-      "state": "queued",
-      "owner": null,
-      "started": null,
+      "state": "working",
+      "owner": "claude",
+      "started": "2026-12-03T23:58:58.419Z",
       "finished": null
     },
     {
@@ -373,5 +373,5 @@
       "finished": null
     }
   ],
-  "updated": "2026-12-03T23:58:56.366Z"
+  "updated": "2026-12-03T23:58:58.419Z"
 }
