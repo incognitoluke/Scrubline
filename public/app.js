@@ -3199,8 +3199,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     }
     if (f.some((p) => p.endsWith(".scrubline/work.json"))) loadWork();
     const fresh = f.includes("overrides.json") ? normOv(await api("overrides")) : null;
-    // overrides.json changed: skip our own save coming back (or one still on its way), so the field being typed in stays as it is
-    if (fresh && S.saveState !== "saving" && stable(fresh) !== stable(S.overrides)) { S.overrides = fresh; hist.top = JSON.stringify(fresh); applyScenes(); applyOverrides(); applyTiming(); renderInspector(); renderTimeline(); repaintAll(); }
+    // overrides.json changed: skip our own save coming back (or one still on its way, or a picture gesture in progress), so the field being typed in stays as it is
+    if (fresh && S.saveState !== "saving" && !S.gest && stable(fresh) !== stable(S.overrides)) { S.overrides = fresh; hist.top = JSON.stringify(fresh); applyScenes(); applyOverrides(); applyTiming(); renderInspector(); renderTimeline(); repaintAll(); }
     if (f.some((p) => p.endsWith(".scrubline/comments.json"))) {
       const before = new Map(S.comments.map((c) => [c.id, c]));
       S.comments = await api("comments"); renderComments(); renderTimeline(); renderPins(); loadUndo();

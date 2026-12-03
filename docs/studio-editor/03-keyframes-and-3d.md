@@ -203,7 +203,8 @@ Differs from the spec:
   (initialising any `fromTo` marks it dirty), which put tweens that start after 0 behind the tail driver, so a keyed
   property whose scene tween starts later (the flip at 0.6 s) lost to the scene after the first seek. The runtime now puts
   the drivers back at the ends right after GSAP measures the timeline (`totalDuration`, before the render walks the
-  children).
+  children). Also: the echo of an earlier save could reload `overrides.json` in the middle of a picture drag and undo
+  it; the studio now ignores that reload while a gesture is in progress.
 
 Left (steps 5–7 and the rest): GSAP `keyframes` arrays, repeat/yoyo, stagger per target; copy/paste, marquee,
 Alt-duplicate; graph editor and motion paths; `scrubline_project` reporting `animates`; the CSS-transform-string and
