@@ -1,0 +1,19 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+  </style>
+  <div id="root" data-composition-id="comments" data-width="1920" data-height="1080" class="scene">
+    <div class="bg-glow" id="comments-glow"></div>
+    <div class="kicker" id="comments-kicker" style="top: 420px">Scene 4 · 11–14.5 s</div>
+    <h1 class="headline" id="comments-title" style="top: 480px">Comment and redirect</h1>
+  </div>
+  <script>
+    (() => {
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#comments-title", { opacity: 0, y: 30, filter: "blur(12px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.4, ease: "power3.out" }, 0);
+      tl.set({}, {}, 3.5);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["comments"] = tl;
+    })();
+  </script>
+</template>

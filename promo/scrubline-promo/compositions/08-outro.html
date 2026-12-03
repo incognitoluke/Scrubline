@@ -1,0 +1,19 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+  </style>
+  <div id="root" data-composition-id="outro" data-width="1920" data-height="1080" class="scene">
+    <div class="bg-glow" id="outro-glow"></div>
+    <div class="kicker" id="outro-kicker" style="top: 420px">Scene 8 · 25–28 s</div>
+    <h1 class="headline" id="outro-title" style="top: 480px">Scrubline</h1>
+  </div>
+  <script>
+    (() => {
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#outro-title", { opacity: 0, y: 30, filter: "blur(12px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.4, ease: "power3.out" }, 0);
+      tl.set({}, {}, 3.0);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["outro"] = tl;
+    })();
+  </script>
+</template>

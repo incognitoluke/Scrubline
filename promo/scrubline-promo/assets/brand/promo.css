@@ -1,0 +1,31 @@
+/* Shared look for the promo's mock windows: a terminal (Claude Code), a browser (the Scrubline studio). */
+.scene { position: absolute; inset: 0; overflow: hidden; background: var(--brand-ink); color: var(--brand-paper); font-family: var(--font-ui); }
+.bg-glow { position: absolute; width: 1400px; height: 1400px; border-radius: 50%; left: 260px; top: -200px;
+           background: radial-gradient(circle, rgba(158,51,67,.35), rgba(158,51,67,0) 62%); }
+.bg-grid { position: absolute; inset: -100px; opacity: .18;
+           background-image: linear-gradient(rgba(236,239,238,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(236,239,238,.07) 1px, transparent 1px);
+           background-size: 60px 60px; }
+.win { position: absolute; border-radius: 18px; background: var(--brand-panel); border: 1px solid var(--brand-line);
+       box-shadow: 0 40px 120px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.03) inset; overflow: hidden; }
+.win-bar { height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 20px; background: var(--brand-panel-2); border-bottom: 1px solid var(--brand-line);
+           font: 500 20px var(--font-mono); color: var(--brand-muted); }
+.dot { width: 14px; height: 14px; border-radius: 50%; background: #3A4442; }
+.dot.r { background: #E0675A; } .dot.y { background: #E0B83A; } .dot.g { background: #5DBB6F; }
+.win-title { margin-left: 18px; }
+.url { margin-left: 24px; flex: 1; height: 34px; border-radius: 10px; background: var(--brand-ink); display: flex; align-items: center; padding: 0 16px;
+       font: 400 18px var(--font-mono); color: var(--brand-muted); }
+.term { padding: 34px 40px; font: 400 30px/1.6 var(--font-mono); color: var(--brand-paper); }
+.term .p { color: var(--brand-clay); }
+.term .dim { color: #6B7775; }
+.term .ok { color: var(--brand-pine); }
+.term .link { color: var(--brand-rose); text-decoration: underline; }
+.caret { display: inline-block; width: 16px; height: 34px; background: var(--brand-paper); vertical-align: -6px; margin-left: 4px; }
+.kicker { position: absolute; left: 0; right: 0; text-align: center; font: 500 24px var(--font-mono); letter-spacing: .32em; text-transform: uppercase; color: var(--brand-ochre); }
+.headline { position: absolute; left: 0; right: 0; text-align: center; font: 400 112px/1 var(--font-display); letter-spacing: -.01em; }
+.headline em { font-style: italic; color: var(--brand-rose); }
+.tag { display: inline-flex; align-items: center; gap: 10px; padding: 8px 18px; border-radius: 999px; font: 500 20px var(--font-ui); }
+.tag.claude { background: rgba(224,147,120,.14); color: var(--brand-clay); border: 1px solid rgba(224,147,120,.4); }
+.tag.open { background: rgba(216,174,44,.14); color: var(--brand-ochre); border: 1px solid rgba(216,174,44,.45); }
+.tag.done { background: rgba(120,196,140,.14); color: var(--brand-pine); border: 1px solid rgba(120,196,140,.45); }
+.cursor { position: absolute; width: 40px; height: 40px; z-index: 50; }
+.cursor path { fill: #fff; stroke: #0E1312; stroke-width: 2; }

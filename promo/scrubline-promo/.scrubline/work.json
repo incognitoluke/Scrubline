@@ -41,10 +41,10 @@
         "compositions/08-outro.html"
       ],
       "after": [],
-      "state": "queued",
-      "owner": null,
-      "started": null,
-      "finished": null
+      "state": "done",
+      "owner": "claude",
+      "started": "2026-12-03T23:13:51.936Z",
+      "finished": "2026-12-03T23:14:03.000Z"
     },
     {
       "id": "scene-install",
@@ -191,5 +191,5 @@
       "finished": null
     }
   ],
-  "updated": "2026-12-03T23:13:48.056Z"
+  "updated": "2026-12-03T23:14:03.000Z"
 }
