@@ -245,10 +245,10 @@
         "compositions/01-install.html"
       ],
       "after": [],
-      "state": "working",
+      "state": "done",
       "owner": "claude",
       "started": "2026-12-03T23:58:56.366Z",
-      "finished": null
+      "finished": "2026-12-03T23:59:09.581Z"
     },
     {
       "id": "r2-prompt",
@@ -373,5 +373,5 @@
       "finished": null
     }
   ],
-  "updated": "2026-12-03T23:59:06.461Z"
+  "updated": "2026-12-03T23:59:09.582Z"
 }
