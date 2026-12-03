@@ -60,8 +60,17 @@ body:has(.mm-landing) > .b-bar { display: none; }
 
 /* Hero, boardroom painting: full-bleed art, paper fade at the top with the navbar on it, ink fade at the bottom into
    the band, and a living projector beam (pulse + dust motes) */
-/* The hero is the painting's ratio, but never taller than the screen less a strip, so the band below always peeks in. */
-.mm-hero2 { position:relative; width:100%; aspect-ratio:1429 / 1035; max-height:calc(100svh - 96px); container-type:inline-size; overflow:hidden; background:#3B2619; }
+/* The hero is the painting's ratio, but never taller than the screen less a strip, so the band below always peeks in.
+   On wide screens the frame stops growing (at most 1440px, and never wider than the whole painting fits: nothing of it
+   is cut), centred on a backdrop that runs paper → walnut → ink like the hero's own fades; its sides fade into it. */
+.mm-hero2 { position:relative; background:linear-gradient(to bottom, var(--sl-p-paper-50) 0%, rgba(244,237,224,.92) 7.3%, #A58A70 15%, #5E3E2A 26%, #3B2619 55%, #3B2619 80%, #2A1D17 90%, var(--sl-p-ink-warm) 100%); }
+.mm-hero2__frame { position:relative; width:100%; max-width:min(1440px, calc((100svh - 96px) * 1429 / 1035)); margin:0 auto; aspect-ratio:1429 / 1035;
+  max-height:calc(100svh - 96px); container-type:inline-size; overflow:hidden; }
+/* where the frame is narrower than the screen, the painting's left and right edges melt into the backdrop (the fade grows
+   with the gap, so a full-width hero keeps its hard edges: 100cqw is the frame, the scrollbar's 20px aside) */
+.mm-hero2__art, .mm-hero2__top, .mm-hero2__bottom, .mm-beam { --mm-edge:clamp(0px, (100vw - 100cqw - 20px) * 2, 7cqw); -webkit-mask-image:linear-gradient(to right, transparent 0, #000 var(--mm-edge), #000 calc(100% - var(--mm-edge)), transparent 100%);
+  mask-image:linear-gradient(to right, transparent 0, #000 var(--mm-edge), #000 calc(100% - var(--mm-edge)), transparent 100%); }
+
 .mm-hero2__stage { position:absolute; left:0; right:0; bottom:0; aspect-ratio:1429 / 1035; }
 .mm-hero2__art { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block; }
 .mm-hero2__top { position:absolute; left:0; right:0; top:0; height:26%; pointer-events:none;
@@ -107,8 +116,9 @@ body:has(.mm-landing) > .b-bar { display: none; }
 .mm-mote { opacity:0; animation:mm-drift var(--d, 10s) linear infinite; animation-delay:var(--dl, 0s); }
 @keyframes mm-pulse { from { opacity:.38; } to { opacity:.78; } }
 @keyframes mm-drift { 0% { opacity:0; transform:translate(0, 0); } 18% { opacity:var(--o, .7); } 82% { opacity:var(--o, .7); } 100% { opacity:0; transform:translate(150px, -44px); } }
-.mm-memo { position:absolute; left:7%; top:30%; width:19%; min-width:230px; z-index:3; padding:14px 16px 12px; background:#F1E6D0; color:var(--sl-p-ink-warm);
-  box-shadow:0 1px 0 rgba(255,255,255,.4) inset, 0 10px 24px rgba(20,17,16,.45); transform:rotate(1.4deg); font:400 13px/1.45 var(--sl-font-ui); }
+.mm-memo { position:absolute; left:7%; top:30%; width:19%; min-width:200px; max-width:250px; z-index:3; padding:12px 14px 10px; background:#F1E6D0; color:var(--sl-p-ink-warm);
+  box-shadow:0 1px 0 rgba(255,255,255,.4) inset, 0 10px 24px rgba(20,17,16,.45); transform:rotate(1.4deg); font:400 12px/1.4 var(--sl-font-ui); }
+.mm-memo .mm-smallcaps { font-size:10px; }
 .mm-memo .sl-pin { position:absolute; left:-10px; top:-16px; margin:0; }
 .mm-memo__reply--ok { color:#1F5A2E !important; }
 /* Hero motion. Load: the lockup is simply there; the note floats up and lands, its pin drops, Claude's reply follows.
@@ -241,7 +251,7 @@ body:has(.mm-landing) > .b-bar { display: none; }
 .mm-btn--nav { height:40px; }
 .mm-dot { color:#E9C77A; }
 .mm-memo__note { margin:6px 0 8px; }
-.mm-memo__reply { margin:0; color:#8C4D38; font-size:12px; }
+.mm-memo__reply { margin:0; color:#8C4D38; font-size:11px; }
 /* band */
 .mm-band__in { padding-top:40px; padding-bottom:40px; display:grid; gap:28px; }
 .mm-band__row { display:flex; gap:40px; align-items:end; flex-wrap:wrap; }

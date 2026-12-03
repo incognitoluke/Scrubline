@@ -59,7 +59,7 @@
       </nav>
     </div>
   </header>
-  <section class="mm-hero2" aria-labelledby="mm-hero-h">
+  <section class="mm-hero2" aria-labelledby="mm-hero-h"><div class="mm-hero2__frame">
     <!-- the painting and what is pinned to it (beam, the cut-out, notes 2 and 3) share one box at the painting's own
          ratio, anchored to the hero's bottom: when the hero is capped to the screen, only the top of the painting is cut -->
     <div class="mm-hero2__stage">
@@ -88,7 +88,7 @@
       <p class="mm-memo__note">Make the headline bigger. It feels small next to the cards.</p>
       <p class="mm-memo__reply">Claude: raised to 144 px. Check it?</p>
     </aside>
-  </section>
+  </div></section>
 
   <section class="mm-band" aria-label="How it works, in one line">
     <div class="mm-wrap mm-band__in">
