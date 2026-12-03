@@ -36,6 +36,7 @@ export const EDITS = {
     "title:title-eb": { y: -60, rotate: -8 },                                     // text that slides in (y 20 → 0)
     "features:feat-card-board": { x: -40, y: 30, scale: 0.8 },                    // a group (a card), in a flex row
     "outro:outro-mark": { x: -300, scaleX: 1.4, scaleY: 0.7 },                    // an SVG, ratio unlocked
+    "title:title-w0": { rotateY: 20 },                                            // a tilt offset on a wrapper inside a perspective parent
   } },
   hidden: { landscape: ["title:title-sub", "features:feat-card-bolt"] },
   box: { landscape: {
@@ -52,6 +53,10 @@ export const EDITS = {
       position: [{ t: 0.2, v: [0, 0], ease: [0.33, 0, 0.2, 1] }, { t: 2.0, v: [-260, 120] }],
     },
     "outro:outro-url": { color: [{ t: 0.4, v: "#F4EDE0", ease: "linear" }, { t: 1.6, v: "#E09378" }] },   // a colour change
+    "title:title-w0": { tiltX: [{ t: 0.6, v: -90, ease: "back.out(1.6)" }, { t: 0.92, v: -25 }] },        // 3D (spec 03): the flip ends tilted
+    "title:title-w1": { depth: [{ t: 0.9, v: 0, ease: "power2.out" }, { t: 1.6, v: -300 }], persp: [{ t: 0, v: 700 }],   // depth seen through a perspective,
+      tiltY: [{ t: 0.9, v: 0 }, { t: 1.6, v: 25 }], anchor: [{ t: 0, v: [0, 50] }] },                                  // a turn about its left edge
+    "title:title-eb": { skew: [{ t: 0.3, v: [0, 0] }, { t: 1.0, v: [-12, 4] }] },                                     // skew, under a layout edit
   } },
   scenes: { landscape: {
     "features": { duration: 4.2 },                                              // shorter: the outro moves up to 6.6 s

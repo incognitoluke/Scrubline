@@ -1092,3 +1092,19 @@ span.scrubline-ec__rs { cursor: default; }
 .scrubline-kfm.is-out { clip-path: path("M4.5 0 A4.5 4.5 0 0 1 4.5 9 L0 4.5Z"); }
 /* the inspector widens for Effect Controls: its group spans the panel */
 .sl-studio--kf .scrubline-grp[data-grp="kf"] > .scrubline-grp__b { padding: 6px 10px 12px; }
+
+/* spec 03: 3D and non-uniform scale in Effect Controls; tilt arcs on the selection */
+.cv-tilt { position: absolute; border: 1px dashed var(--sl-select); border-radius: 50%; opacity: .7; pointer-events: none; box-sizing: border-box; }
+.cv-tilt--y { left: -18px; right: -18px; top: 30%; bottom: 30%; }
+.cv-tilt--x { top: -18px; bottom: -18px; left: 30%; right: 30%; }
+.cv-tg { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--sl-p-sage-0); border: 1.5px solid var(--sl-select); box-sizing: border-box; pointer-events: auto; touch-action: none; }
+.cv-tg--y { left: calc(100% + 18px); top: 50%; cursor: ew-resize; }
+.cv-tg--x { left: 50%; top: calc(100% + 18px); cursor: ns-resize; }
+.kf-anchor, .kf-depth { --kfc: var(--sl-layer-3d); } .kf-tiltX, .kf-tiltY { --kfc: var(--sl-p-ochre-300); } .sl-light .kf-tiltX, .sl-light .kf-tiltY { --kfc: var(--sl-p-ochre-700); }
+.kf-persp, .kf-skew { --kfc: var(--sl-layer-fx); }
+.scrubline-ec__add3d { margin-left: auto; font-size: 11px; }
+.scrubline-ec__add3d + .scrubline-ec__fx { margin-left: 6px; }
+.scrubline-ec__link { all: unset; width: 16px; height: 18px; display: grid; place-items: center; color: var(--sl-text-tertiary); cursor: pointer; border-radius: 2px; }
+.scrubline-ec__link.is-on { color: var(--sl-text-secondary); }
+.scrubline-ec__link:disabled { cursor: default; }
+.scrubline-ec__link:focus-visible { outline: 2px solid var(--sl-focus-ring); }

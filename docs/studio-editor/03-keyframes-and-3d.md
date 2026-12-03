@@ -1,6 +1,6 @@
 # 03 · Keyframes and 3D transforms
 
-Status: proposed · Part of [Studio editor](README.md) · Phase 1 (fixes) and 2 · Extends [`../keyframe-editor.md`](../keyframe-editor.md)
+Status: steps 1–4 built (see §13) · Part of [Studio editor](README.md) · Phase 1 (fixes) and 2 · Extends [`../keyframe-editor.md`](../keyframe-editor.md)
 
 ## 1. Why
 
@@ -162,3 +162,49 @@ at once, each in its property colour), replacing the 96 px per-property graph:
   wrapper inside a `perspective` parent; frame-identical twice.
 - `test:github`: two people key Tilt X and Opacity on one element → both kept.
 - `smoke`: `scrubline_set_override` with `tiltX`; `scrubline_project` lists `animates`.
+
+## 13. Built (build order steps 1–4)
+
+Screenshot: `../screens/effect-controls-3d.png` (the sample's "MEET" selected mid-flip: Tilt X keyed −90 → 0, the 3D
+group, *Rotation (Z)*, Perspective *↑ 900* (from the parent), the tilt arcs on the picture).
+
+- **Live during playback**: `ecTick` updates the panel in place every frame while playing (`ecLive`: playhead, values,
+  the key-at-playhead diamond, the time); a full render on pause or seek, and while zoomed in (the window follows the
+  playhead).
+- **Merge per property**: `mergeOverrides` merges `keyframes` entries property by property (`mergeProps`, as `styles`);
+  `test:github` has the Tilt X + Opacity case.
+- **Properties**: Anchor (`anchor`, `[x, y]` % of the box), non-uniform Scale (`[sx, sy]`: the link button next to the
+  value; a key that's already non-uniform shows W H), and the **3D** group (Tilt X, Tilt Y, Depth, Perspective, Skew) under
+  Motion. Derived from the scene's tweens (`KF_VAR`); a `transformOrigin` or `transformPerspective` that's only set once
+  (a `from`'s origin) is shown as a value, not as keys. The 3D group shows when the element has a 3D tween or key, or it or
+  an ancestor up to the scene root has a `perspective` or `preserve-3d`; else *Add 3D* on the Motion header. Perspective,
+  unset, shows the parent's (*↑ 900*, titled *From the parent: 900 px*); typing a value sets one on the element.
+- **Runtime**: `KF_PROPS` and `GSP` gain the six properties (one per line); `kfSet(el, prop, v, gs, acc)` collects the GSAP
+  ones and the driver makes one `gs.set` per element per draw; `mix` interpolates a number against `[sx, sy]`. The
+  `transform` offset takes `rotateX` / `rotateY` (on the wrapper, seen through the parent's perspective, or
+  `perspective(1000px)` when it has none). Broker validation, `scrubline_set_override` (and the server's instructions:
+  *animate 3D with rotationX, rotationY, z and transformPerspective*), the `tools/overrides.py` docstring and README
+  "Overrides" follow.
+- **Auto-key from the picture**: with the stopwatch on (the property has keys, its own or the scene's), a move writes a
+  Position key at the playhead, a corner (or edge) a Scale key, the rotate handle a Rotation key; snapping is off for
+  keyed moves. A toast the first time. With the 3D group shown, two tilt arcs (dashed ellipses through the centre) with
+  grips outside the box: the right grip turns about Y, the bottom one about X (½° a pixel, Shift 15°), as a key when that
+  tilt is keyed, else as a `rotateX` / `rotateY` offset.
+
+Differs from the spec:
+- Wrappers: copying `perspective` onto the wrapper as well as `preserve-3d` would apply the parent's perspective twice
+  (the wrapper's own transform is already seen through the parent's), so `wrap()` keeps what it did: `preserve-3d` on the
+  wrapper when the parent has a perspective or is `preserve-3d`. An element whose 3D comes from its own
+  `transformPerspective` needs nothing from the wrapper. `test:render` covers an offset tilt on a wrapper in the sample's
+  `.head` (perspective 900 px).
+- The tilt arcs are grabbed by two grips outside the box rather than along the arcs (on a line of text the arcs pass
+  through the middle of the box, where a drag must still move it). The anchor crosshair (hold `Y`) isn't built.
+- Found and fixed on the way: GSAP re-sorts a dirty timeline's children by start time at the top of its next render
+  (initialising any `fromTo` marks it dirty), which put tweens that start after 0 behind the tail driver, so a keyed
+  property whose scene tween starts later (the flip at 0.6 s) lost to the scene after the first seek. The runtime now puts
+  the drivers back at the ends right after GSAP measures the timeline (`totalDuration`, before the render walks the
+  children).
+
+Left (steps 5–7 and the rest): GSAP `keyframes` arrays, repeat/yoyo, stagger per target; copy/paste, marquee,
+Alt-duplicate; graph editor and motion paths; `scrubline_project` reporting `animates`; the CSS-transform-string and
+CSS-animation edge rows.

@@ -795,6 +795,17 @@ try {
     t0 = tipOf(); await pg.click("#b-cf-save"); await until("settled", () => since(t0) === 1);
     assert.deepEqual(fileAtTip().transform.landscape["title:title-eb"], { y: -45, rotate: 5 });
     await until("Saved", async () => (await status()) === "All changes saved");
+    // keyframes merge per property (spec 03): two people key Tilt X and Opacity on one element, both are kept, no conflict
+    const keysOf = (key) => sf.evaluate((k) => ((window.scrubline.state.overrides.keyframes || {}).landscape || {})[k], key);
+    await sf.evaluate(() => { const o = window.scrubline.state.overrides; o.keyframes = { landscape: { "title:title-w0": { tiltX: [{ t: 0.6, v: -90 }, { t: 0.92, v: -20 }] } } }; return window.SCRUBLINE_API("overrides", { method: "PUT", body: JSON.stringify(o) }); });
+    await remote((v) => { v.keyframes = { landscape: { "title:title-w0": { opacity: [{ t: 0.6, v: 0 }, { t: 1, v: 0.5 }] } } }; });
+    await until("keys merged live", async () => { const k = await keysOf("title:title-w0"); return k && k.tiltX && k.opacity; }, 15000);
+    assert.ok(!(await pg.isVisible("#b-conflicts")), "no conflict: different properties");
+    t0 = tipOf(); await pg.click("#b-savenow"); await until("keys saved", () => since(t0) === 1);
+    assert.deepEqual(Object.keys(fileAtTip().keyframes.landscape["title:title-w0"]).sort(), ["opacity", "tiltX"]);
+    assert.equal(fileAtTip().keyframes.landscape["title:title-w0"].tiltX[1].v, -20);
+    await until("Saved", async () => (await status()) === "All changes saved");
+    console.log("  keyframes: Tilt X here and Opacity there on one element merge per property ✓");
     await remote((v) => { v.transform.landscape["title:gone-logo"] = { x: 4 }; v.hidden = { landscape: ["features:gone-card"] }; });
     await pg.reload(); sf = await loaded(pg);
     await until("layout flagged", () => sf.evaluate(() => /2 of your edits no longer apply/.test(document.getElementById("scrubline-insp").textContent)), 15000);

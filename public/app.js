@@ -41,15 +41,17 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     unshow(shown);
     return out;
   }
-  var ident = function (t) { return !t || (!num(t.x, 0) && !num(t.y, 0) && !num(t.rotate, 0) && num(t.scaleX, num(t.scale, 1)) === 1 && num(t.scaleY, num(t.scale, 1)) === 1); };
-  /** Move, scale and rotate an element about its centre ({ x, y, scale | scaleX, scaleY, rotate }, video pixels and degrees); null clears it. */
+  var ident = function (t) { return !t || (!num(t.x, 0) && !num(t.y, 0) && !num(t.rotate, 0) && !num(t.rotateX, 0) && !num(t.rotateY, 0) && num(t.scaleX, num(t.scale, 1)) === 1 && num(t.scaleY, num(t.scale, 1)) === 1); };
+  /** Move, scale and rotate an element about its centre ({ x, y, scale | scaleX, scaleY, rotate, rotateX, rotateY }, video pixels and
+   *  degrees); null clears it. A tilt (rotateX / rotateY) is seen through the parent's CSS perspective, or 1000 px when it has none. */
   function transform(el, t) {
     var w = wrapOf(el);
     if (ident(t)) { if (w) { w.style.transform = ""; w.style.transformOrigin = ""; } return; }
     w = w || wrap(el);
     var r = rest(el, w), sx = num(t.scaleX, num(t.scale, 1)), sy = num(t.scaleY, num(t.scale, 1));
     w.style.transformOrigin = r.cx + "px " + r.cy + "px";
-    w.style.transform = "translate(" + num(t.x, 0) + "px, " + num(t.y, 0) + "px) rotate(" + num(t.rotate, 0) + "deg) scale(" + sx + ", " + sy + ")";
+    var rx = num(t.rotateX, 0), ry = num(t.rotateY, 0), tilt = rx || ry ? (getComputedStyle(w.parentElement).perspective === "none" ? "perspective(1000px) " : "") : "";
+    w.style.transform = "translate(" + num(t.x, 0) + "px, " + num(t.y, 0) + "px) " + tilt + "rotate(" + num(t.rotate, 0) + "deg)" + (rx || ry ? " rotateX(" + rx + "deg) rotateY(" + ry + "deg)" : "") + " scale(" + sx + ", " + sy + ")";
   }
   /** Hide elements by id for the whole scene (their layout stays, so neighbours don't move); their sound is muted. */
   function hide(doc, ids, tag) {
@@ -145,8 +147,16 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   // animation of that property; its other properties keep playing. Two driver tweens (data "scrubline") on a proxy span the
   // scene, one first and one last among the scene timeline's children: GSAP renders children first → last going forward and
   // last → first going back, so either way a driver renders after the scene's own tweens and its values are the ones drawn.
-  // They write through GSAP's own setters (x, y, scale, rotation, opacity) or inline styles (colours, blur).
-  var KF_PROPS = { position: 1, scale: 1, rotation: 1, opacity: 1, color: 1, backgroundColor: 1, blur: 1 };
+  // They write through GSAP's own setters (x, y, scale, rotation, opacity, the 3D parts, origin, skew: one gs.set per element per
+  // draw, so GSAP composes the transform once and keeps the parts that aren't keyed) or inline styles (colours, blur).
+  var KF_PROPS = { position: 1, scale: 1, rotation: 1, opacity: 1, color: 1, backgroundColor: 1, blur: 1,
+    anchor: 1,          // transformOrigin: [x, y] % of the box
+    tiltX: 1,           // rotationX (deg)
+    tiltY: 1,           // rotationY (deg)
+    depth: 1,           // z (px)
+    persp: 1,           // transformPerspective (px; 0 = none)
+    skew: 1             // [skewX, skewY] (deg)
+  };
   var lin = function (p) { return p; };
   /** A CSS-style cubic-bezier(x1, y1, x2, y2) as an ease function (bisection on x; deterministic). */
   function cubic(x1, y1, x2, y2) {
@@ -181,6 +191,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   }
   function mix(a, b, p) {
     if (typeof a === "number" && typeof b === "number") return a + (b - a) * p;
+    if (typeof a === "number" && Array.isArray(b)) a = b.map(function () { return a; });     // uniform scale to [sx, sy] and back
+    if (Array.isArray(a) && typeof b === "number") b = a.map(function () { return b; });
     if (Array.isArray(a) && Array.isArray(b)) return a.map(function (x, i) { return mix(+x || 0, +b[i] || 0, p); });
     if (typeof a === "string" && typeof b === "string") { if (p <= 0) return a; if (p >= 1) return b; var x = rgba(a), y = rgba(b); return hexOf(x.map(function (v, i) { return v + (y[i] - v) * p; })); }
     return p < 1 ? a : b;
@@ -198,18 +210,31 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     return keys[n - 1].v;
   }
   var CSSP = { color: "color", backgroundColor: "background-color", blur: "filter" };
-  var GSP = { position: ["x", "y", "xPercent", "yPercent"], scale: ["scaleX", "scaleY"], rotation: ["rotation"], opacity: ["opacity"] };
-  /** Draw one property's value on an element. */
-  function kfSet(el, prop, v, gs) {
+  var GSP = { position: ["x", "y", "xPercent", "yPercent"], scale: ["scaleX", "scaleY"], rotation: ["rotation"], opacity: ["opacity"],
+    anchor: ["transformOrigin"],
+    tiltX: ["rotationX"],
+    tiltY: ["rotationY"],
+    depth: ["z"],
+    persp: ["transformPerspective"],
+    skew: ["skewX", "skewY"]
+  };
+  /** Draw one property's value on an element: inline styles at once; GSAP's into acc when given (the caller sets them all in one gs.set). */
+  function kfSet(el, prop, v, gs, acc) {
     if (v == null) return;
     if (CSSP[prop]) { var css = CSSP[prop], val = prop === "blur" ? "blur(" + Math.max(0, +v || 0) + "px)" : String(v); el.style.setProperty(css, val, el.style.getPropertyPriority(css)); return; }
     if (!gs) return;
-    var o = {};
+    var o = acc || {};
     if (prop === "position") { o.x = +v[0] || 0; o.y = +v[1] || 0; o.xPercent = 0; o.yPercent = 0; }
-    else if (prop === "scale") { o.scaleX = +v; o.scaleY = +v; }
+    else if (prop === "scale") { if (Array.isArray(v)) { o.scaleX = +v[0]; o.scaleY = +v[1]; } else { o.scaleX = +v; o.scaleY = +v; } }   // [sx, sy]: non-uniform
     else if (prop === "rotation") o.rotation = +v;
     else if (prop === "opacity") { o.opacity = Math.max(0, Math.min(1, +v)); el.style.visibility = o.opacity <= 0 ? "hidden" : "inherit"; }   // as GSAP's autoAlpha does
-    gs.set(el, o);
+    else if (prop === "anchor") o.transformOrigin = (+v[0] || 0) + "% " + (+v[1] || 0) + "%";
+    else if (prop === "tiltX") o.rotationX = +v;
+    else if (prop === "tiltY") o.rotationY = +v;
+    else if (prop === "depth") o.z = +v;
+    else if (prop === "persp") o.transformPerspective = Math.max(0, +v);
+    else if (prop === "skew") { o.skewX = +v[0] || 0; o.skewY = +v[1] || 0; }
+    if (!acc) gs.set(el, o);
   }
   /** What a property was before keyframes drew it, to put back when its keys are removed. */
   function kfSnap(el, prop, gs) {
@@ -251,7 +276,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     // GSAP defers a tween's first render to the end of the tick ("lazy") when it starts mid-render: that render would come
     // after the drivers and win, depending on timing. The keyed elements' own tweens render at once instead (same values).
     tl.getChildren(true, true, false).forEach(function (tw) { if (ours(tw)) return; var tg = []; try { tg = tw.targets(); } catch (er) {} if (tg.some(function (x) { return map.has(x); })) tw.vars.lazy = false; });
-    var draw = function (t) { map.forEach(function (props, el) { Object.keys(props).forEach(function (p) { kfSet(el, p, kfAt(props[p], t, gs), gs); }); }); };
+    var draw = function (t) { map.forEach(function (props, el) { var o = {}; Object.keys(props).forEach(function (p) { kfSet(el, p, kfAt(props[p], t, gs), gs, o); }); if (Object.keys(o).length) gs.set(el, o); }); };
     var D = Math.max(tl.duration(), 1e-3);
     var mk = function () {
       var cur = 0, px = { t: function (v) { if (!arguments.length) return cur; cur = v; draw(v); } };
@@ -260,6 +285,11 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     };
     var a = mk(), z = mk(); relink(tl, a, true); relink(tl, z, false);
     tl.__slkf.drivers = [a, z];
+    // GSAP re-sorts a dirty timeline's children by start time when it measures its duration, at the top of its next render
+    // (initialising a fromTo marks it dirty), and that puts the tweens that start later after the tail driver: put the drivers
+    // back at the ends right after, before the render goes through the children.
+    if (!tl.__slTD) { var td = tl.totalDuration; tl.__slTD = 1; tl.totalDuration = function () {
+      var r = td.apply(tl, arguments), k = tl.__slkf, d = k && k.drivers; if (!arguments.length && d && d.length === 2) { if (tl._first !== d[0]) relink(tl, d[0], true); if (tl._last !== d[1]) relink(tl, d[1], false); } return r; }; }
     draw(tl.time());
   }
   /** For a baked scene: apply this format's edits to scene `cid` now, when its timeline registers, and once fonts are in.
@@ -1199,7 +1229,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (it) el.style.setProperty("transform", it, ip); if (w) w.style.transform = wt;
     const t = fov("transform")[kOf(el)] || {};
     return { cx: (r.left + r.width / 2 - f.left) / S.k, cy: (r.top + r.height / 2 - f.top) / S.k, w: r.width / S.k, h: r.height / S.k,
-      x: num(t.x), y: num(t.y), sx: num(t.scaleX ?? t.scale, 1), sy: num(t.scaleY ?? t.scale, 1), rot: num(t.rotate) };
+      x: num(t.x), y: num(t.y), sx: num(t.scaleX ?? t.scale, 1), sy: num(t.scaleY ?? t.scale, 1), rot: num(t.rotate), rx: num(t.rotateX), ry: num(t.rotateY) };
   }
   const locked = (key) => { const t = fov("transform")[key] || {}; return (S.lock || {})[key] ?? !(t.scaleX != null && t.scaleX !== t.scaleY); };
   /** Set part of an element's layout edit ({ x, y, scaleX, scaleY, rotate }); identity values are dropped. */
@@ -1208,7 +1238,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     let sx = num(t.scaleX ?? t.scale, 1), sy = num(t.scaleY ?? t.scale, 1); delete t.scale; delete t.scaleX; delete t.scaleY;
     sx = +sx.toFixed(4); sy = +sy.toFixed(4);
     if (sx === sy) { if (sx !== 1) t.scale = sx; } else { t.scaleX = sx; t.scaleY = sy; }
-    for (const k of ["x", "y", "rotate"]) { if (t[k] == null || !+(+t[k]).toFixed(2)) delete t[k]; else t[k] = +(+t[k]).toFixed(k === "rotate" ? 2 : 1); }
+    for (const k of ["x", "y", "rotate", "rotateX", "rotateY"]) { if (t[k] == null || !+(+t[k]).toFixed(2)) delete t[k]; else t[k] = +(+t[k]).toFixed(k.startsWith("rotate") ? 2 : 1); }
     if (Object.keys(t).length) T[key] = t; else delete T[key];
     setFov("transform", T);
     if (save) saveOverrides({ group }); else applyOverrides();
@@ -1422,6 +1452,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       for (const h of ["nw", "ne", "se", "sw"]) if (corners) hs += `<span class="cv-h cv-h--${h}" data-h="${h}"></span>`;
       for (const h of ["n", "e", "s", "w"]) if (edges) hs += `<span class="cv-h cv-h--edge cv-h--${h}" data-h="${h}"></span>`;
       hs += `<span class="cv-rot" data-h="rot" title="Rotate (Shift: 15° steps; double-click to reset)"></span>`;
+      const ly3 = ecLy(); if (ly3 && ly3.key === it.key && ec3d(ly3, kfTracks(ly3)))          // tilt arcs through the centre, grabbed by their ends outside the box
+        hs += `<i class="cv-tilt cv-tilt--y"></i><i class="cv-tilt cv-tilt--x"></i><span class="cv-tg cv-tg--y" data-h="tiltY" title="Tilt Y: drag sideways (Shift: 15° steps)"></span><span class="cv-tg cv-tg--x" data-h="tiltX" title="Tilt X: drag up or down (Shift: 15° steps)"></span>`;
     }
     const G = S.gest;
     const label = G && G.readout ? G.readout : hid ? `${it.name} · Hidden` : !kind ? `${it.name} · can't edit here` : it.name;
@@ -1485,13 +1517,21 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     for (const e of edges) for (const l of lines) { const d = l - e; if (Math.abs(d) <= thr && (!best || Math.abs(d) < Math.abs(best.d))) best = { d, l }; }
     return best;
   }
+  /** Auto-key: the property a picture gesture changes, when its stopwatch is on (it has keys): { p, v0 (its value at the playhead) }. */
+  function gestKf(kind, h, tbox) {
+    const ly = ecLy(), p = kind === "move" ? "position" : kind === "rot" ? "rotation" : kind === "tilt" ? h : kind === "size" && !tbox ? "scale" : null;
+    const tr = ly && p && kfTracks(ly)[p]; if (!tr) return null;
+    const v0 = window.ScrublineRuntime.kfAt(tr.keys, ecLocal(ly), window.gsap); return v0 == null ? null : { p, v0: Array.isArray(v0) ? v0.slice() : v0, ly };
+  }
+  /** Write an auto-key at the playhead (live; saved when the gesture ends). */
+  function gestKey(G, v) { G.keyed = true; ecSetValue(G.kf.ly, G.kf.p, v, { save: false }); drawSel(); }
   function startGesture(e, kind, h) {
     const it = selItem(); if (!it) return;
     const g = geom(it.el); S.selGeom = g;
     const ek = editKind(it.el), tbox = ek === "text" && !boxTweened(it);
     const others = kind === "move" ? multi().filter((k2) => k2 !== it.key && editKind(elOfKey(k2))).map((k2) => [k2, { ...(fov("transform")[k2] || {}) }]) : null;
     S.gest = { kind, h, key: it.key, el: it.el, ek, tbox, others, b0: { ...(fov("box")[it.key] || {}) }, fs0: tbox ? baseFontSize(it.el, it.key) : 0,
-      x0: e.clientX, y0: e.clientY, g0: g, moved: false, pid: e.pointerId, lines: kind === "move" ? snapLines(it.el) : null };
+      x0: e.clientX, y0: e.clientY, g0: g, moved: false, pid: e.pointerId, lines: kind === "move" ? snapLines(it.el) : null, kf: gestKf(kind, h, tbox) };
     if (kind !== "move") { S.gest.moved = true; frame.setPointerCapture(e.pointerId); }   // the film keeps playing (video in sync)
   }
   function moveGesture(e) {
@@ -1504,18 +1544,27 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
       const c = Math.abs(Math.cos(rad(g.rot))), s = Math.abs(Math.sin(rad(g.rot))), ex = (c * g.w * g.sx + s * g.h * g.sy) / 2, ey = (s * g.w * g.sx + c * g.h * g.sy) / 2;
       const X = g.cx + g.x + dx, Y = g.cy + g.y + dy; G.guides = [];
-      if (!free) {
+      if (!free && !G.kf) {
         const thr = SNAP_PX / S.k, sv = !(e.shiftKey && dx === 0) && snapAxis([X - ex, X, X + ex], G.lines.v, thr), sh = !(e.shiftKey && dy === 0) && snapAxis([Y - ey, Y, Y + ey], G.lines.h, thr);
         if (sv) { dx += sv.d; G.guides.push({ v: sv.l }); } if (sh) { dy += sh.d; G.guides.push({ h: sh.l }); }
       }
       const nx = g.x + dx, ny = g.y + dy; G.readout = `X ${Math.round(nx)} · Y ${Math.round(ny)}`;
       if (G.others) for (const [k2, t0] of G.others) setTransform(k2, { x: num(t0.x) + dx, y: num(t0.y) + dy }, { save: false });
-      setTransform(G.key, { x: nx, y: ny }, { save: false });
+      if (G.kf) {                                                            // Position is keyed: a key at the playhead (in the element's own x/y space)
+        const co = Math.cos(rad(-g.rot)), si = Math.sin(rad(-g.rot)), v = [G.kf.v0[0] + (dx * co - dy * si) / g.sx, G.kf.v0[1] + (dx * si + dy * co) / g.sy];
+        G.readout = `Position key · X ${Math.round(v[0])} · Y ${Math.round(v[1])}`; gestKey(G, v);
+      } else setTransform(G.key, { x: nx, y: ny }, { save: false });
     } else if (G.kind === "rot") {
       const cx = f.left + (g.cx + g.x) * S.k, cy = f.top + (g.cy + g.y) * S.k;
       const a0 = Math.atan2(G.y0 - cy, G.x0 - cx), a1 = Math.atan2(e.clientY - cy, e.clientX - cx);
+      if (G.kf) { let r = G.kf.v0 + (a1 - a0) * 180 / Math.PI; if (e.shiftKey) r = Math.round(r / 15) * 15; G.readout = `Rotation key · ${fmtN(r)}°`; return gestKey(G, r); }
       let r = g.rot + (a1 - a0) * 180 / Math.PI; r = ((r + 540) % 360) - 180; if (e.shiftKey) r = Math.round(r / 15) * 15;
       G.readout = `${fmtN(r)}°`; setTransform(G.key, { rotate: r }, { save: false });
+    } else if (G.kind === "tilt") {                                          // tilt arcs: up/down turns about X, sideways about Y (½° a pixel)
+      const ax = G.h === "tiltX";
+      let r = (G.kf ? G.kf.v0 : ax ? g.rx : g.ry) + (ax ? -(e.clientY - G.y0) : e.clientX - G.x0) * 0.5; if (e.shiftKey) r = Math.round(r / 15) * 15;
+      G.readout = `${ax ? "Tilt X" : "Tilt Y"} ${G.kf ? "key · " : ""}${fmtN(r)}°`;
+      if (G.kf) gestKey(G, r); else setTransform(G.key, { [ax ? "rotateX" : "rotateY"]: r }, { save: false });
     } else if (G.tbox) {                                                     // a text box: the sides set its width (the text rewraps), the corners its type size
       const h = G.h, ox = h.includes("e") ? 1 : h.includes("w") ? -1 : 0, oy = h.includes("s") ? 1 : h.includes("n") ? -1 : 0;
       const C = { x: g.cx + g.x, y: g.cy + g.y }, hw = g.w * g.sx / 2, hh = g.h * g.sy / 2, co = Math.cos(rad(g.rot)), si = Math.sin(rad(g.rot));
@@ -1543,6 +1592,11 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       const lc = fromCentre ? { x: 0, y: 0 } : { x: A.x + ox * nw / 2, y: A.y + oy * nh / 2 };                                  // the new centre, local
       const ncx = C.x + lc.x * co - lc.y * si, ncy = C.y + lc.x * si + lc.y * co;
       const sx = g.sx * nw / (hw * 2), sy = g.sy * nh / (hh * 2);
+      if (G.kf) {                                                            // Scale is keyed: a key at the playhead (about the element's own origin)
+        const fx = nw / (hw * 2), fy = nh / (hh * 2), v0 = G.kf.v0, a = Array.isArray(v0) ? v0 : [v0, v0];
+        const v = Array.isArray(v0) || Math.abs(fx - fy) > 1e-4 ? [a[0] * fx, a[1] * fy] : v0 * fx;
+        G.readout = `Scale key · ${Array.isArray(v) ? v.map((x) => fmtN(x * 100, 1)).join(" × ") : fmtN(v * 100, 1)} %`; return gestKey(G, v);
+      }
       G.readout = `W ${Math.round(g.w * sx)} × H ${Math.round(g.h * sy)}`;
       setTransform(G.key, { x: ncx - g.cx, y: ncy - g.cy, scaleX: sx, scaleY: sy }, { save: false });
     }
@@ -1552,6 +1606,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   function endGesture() {
     const G = S.gest; if (!G) return null; S.gest = null; frame.classList.remove("is-moving");
     if (G.moved) { saveOverrides(); renderInspector(); renderTimeline(); }
+    if (G.keyed && !S.kfToasted) { S.kfToasted = true; toast({ icon: "i-check", title: `Keyframe added at ${fmtTC(S.cur)} on ${EC_P[G.kf.p].label}`, text: "The stopwatch is on, so the picture sets a key at the playhead.", ms: 4000 }); }
     drawSel(); return G;
   }
   // ---- undo / redo for studio edits (Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z): snapshots of overrides.json, one step per user action.
@@ -1667,26 +1722,49 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   // is the interpolation out of the key, its colour the property. Keys come from the scene's own tweens (sampled, so from,
   // fromTo and relative values all read right) until someone edits a property; then that property's keys are an override
   // (overrides.keyframes[format]["scene:id"][prop]), which the shared runtime plays instead of the scene's own animation of it.
-  const EC_GROUPS = [["motion", "Motion", ["position", "scale", "rotation"]], ["opacity", "Opacity", ["opacity"]], ["colour", "Colour", ["color", "backgroundColor"]], ["effects", "Effects", ["blur"]]];
+  const EC_GROUPS = [["motion", "Motion", ["position", "scale", "rotation", "anchor"]],
+    ["3d", "3D", ["tiltX", "tiltY", "depth", "persp", "skew"]],
+    ["opacity", "Opacity", ["opacity"]], ["colour", "Colour", ["color", "backgroundColor"]], ["effects", "Effects", ["blur"]]];
   const EC_P = {
     position: { label: "Position", unit: "px", step: 1, dp: 0, kind: "pos" }, scale: { label: "Scale", unit: "%", k: 100, step: 1, dp: 1, min: 0, max: 100000 },
     rotation: { label: "Rotation", unit: "°", step: 1, dp: 1, min: -36000, max: 36000 }, opacity: { label: "Opacity", unit: "%", k: 100, step: 1, dp: 0, min: 0, max: 100 },
     color: { label: "Text colour", kind: "col" }, backgroundColor: { label: "Fill", kind: "col" }, blur: { label: "Blur", unit: "px", step: 0.5, dp: 1, min: 0, max: 1000 },
+    anchor: { label: "Anchor", unit: "%", step: 1, dp: 0, kind: "pos", min: -500, max: 600 },
+    tiltX: { label: "Tilt X", unit: "°", step: 1, dp: 1, min: -3600, max: 3600 },
+    tiltY: { label: "Tilt Y", unit: "°", step: 1, dp: 1, min: -3600, max: 3600 },
+    depth: { label: "Depth", unit: "px", step: 1, dp: 0, min: -20000, max: 20000 },
+    persp: { label: "Perspective", unit: "px", step: 10, dp: 0, min: 0, max: 100000 },
+    skew: { label: "Skew", unit: "°", step: 1, dp: 1, kind: "pos", min: -89, max: 89 },
   };
   const KF_VAR = { x: "position", y: "position", xPercent: "position", yPercent: "position", scale: "scale", scaleX: "scale", scaleY: "scale", rotation: "rotation", rotate: "rotation", rotationZ: "rotation",
-    opacity: "opacity", autoAlpha: "opacity", color: "color", backgroundColor: "backgroundColor", filter: "blur" };
+    opacity: "opacity", autoAlpha: "opacity", color: "color", backgroundColor: "backgroundColor", filter: "blur",
+    transformOrigin: "anchor", rotationX: "tiltX", rotateX: "tiltX", rotationY: "tiltY", rotateY: "tiltY", z: "depth", transformPerspective: "persp", skewX: "skew", skewY: "skew" };
+  const KF_3D = ["tiltX", "tiltY", "depth", "persp"];
+  /** Is the 3D group shown: a 3D tween or key on the element, a perspective or preserve-3d on it or up to its scene, or "Add 3D". */
+  function ec3d(ly, tracks) {
+    if ((S.ec3d || {})[ly.key] || KF_3D.some((p) => tracks[p]) || tracks.skew) return true;
+    for (let n = ly.el; n && n.nodeType === 1; n = n.parentElement) { const cs = getComputedStyle(n); if (cs.perspective !== "none" || cs.transformStyle === "preserve-3d") return true; if (n.hasAttribute("data-composition-id")) break; }
+    return false;
+  }
+  /** The CSS perspective the element is seen through (its parent's, skipping our wrapper), in px, or 0. */
+  const parentPersp = (el) => { let p = el.parentElement; if (p && p.hasAttribute("data-scrubline-wrap")) p = p.parentElement; const v = p ? getComputedStyle(p).perspective : "none"; return v === "none" ? 0 : parseFloat(v) || 0; };
   const kfKind = (e) => (e === "hold" ? "hold" : Array.isArray(e) ? "bez" : !e || e === "linear" || e === "none" ? "lin" : /\.inOut$/.test(e) ? "io" : /\.in$/.test(e) ? "in" : /\.out$/.test(e) ? "out" : "bez");
   const KF_KIND_NAME = { lin: "linear", bez: "bezier", in: "ease in", out: "ease out", io: "ease in/out", hold: "hold" };
   const kfStrength = (e) => { const m = typeof e === "string" && e.match(/^power(\d)/); return m ? +m[1] : 2; };
-  const kfRound = (p, v) => (Array.isArray(v) ? v.map((x) => +(+x).toFixed(2)) : typeof v === "number" ? +v.toFixed(p === "opacity" ? 4 : 3) : v);
+  const kfRound = (p, v) => (Array.isArray(v) ? v.map((x) => +(+x).toFixed(p === "scale" ? 4 : 2)) : typeof v === "number" ? +v.toFixed(p === "opacity" ? 4 : 3) : v);
   const sameV = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const ecMount = (ly) => S.mounts.find((x) => x.cid === ly.scene);
   /** A property's live value on the element (what's drawn now). */
   function kfRead(el, p) {
     const gs = window.gsap, gp = (k) => +gs.getProperty(el, k) || 0, RT = window.ScrublineRuntime;
     if (p === "position") return [+(gp("x") + gp("xPercent") * el.offsetWidth / 100).toFixed(2), +(gp("y") + gp("yPercent") * el.offsetHeight / 100).toFixed(2)];
-    if (p === "scale") return +(+gs.getProperty(el, "scaleX")).toFixed(4);
+    if (p === "scale") { const sx = +(+gs.getProperty(el, "scaleX")).toFixed(4), sy = +(+gs.getProperty(el, "scaleY")).toFixed(4); return sx === sy ? sx : [sx, sy]; }
     if (p === "rotation") return +gp("rotation").toFixed(3);
+    if (p === "anchor") { const o = (getComputedStyle(el).transformOrigin || "").split(" ").map(parseFloat), r = el.getBoundingClientRect(), w = el.offsetWidth || r.width || 1, h = el.offsetHeight || r.height || 1; return [+((o[0] || 0) / w * 100).toFixed(2), +((o[1] || 0) / h * 100).toFixed(2)]; }
+    if (p === "tiltX" || p === "tiltY") return +gp(p === "tiltX" ? "rotationX" : "rotationY").toFixed(3);
+    if (p === "depth") return +gp("z").toFixed(2);
+    if (p === "persp") return +gp("transformPerspective").toFixed(1);
+    if (p === "skew") return [+gp("skewX").toFixed(2), +gp("skewY").toFixed(2)];
     if (p === "opacity") { const o = gs.getProperty(el, "opacity"); return +(+(o === "" || o == null ? 1 : o)).toFixed(4); }
     if (p === "blur") { const m = (getComputedStyle(el).filter || "").match(/blur\(([\d.]+)px\)/); return m ? +m[1] : 0; }
     const cs = getComputedStyle(el); return RT.hexOf(RT.rgba(p === "color" ? cs.color : cs.backgroundColor));
@@ -1718,6 +1796,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       keys.sort((a, b) => a.t - b.t);
       for (const k of keys) { k.t = +k.t.toFixed(4); k.v = kfRound(p, at(k.t)[p]); }
       keys.forEach((k, i) => { if (k.ease == null && keys[i + 1]) k.ease = sameV(k.v, keys[i + 1].v) ? "linear" : "hold"; });
+      if ((p === "anchor" || p === "persp") && keys.every((k) => sameV(k.v, keys[0].v))) continue;   // set once (a from's transformOrigin): a value, not an animation
       out[p] = keys;
     }
     if (samples.size) tl.time(t0, true);
@@ -1772,24 +1851,27 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     return { a, b };
   }
   const ecRows = (ly, tracks) => {
-    const out = [];
+    const out = [], three = ec3d(ly, tracks);
     for (const [g, name, props] of EC_GROUPS) {
+      if (g === "3d" && !three) continue;
       const ps = props.filter((p) => tracks[p] || (p === "color" ? ly.kind === "text" || !!(ly.el && textOf(ly.el)) : p === "backgroundColor" ? !!(ly.el && RT_hasBg(ly.el)) : true));
       if (!ps.length) continue;
       out.push({ g, name, props: ps, open: (S.ecOpen || {})[g] ?? (g !== "effects" || ps.some((p) => tracks[p])) });
     }
     return out;
   };
+  /** Scale as width and height apart: chosen with the link button, else when a key is already non-uniform. */
+  const ecUnlinked = (ly, keys) => (S.ecUnlink || {})[ly.key] ?? (keys || []).some((k) => Array.isArray(k.v));
   const RT_hasBg = (el) => { const c = getComputedStyle(el).backgroundColor; return !!c && c !== "transparent" && !/rgba\(.*,\s*0\)$/.test(c); };
   const SVG_SW = (on) => `<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">${on ? `<circle cx="8" cy="9" r="6" fill="currentColor"/><path d="M8 9V6" stroke="var(--sl-surface-1)" stroke-width="1.6" stroke-linecap="round"/>` : `<circle cx="8" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 9V6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>`}<path d="M6.5 1.5h3M8 3.5v-2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
   const SVG_NAV = { prev: `<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M9 3 4.5 7 9 11Z" fill="currentColor"/></svg>`, next: `<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M5 3 9.5 7 5 11Z" fill="currentColor"/></svg>`,
     add: (on) => `<svg viewBox="-7 -7 14 14" width="12" height="12" aria-hidden="true"><path d="M0-4.5 4.5 0 0 4.5-4.5 0Z" fill="${on ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.3"/></svg>` };
-  const fmtVal = (p, v) => { const d = EC_P[p]; if (v == null) return ""; if (d.kind === "col") return String(v).toUpperCase(); if (d.kind === "pos") return v.map((x) => fmtN(x, 0)).join(", "); return fmtN(v * (d.k || 1), d.dp) + (d.unit ? " " + d.unit : ""); };
+  const fmtVal = (p, v) => { const d = EC_P[p]; if (v == null) return ""; if (d.kind === "col") return String(v).toUpperCase(); if (Array.isArray(v)) return v.map((x) => fmtN(x * (d.k || 1), d.dp)).join(", ") + (d.unit && p !== "position" ? " " + d.unit : ""); return fmtN(v * (d.k || 1), d.dp) + (d.unit ? " " + d.unit : ""); };
   /** Effect Controls for the selected element, into #scrubline-ec (the inspector's group holds the box). */
   function renderEC() {
     const box = $("scrubline-ec"); if (!box) return;
     const ly = ecLy(); if (!ly || !grpOpen("kf", false)) { box.innerHTML = ""; return; }
-    const tracks = kfTracks(ly), W = ecWindow(ly, tracks), rows = ecRows(ly, tracks), loc = ecLocal(ly), dis = S.canEdit ? "" : " disabled", FR = 1 / FPS;
+    const tracks = kfTracks(ly), W = ecWindow(ly, tracks), rows = ecRows(ly, tracks), loc = ecLocal(ly), dis = S.canEdit ? "" : " disabled", FR = 1 / FPS, three = rows.some((r) => r.g === "3d");
     const sel = S.ecSel && S.ecSel.key === ly.key ? S.ecSel.items : [];
     const isSel = (p, i) => sel.some((s) => s.p === p && s.i === i);
     const pct = (t) => ((t - W.a) / (W.b - W.a)) * 100;
@@ -1802,7 +1884,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     let nKeys = 0, nEd = 0;
     for (const row of rows) {
       const ed = row.props.filter((p) => tracks[p] && tracks[p].edited).length;
-      L += `<div class="scrubline-ec__row is-grp"><button type="button" class="scrubline-ec__tw" data-ec-grp="${row.g}" aria-expanded="${row.open}">${row.open ? "▾" : "▸"} ${esc(row.name)}</button>${ed ? `<span class="scrubline-ec__fx" title="${plural(ed, "property", "properties")} with edited keyframes">fx</span>${S.canEdit ? `<button type="button" class="scrubline-ec__rs" data-ec-rgrp="${row.g}" title="Reset ${esc(row.name)} to the scene's own animation" aria-label="Reset ${esc(row.name)}">${icon("i-reset")}</button>` : ""}` : ""}</div>`;
+      L += `<div class="scrubline-ec__row is-grp"><button type="button" class="scrubline-ec__tw" data-ec-grp="${row.g}" aria-expanded="${row.open}">${row.open ? "▾" : "▸"} ${esc(row.name)}</button>${row.g === "motion" && !three && S.canEdit ? `<button type="button" class="sl-link t-caption scrubline-ec__add3d" data-ec-3d title="Show Tilt X, Tilt Y, Depth, Perspective and Skew">Add 3D</button>` : ""}${ed ? `<span class="scrubline-ec__fx" title="${plural(ed, "property", "properties")} with edited keyframes">fx</span>${S.canEdit ? `<button type="button" class="scrubline-ec__rs" data-ec-rgrp="${row.g}" title="Reset ${esc(row.name)} to the scene's own animation" aria-label="Reset ${esc(row.name)}">${icon("i-reset")}</button>` : ""}` : ""}</div>`;
       const sum = new Map(); for (const p of row.props) for (const k of (tracks[p] || { keys: [] }).keys) sum.set(k.t.toFixed(3), k.t);
       R += `<div class="scrubline-ec__lane is-grp">${row.open ? "" : [...sum.values()].map((t) => `<i class="scrubline-ec__sum" style="left:${pct(t)}%"></i>`).join("")}</div>`;
       if (!row.open) continue;
@@ -1810,11 +1892,16 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         const d = EC_P[p], tr = tracks[p], keys = tr ? tr.keys : [], anim = keys.length > 0, v0 = anim ? window.ScrublineRuntime.kfAt(keys, loc, window.gsap) : kfRead(ly.el, p), v = p === "opacity" ? clamp(v0, 0, 1) : v0;   // opacity draws clamped (an overshooting ease)
         nKeys += keys.length; if (tr && tr.edited) nEd += keys.length;
         const on = keys.findIndex((k) => Math.abs(k.t - loc) < FR / 2), prev = [...keys].reverse().find((k) => k.t < loc - FR / 2), next = keys.find((k) => k.t > loc + FR / 2);
-        const label = p === "color" && ly.kind !== "text" ? "Colour" : d.label, gopen = S.ecGraph === p && d.kind !== "col";
+        const label = p === "color" && ly.kind !== "text" ? "Colour" : p === "rotation" && three ? "Rotation (Z)" : d.label, gopen = S.ecGraph === p && d.kind !== "col";
         let val;
         if (d.kind === "col") { const hx = /^#[0-9a-f]{6}/i.test(v) ? String(v).slice(0, 7) : "#000000"; val = `<label class="scrubline-ec__col"><input type="color" data-ec-col="${p}" value="${esc(hx.toLowerCase())}" aria-label="${esc(label)}"${dis}><span class="t-mono">${esc(String(v).toUpperCase())}</span></label>`; }
-        else if (d.kind === "pos") val = [0, 1].map((ax) => `<input class="scrubline-ec__val" data-ec-val="${p}" data-ax="${ax}" inputmode="decimal" value="${esc(fmtN(v[ax], 0))}" aria-label="${esc(label)} ${ax ? "Y" : "X"}"${dis}>`).join("");
-        else val = `<input class="scrubline-ec__val" data-ec-val="${p}" inputmode="decimal" value="${esc(fmtN(v * (d.k || 1), d.dp))}" aria-label="${esc(label)}"${dis}><span class="scrubline-ec__u">${esc(d.unit || "")}</span>`;
+        else if (d.kind === "pos" || (p === "scale" && ecUnlinked(ly, keys))) {        // two numbers: X Y (position, anchor, skew), W H (scale, unlinked)
+          const vv = Array.isArray(v) ? v : [v, v], ax2 = p === "scale" ? ["W", "H"] : ["X", "Y"];
+          val = [0, 1].map((ax) => `<input class="scrubline-ec__val" data-ec-val="${p}" data-ax="${ax}" inputmode="decimal" value="${esc(fmtN(vv[ax] * (d.k || 1), d.dp))}" aria-label="${esc(label)} ${ax2[ax]}"${dis}>`).join("") + (p !== "position" ? `<span class="scrubline-ec__u">${esc(d.unit)}</span>` : "");
+        }
+        else if (p === "persp" && !anim && !v) { const pp = parentPersp(ly.el); val = `<input class="scrubline-ec__val" data-ec-val="${p}" inputmode="decimal" value="" placeholder="None" aria-label="${esc(label)}: set on this element"${dis}><span class="scrubline-ec__u" title="${pp ? `From the parent: ${fmtN(pp, 0)} px (type a value to set one on this element)` : "None"}">${pp ? `↑ ${fmtN(pp, 0)}` : esc(d.unit)}</span>`; }
+        else val = `<input class="scrubline-ec__val" data-ec-val="${p}" inputmode="decimal" value="${esc(fmtN((Array.isArray(v) ? v[0] : v) * (d.k || 1), d.dp))}" aria-label="${esc(label)}"${dis}><span class="scrubline-ec__u">${esc(d.unit || "")}</span>`;
+        if (p === "scale") val += `<button type="button" class="scrubline-ec__link${ecUnlinked(ly, keys) ? "" : " is-on"}" data-ec-link="${esc(ly.key)}" aria-pressed="${!ecUnlinked(ly, keys)}" title="${ecUnlinked(ly, keys) ? "Width and height apart: click to link them" : "Uniform: click to set width and height apart"}"${dis}><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M6.5 9.5 9.5 6.5M7 4.5l1.2-1.2a2.5 2.5 0 0 1 3.5 3.5L10.5 8M9 11.5l-1.2 1.2a2.5 2.5 0 0 1-3.5-3.5L5.5 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>`;
         L += `<div class="scrubline-ec__row${S.ecProp === p ? " is-on" : ""}" data-ec-row="${p}">
           ${d.kind !== "col" ? `<button type="button" class="scrubline-ec__tw2" data-ec-graph="${p}" aria-expanded="${gopen}" title="${gopen ? "Hide" : "Show"} the value graph">${gopen ? "▾" : "▸"}</button>` : `<span class="scrubline-ec__tw2"></span>`}
           <button type="button" class="scrubline-ec__sw${anim ? " is-on" : ""}" data-ec-sw="${p}" aria-pressed="${anim}" title="${anim ? "Animated: click to remove its keyframes" : "Click to animate " + esc(label.toLowerCase())}"${dis}>${SVG_SW(anim)}</button>
@@ -1841,14 +1928,14 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         ${S.canEdit && nEd ? `<button type="button" class="sl-btn sl-btn--sm sl-btn--quiet" data-ec-resetall>Reset all keyframes</button>` : ""}
         <button type="button" class="sl-btn sl-btn--sm sl-btn--icon" data-ec-zoom="-1" aria-label="Zoom out" title="Zoom out"${(S.ecZoom || 1) <= 1 ? " disabled" : ""}>−</button><button type="button" class="sl-btn sl-btn--sm sl-btn--icon" data-ec-zoom="1" aria-label="Zoom in" title="Zoom in">+</button></div>
       <p class="t-caption c-3 scrubline-ec__help">${S.canEdit ? "Click a property's stopwatch to animate it; change a value to set a keyframe at the playhead. Drag keyframes; right-click for interpolation. K / Shift+K: next / previous keyframe, Delete removes, ←/→ nudge a frame." : "View only."}</p>`;
-    box.dataset.key = ly.key;
+    box.dataset.key = ly.key; box.dataset.wa = W.a; box.dataset.wb = W.b;
     wireEC(box, ly);
   }
   /** A property's value graph (numbers only; position draws X and Y): the curve the runtime plays, its keys, bezier handles. */
   function ecGraph(ly, p, keys, W, edited) {
-    const H = 96, d = EC_P[p], pos = d.kind === "pos", series = pos ? [0, 1] : [null];
+    const H = 96, d = EC_P[p], pos = d.kind === "pos" || keys.some((k) => Array.isArray(k.v)), series = pos ? [0, 1] : [null];
     if (!keys.length) return `<div class="scrubline-ec__lane is-graph"></div>`;
-    const RT = window.ScrublineRuntime, val = (v, ax) => (ax == null ? +v : +v[ax]) * (d.k || 1);
+    const RT = window.ScrublineRuntime, val = (v, ax) => (ax == null || !Array.isArray(v) ? +v : +v[ax]) * (d.k || 1);
     let lo = Infinity, hi = -Infinity; const N = 120, pts = series.map(() => []);
     for (let i = 0; i <= N; i++) { const t = W.a + (W.b - W.a) * i / N, v = RT.kfAt(keys, t, window.gsap); series.forEach((ax, j) => { const y = val(v, ax); pts[j].push([i / N, y]); lo = Math.min(lo, y); hi = Math.max(hi, y); }); }
     if (hi - lo < 1e-6) { lo -= 1; hi += 1; } const pad = (hi - lo) * 0.12; lo -= pad; hi += pad;
@@ -2018,7 +2105,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       gl.querySelectorAll("[data-gk]").forEach((dot) => dot.addEventListener("pointerdown", (e) => {
         if (!S.canEdit || e.button !== 0) return; e.preventDefault(); e.stopPropagation();
         const i = +dot.dataset.gk, ax = dot.dataset.ax === "" ? null : +dot.dataset.ax, r0 = gl.getBoundingClientRect();
-        const mv = (ev) => { const keys = ecKeys(ly, p); if (!keys[i]) return; let v = vOf(ev.clientY, r0); if (d.min != null) v = Math.max(d.min / (d.k || 1), v); if (d.max != null) v = Math.min(d.max / (d.k || 1), v); if (ax == null) keys[i].v = v; else keys[i].v[ax] = v; kfWrite(ly.key, p, keys, { save: false }); };
+        const mv = (ev) => { const keys = ecKeys(ly, p); if (!keys[i]) return; let v = vOf(ev.clientY, r0); if (d.min != null) v = Math.max(d.min / (d.k || 1), v); if (d.max != null) v = Math.min(d.max / (d.k || 1), v); if (ax == null) keys[i].v = v; else { if (!Array.isArray(keys[i].v)) keys[i].v = [keys[i].v, keys[i].v]; keys[i].v[ax] = v; } kfWrite(ly.key, p, keys, { save: false }); };
         const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); saveOverrides(); };
         addEventListener("pointermove", mv); addEventListener("pointerup", up);
       }));
@@ -2028,7 +2115,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         const mv = (ev) => {
           const keys = ecKeys(ly, p), k = keys[i], n = keys[i + 1]; if (!k || !n || !Array.isArray(k.ease)) return;
           const t = w.a + clamp((ev.clientX - r.left) / r.width, 0, 1) * (w.b - w.a), v = vOf(ev.clientY, r) * (d.k || 1);
-          const v0 = (ax == null ? +k.v : +k.v[ax]) * (d.k || 1), v1 = (ax == null ? +n.v : +n.v[ax]) * (d.k || 1);
+          const at = (x) => (ax == null || !Array.isArray(x) ? +x : +x[ax]) * (d.k || 1), v0 = at(k.v), v1 = at(n.v);
           const u = clamp((t - k.t) / (n.t - k.t), 0, 1), y = Math.abs(v1 - v0) > 1e-9 ? clamp((v - v0) / (v1 - v0), -2, 3) : 0, e2 = k.ease.slice();
           if (hn === 1) { e2[0] = +u.toFixed(3); e2[1] = +y.toFixed(3); } else { e2[2] = +u.toFixed(3); e2[3] = +y.toFixed(3); }
           k.ease = e2; kfWrite(ly.key, p, keys, { save: false });
@@ -2049,7 +2136,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         ecMoveKeys(ly, base, (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 10 : 1) / FPS); saveOverrides({ group: ecNudgeGroup }); return;
       }
       if ((e.key === "ArrowUp" || e.key === "ArrowDown") && sel.length === 1 && S.canEdit) {
-        const { p, i } = sel[0], d = EC_P[p]; if (d.kind) return; e.preventDefault(); e.stopPropagation();
+        const { p, i } = sel[0], d = EC_P[p]; if (d.kind || Array.isArray((ecKeys(ly, p)[i] || {}).v)) return; e.preventDefault(); e.stopPropagation();
         const keys = ecKeys(ly, p); keys[i].v = clamp(keys[i].v + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1) * d.step / (d.k || 1), (d.min ?? -1e9) / (d.k || 1), (d.max ?? 1e9) / (d.k || 1));
         if (!e.repeat || !ecNudgeGroup) ecNudgeGroup = newGroup("kfval:" + ly.key); kfWrite(ly.key, p, keys, { group: ecNudgeGroup }); return;
       }
@@ -2065,10 +2152,12 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     box.querySelectorAll("[data-ec-sw]").forEach((b) => b.addEventListener("click", () => ecStopwatch(ly, b.dataset.ecSw)));
     box.querySelectorAll("[data-ec-key]").forEach((b) => b.addEventListener("click", () => ecToggleKey(ly, b.dataset.ecKey)));
     box.querySelectorAll("[data-ec-reset]").forEach((b) => b.addEventListener("click", () => { S.ecSel = null; kfWrite(ly.key, b.dataset.ecReset, null); }));
+    box.querySelector("[data-ec-3d]")?.addEventListener("click", () => { (S.ec3d ||= {})[ly.key] = true; (S.ecOpen ||= {})["3d"] = true; renderEC(); drawSel(); });
+    box.querySelector("[data-ec-link]")?.addEventListener("click", (e) => { (S.ecUnlink ||= {})[ly.key] = e.currentTarget.getAttribute("aria-pressed") === "true"; renderEC(); });
     box.querySelectorAll("[data-ec-rgrp]").forEach((b) => b.addEventListener("click", () => { const g = EC_GROUPS.find((x) => x[0] === b.dataset.ecRgrp); S.ecSel = null; for (const p of g[2]) if ((fov("keyframes")[ly.key] || {})[p]) kfWrite(ly.key, p, null, { save: false }); saveOverrides(); }));
     box.querySelector("[data-ec-resetall]")?.addEventListener("click", () => { S.ecSel = null; const K = { ...fov("keyframes") }; delete K[ly.key]; setFov("keyframes", K); applyKeyframes(); saveOverrides(); renderEC(); renderTimeline(); });
     const parse = (p, inp) => { const d = EC_P[p], v = parseFloat(inp.value); if (!Number.isFinite(v)) return null; let x = v / (d.k || 1); if (d.min != null) x = Math.max(d.min / (d.k || 1), x); if (d.max != null) x = Math.min(d.max / (d.k || 1), x); return x; };
-    const valOf = (p, inp, x) => { if (EC_P[p].kind !== "pos") return x; const cur = window.ScrublineRuntime.kfAt(ecKeys(ly, p), ecLocal(ly), window.gsap) || kfRead(ly.el, p), v = cur.slice(); v[+inp.dataset.ax] = x; return v; };
+    const valOf = (p, inp, x) => { if (inp.dataset.ax == null) return x; const cur = window.ScrublineRuntime.kfAt(ecKeys(ly, p), ecLocal(ly), window.gsap) ?? kfRead(ly.el, p), v = Array.isArray(cur) ? cur.slice() : [cur, cur]; v[+inp.dataset.ax] = x; return v; };
     box.querySelectorAll("[data-ec-val]").forEach((inp) => {
       const p = inp.dataset.ecVal;
       inp.addEventListener("change", () => { const x = parse(p, inp); if (x != null) ecSetValue(ly, p, valOf(p, inp, x)); });
@@ -2088,19 +2177,39 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         const mv = (ev) => {
           const dx = ev.clientX - x0; if (!moved && Math.abs(dx) < 2) return; moved = true;
           const k = (ev.shiftKey ? 10 : ev.altKey ? 0.1 : 1) * d.step / (d.k || 1), clampV = (x) => clamp(x, (d.min ?? -1e9) / (d.k || 1), (d.max ?? 1e9) / (d.k || 1));
-          ecSetValue(ly, p, d.kind === "pos" ? [v0[0] + dx * k, v0[1]] : clampV(v0 + dx * k), { save: false });
+          ecSetValue(ly, p, !Array.isArray(v0) ? clampV(v0 + dx * k) : p === "scale" ? v0.map((x) => clampV(x + dx * k)) : [clampV(v0[0] + dx * k), v0[1]], { save: false });
         };
         const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); if (moved) saveOverrides(); };
         addEventListener("pointermove", mv); addEventListener("pointerup", up);
       });
     });
   }
-  /** After a seek: move the panel's playhead and refresh its values (unless someone is typing in it). */
+  /** After a seek: move the panel's playhead and refresh its values (unless someone is typing in it). While playing, in place,
+   *  every frame (a re-render per frame would be too much, and a debounced one only caught up after pause). */
   let ecNudgeGroup = null;
   function ecTick() {
     const box = $("scrubline-ec"); if (!box || !box.firstChild || FRAME_MODE) return;
     if (box.contains(document.activeElement) && document.activeElement.matches("input")) return;
-    clearTimeout(S.ecT); S.ecT = setTimeout(() => { if (!document.querySelector(".scrubline-ec__menu")) renderEC(); }, S.playing ? 120 : 0);
+    clearTimeout(S.ecT);
+    if (S.playing && !document.querySelector(".scrubline-ec__menu") && ecLive(box)) return;
+    S.ecT = setTimeout(() => { if (!document.querySelector(".scrubline-ec__menu")) renderEC(); }, S.playing ? 120 : 0);
+  }
+  /** The panel's playhead, values, key-at-playhead diamonds and time, updated in place; false when it needs a full render. */
+  function ecLive(box) {
+    const ly = ecLy(); if (!ly || box.dataset.key !== ly.key || (S.ecZoom || 1) > 1) return false;   // zoomed: the window follows the playhead
+    const a = +box.dataset.wa, b = +box.dataset.wb, loc = ecLocal(ly), track = box.querySelector("[data-ec-track]"); if (!track || !(b > a)) return false;
+    let ph = track.querySelector(".scrubline-ec__ph"); if (!ph) { ph = document.createElement("i"); ph.className = "scrubline-ec__ph"; track.appendChild(ph); }
+    ph.style.left = ((loc - a) / (b - a)) * 100 + "%"; ph.hidden = loc < a || loc > b;
+    const tracks = kfTracks(ly), RT = window.ScrublineRuntime, FR = 1 / FPS;
+    box.querySelectorAll("[data-ec-row]").forEach((row) => {
+      const p = row.dataset.ecRow, d = EC_P[p], keys = (tracks[p] || {}).keys || [], v0 = keys.length ? RT.kfAt(keys, loc, window.gsap) : kfRead(ly.el, p), v = p === "opacity" ? clamp(v0, 0, 1) : v0;
+      if (v == null) return;
+      if (d.kind === "col") { const s = row.querySelector(".scrubline-ec__col .t-mono"), c = row.querySelector("[data-ec-col]"); if (s) s.textContent = String(v).toUpperCase(); if (c && /^#[0-9a-f]{6}/i.test(v)) c.value = String(v).slice(0, 7).toLowerCase(); }
+      else row.querySelectorAll("[data-ec-val]").forEach((inp) => { if (p === "persp" && !keys.length && !v) return; inp.value = fmtN((Array.isArray(v) ? v[+(inp.dataset.ax || 0)] : v) * (d.k || 1), d.dp); });
+      const kb = row.querySelector("[data-ec-key]"); if (kb) kb.classList.toggle("is-on", keys.some((k) => Math.abs(k.t - loc) < FR / 2));
+    });
+    const ft = box.querySelector(".scrubline-ec__foot .t-mono"); if (ft) ft.textContent = fmtN(loc, 2) + " s";
+    return true;
   }
   /** Keys follow their layer when it moves or stretches on the timeline (Start / Length): film times map old span → new span. */
   function kfFollow(ly, A0, L0, A1, L1) {
@@ -3185,7 +3294,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     $("scrubline-canvas").addEventListener("pointerdown", (e) => {             // the handles (the overlay sits over the frame)
       const h = e.target.closest("[data-h]");
       if (e.button !== 0 || !h || !S.canEdit || S.commenting) return;
-      e.preventDefault(); e.stopPropagation(); startGesture(e, h.dataset.h === "rot" ? "rot" : "size", h.dataset.h);
+      e.preventDefault(); e.stopPropagation(); startGesture(e, h.dataset.h === "rot" ? "rot" : /^tilt/.test(h.dataset.h) ? "tilt" : "size", h.dataset.h);
     });
     $("scrubline-canvas").addEventListener("dblclick", (e) => { if (e.target.closest('[data-h="rot"]') && S.sel && S.canEdit) setTransform(S.sel, { rotate: 0 }); });
     // phones and tablets: two fingers on the selection pinch to scale it and twist to rotate it

@@ -170,6 +170,13 @@ try {
   ov = json(await call("scrubline_overrides"));
   assert.ok(!(ov.duration && "features:feat-card-bolt" in ov.duration) && !ov.audio, "cleared");
   assert.ok(!ov.duration || Object.keys(ov.duration).length, "an emptied duration bucket isn't written");   // (the sample may carry length edits of its own)
+  // 3D keys (spec 03): tiltX and a non-uniform scale are accepted, a bad value refused, then cleared
+  await call("scrubline_set_override", { kind: "keyframes", format: "landscape", key: "title:title-w0", value: JSON.stringify({ tiltX: [{ t: 0.6, v: -90 }, { t: 0.92, v: -20 }], scale: [{ t: 0, v: [1.2, 1] }] }) });
+  ov = json(await call("scrubline_overrides"));
+  assert.deepEqual(ov.keyframes.landscape["title:title-w0"].tiltX.map((k) => k.v), [-90, -20]); assert.deepEqual(ov.keyframes.landscape["title:title-w0"].scale[0].v, [1.2, 1]);
+  await assert.rejects(call("scrubline_set_override", { kind: "keyframes", format: "landscape", key: "title:title-w0", value: JSON.stringify({ skew: [{ t: 0, v: 5 }] }) }), /skew key value/);
+  await call("scrubline_set_override", { kind: "keyframes", format: "landscape", key: "title:title-w0" });
+  ov = json(await call("scrubline_overrides")); assert.ok(!ov.keyframes?.landscape?.["title:title-w0"], "keys cleared");
   console.log("overrides: length and audio edits round-trip ✓");
 
   // an edit shows up as uncommitted, then as a commit on the branch

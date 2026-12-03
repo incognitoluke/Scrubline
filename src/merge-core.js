@@ -37,6 +37,7 @@ export function mergeOverrides(base, ours, theirs) {
         for (const key of new Set([...Object.keys(a), ...Object.keys(t)])) {
           const bv = b[key], av = a[key], tv = t[key]; let v;
           if (same(av, bv)) v = tv; else if (same(tv, bv) || same(av, tv)) v = av;
+          else if (bucket === "keyframes" && (v = mergeProps(obj(bv), av, tv)) !== undefined) { if (!Object.keys(v).length) v = undefined; }   // keys per property: Tilt X and Opacity both win
           else { v = tv; conflicts.push({ bucket, format: fmt, key, base: bv, ours: av, theirs: tv }); }
           if (v !== undefined) m[key] = v;
         }
@@ -62,7 +63,7 @@ export function mergeOverrides(base, ours, theirs) {
   return { merged, conflicts };
 }
 
-/** One element's styles, property by property; undefined when both sides changed the same property differently. */
+/** One element's styles (or keyframes), property by property; undefined when both sides changed the same property differently. */
 function mergeProps(b, a, t) {
   if (a !== undefined && (!a || typeof a !== "object" || Array.isArray(a))) return undefined;
   if (t !== undefined && (!t || typeof t !== "object" || Array.isArray(t))) return undefined;

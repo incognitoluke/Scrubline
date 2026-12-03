@@ -12,8 +12,9 @@ overrides.json:
                 "<scene>:<audio id>": { ... } },         level, fades, mute and start of the music (by path) or a scene's audio
     Per format (format id first; a layout edit in 16:9 never moves anything in 9:16):
     "transform": { "landscape": { "<scene>:<element id>": { "x": 0, "y": -48, "scale": 0.85, "rotate": 0 } } },
-                                                          move (video px), scale (or scaleX/scaleY) and rotate (degrees) about the
-                                                          element's centre, for its whole life in the scene, on a wrapper around it
+                                                          move (video px), scale (or scaleX/scaleY), rotate and tilt (rotateX /
+                                                          rotateY, degrees) about the element's centre, for its whole life in the
+                                                          scene, on a wrapper around it
     "hidden":    { "landscape": ["<scene>:<element id>"] },   hidden for the whole scene (layout kept), its sound muted
     "box":       { "landscape": { "<scene>:<element id>": { "width": 1180, "fontScale": 1.15 } } },
                                                           a text box: width (video px; the text rewraps) and type size (× its own)
@@ -21,8 +22,11 @@ overrides.json:
                                                           on-screen time: the entrance starts at in, the exit ends at out (scene s);
                                                           with no exit, hidden from out (fade: optional seconds)
     "keyframes": { "landscape": { "<scene>:<element id>": { "opacity": [{ "t": 0.0, "v": 0, "ease": "linear" }, { "t": 0.4, "v": 1 }] } } },
-                                                          keyframes (Effect Controls), per property: position [x, y] px, scale,
-                                                          rotation (deg), opacity (0-1), color / backgroundColor (#hex), blur (px);
+                                                          keyframes (Effect Controls), per property: position [x, y] px, scale
+                                                          (or [sx, sy]), rotation (deg), opacity (0-1), color / backgroundColor
+                                                          (#hex), blur (px), anchor [x, y] % (transformOrigin), tiltX / tiltY
+                                                          (rotationX / rotationY, deg), depth (z, px), persp
+                                                          (transformPerspective, px; 0 = none), skew [x, y] deg;
                                                           t in scene seconds; ease to the next key: linear, hold, a GSAP ease
                                                           name or [x1, y1, x2, y2]. They replace the scene's own animation of
                                                           that property; its other properties keep playing
