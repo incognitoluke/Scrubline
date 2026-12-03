@@ -77,10 +77,10 @@
       "after": [
         "skeleton"
       ],
-      "state": "working",
+      "state": "done",
       "owner": "claude",
       "started": "2026-12-03T23:16:05.413Z",
-      "finished": null
+      "finished": "2026-12-03T23:16:42.470Z"
     },
     {
       "id": "scene-studio",
@@ -205,5 +205,5 @@
       "finished": "2026-12-03T23:15:20.335Z"
     }
   ],
-  "updated": "2026-12-03T23:16:05.413Z"
+  "updated": "2026-12-03T23:16:42.470Z"
 }
