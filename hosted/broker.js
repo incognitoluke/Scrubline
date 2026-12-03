@@ -342,6 +342,7 @@
     // layout and timeline edits, per format: { <format>: { "scene:id": … } }; hidden is a list per format
     const NUMS = { transform: { x: [-1e5, 1e5], y: [-1e5, 1e5], scale: [0.001, 1000], scaleX: [0.001, 1000], scaleY: [0.001, 1000], rotate: [-3600, 3600] },
                    box: { width: [1, 1e5], fontScale: [0.01, 100] }, trim: { in: [0, 3600], out: [0, 3600], fade: [0, 10] }, scenes: { duration: [0.1, 3600] } };
+    const OBJ_T = { x: [-1e5, 1e5], y: [-1e5, 1e5], z: [-1e5, 1e5], rx: [-1000, 1000], ry: [-1000, 1000], rz: [-1000, 1000], sx: [0.001, 1000], sy: [0.001, 1000], sz: [0.001, 1000] };   // a three.js object ("scene:@id"): scene units, radians
     for (const k of ["transform", "box", "hidden", "trim", "scenes"]) {
       const b = v[k]; if (b == null) continue;
       if (typeof b !== "object" || Array.isArray(b)) throw err("Bad overrides." + k, 400);
@@ -358,7 +359,7 @@
             if (k === "scenes" && p === "removed") { if (typeof x !== "boolean") throw err("Bad scene edit.", 400); one.removed = x; continue; }
             if (k === "scenes" && p === "holdExit") { if (typeof x !== "boolean") throw err("Bad scene edit.", 400); one.holdExit = x; continue; }
             if (k === "scenes" && p === "keepExit") { if (typeof x !== "boolean") throw err("Bad scene edit.", 400); one.keepExit = x; continue; }
-            const r = NUMS[k][p]; if (!r) throw err(`Bad ${k} edit: ${p}`, 400); one[p] = num(x, k + " " + p, r[0], r[1]);
+            const r = (k === "transform" && /:@/.test(key) ? OBJ_T : NUMS[k])[p]; if (!r) throw err(`Bad ${k} edit: ${p}`, 400); one[p] = num(x, k + " " + p, r[0], r[1]);
           }
           m[key] = one;
         }
@@ -368,8 +369,9 @@
     }
     if (v.keyframes != null) {                                           // keyframes: { <format>: { "scene:id": { prop: [{ t, v, ease }] } } }
       const b = v.keyframes; if (typeof b !== "object" || Array.isArray(b)) throw err("Bad overrides.keyframes", 400);
-      const PROPS = ["position", "scale", "rotation", "opacity", "color", "backgroundColor", "blur"], fo = {};
+      const PROPS = ["position", "scale", "rotation", "opacity", "color", "backgroundColor", "blur"], OBJ_P = ["pos3", "rot3", "scale3", "fov"], fo = {};   // OBJ_P: "scene:@id" keys (three.js objects)
       const val1 = (p, x) => {
+        if (OBJ_P.includes(p)) { if (p === "fov") return num(x, "field of view", 1, 179); if (!Array.isArray(x) || x.length !== 3) throw err("Bad 3D keyframe.", 400); return x.map((n) => num(n, p, p === "scale3" ? 0 : -1e5, 1e5)); }
         if (p === "position") { if (!Array.isArray(x) || x.length !== 2) throw err("Bad position keyframe.", 400); return x.map((n) => num(n, "position", -1e5, 1e5)); }
         if (p === "color" || p === "backgroundColor") { if (typeof x !== "string" || !/^#[0-9a-fA-F]{3,8}$/.test(x)) throw err("Bad colour keyframe.", 400); return x; }
         return num(x, p, p === "rotation" ? -36000 : p === "scale" ? 0 : 0, p === "rotation" ? 36000 : p === "opacity" ? 1 : p === "blur" ? 1000 : 1000);
@@ -386,7 +388,7 @@
           str(key, 200, "keyframes key"); if (!e || typeof e !== "object" || Array.isArray(e)) throw err("Bad keyframes edit.", 400);
           const one = {};
           for (const [p, keys] of Object.entries(e)) {
-            if (!PROPS.includes(p) || !Array.isArray(keys) || keys.length > 200) throw err("Bad keyframes edit: " + p, 400);
+            if (!(/:@/.test(key) ? OBJ_P : PROPS).includes(p) || !Array.isArray(keys) || keys.length > 200) throw err("Bad keyframes edit: " + p, 400);
             const l = keys.map((k) => { if (!k || typeof k !== "object") throw err("Bad keyframe.", 400); const o = { t: num(k.t, "keyframe time", 0, 3600), v: val1(p, k.v) }, ez = ease1(k.ease); if (ez !== undefined) o.ease = ez; return o; });
             if (l.length) one[p] = l;
           }

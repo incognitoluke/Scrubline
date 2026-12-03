@@ -26,6 +26,11 @@ overrides.json:
                                                           t in scene seconds; ease to the next key: linear, hold, a GSAP ease
                                                           name or [x1, y1, x2, y2]. They replace the scene's own animation of
                                                           that property; its other properties keep playing
+                                                          A three.js object the scene lists in window.__scrublineObjects is
+                                                          keyed "<scene>:@<id>": keyframes pos3 / rot3 (radians) / scale3
+                                                          [x, y, z] and fov (cameras); transform { x, y, z, rx, ry, rz, sx,
+                                                          sy, sz } added to (scale: times) its own motion. The runtime sets
+                                                          them on the object and calls the registry's render()
     "scenes":    { "landscape": { "<scene>": { "duration": 5.6, "holdExit": true }, "<scene>": { "removed": true } } } }
                                                           scene lengths and deleted scenes, rippled on the root page; holdExit keeps
                                                           the scene's exit animation at its new end
