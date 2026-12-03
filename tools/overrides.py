@@ -9,7 +9,11 @@ overrides.json:
     "timing": { "<scene>:<element id>": 0.326 },        shift every tween of that layer by N seconds
     "duration": { "<scene>:<element id>": 0.55 },       the layer's new length: its tweens keep their order and scale to fit
     "audio":  { "assets/audio/music.mp3": { "gainDb": -3, "fadeIn": 0, "fadeOut": 0.6, "muted": false, "offset": 0 },
-                "<scene>:<audio id>": { ... } },         level, fades, mute and start of the music (by path) or a scene's audio
+                "<scene>:<audio id>": { ... } },         level, fades, mute and start of the music (by path) or a scene's audio;
+                                                          "clips": [{ "at": 0, "from": 4, "dur": 6.2, "fadeIn": 0.5, "fadeOut": 0.8 }]
+                                                          replaces offset and fades: one <audio> per clip (the first keeps the id,
+                                                          the others are <id>--c2, ...), at in film s (music) or scene s, from = the
+                                                          file's in-point (data-media-start)
     Per format (format id first; a layout edit in 16:9 never moves anything in 9:16):
     "transform": { "landscape": { "<scene>:<element id>": { "x": 0, "y": -48, "scale": 0.85, "rotate": 0 } } },
                                                           move (video px), scale (or scaleX/scaleY) and rotate (degrees) about the
@@ -94,30 +98,48 @@ RETIME_JS = ("<script>(function(){if(window.__scrublineLive)return;var D=%s,L=%s
              "Object.defineProperty(T,K,{configurable:true,enumerable:true,get:function(){return v},set:function(tl){if(tl&&tl.getChildren)sh(tl);v=tl;}});})();</script>\n  ")
 
 def _audio(html, key_of, ov):
-    """Level, fades, mute and offset for <audio> elements: data-volume, data-fade-in, data-fade-out, data-start."""
+    """Level, fades, mute and offset for <audio> elements: data-volume, data-fade-in, data-fade-out, data-start; with clips,
+    one element per clip (data-start, data-media-start, data-duration and fades per clip)."""
+    def attr(t, name, val):
+        if re.search(r'\b%s="[^"]*"' % name, t):
+            return re.sub(r'\b%s="[^"]*"' % name, '%s="%s"' % (name, val), t, count=1)
+        return t[:-1] + ' %s="%s">' % (name, val)
+    n3 = lambda v: ("%.3f" % float(v)).rstrip("0").rstrip(".") or "0"
     def fix(m):
-        tag = m.group(0)
+        tag, close = m.group(1), m.group(2)
         key = key_of(tag)
         a = ov.get("audio", {}).get(key) if key else None
         if not a:
-            return tag
-        def attr(t, name, val):
-            if re.search(r'\b%s="[^"]*"' % name, t):
-                return re.sub(r'\b%s="[^"]*"' % name, '%s="%s"' % (name, val), t, count=1)
-            return t[:-1] + ' %s="%s">' % (name, val)
+            return m.group(0)
+        clips = [c for c in a.get("clips") or [] if isinstance(c, dict)] if isinstance(a.get("clips"), list) else []
+        if clips:
+            out = []
+            for i, c in enumerate(clips):
+                t = level(tag, a)
+                if i:
+                    eid = re.search(r'\bid="([^"]+)"', t)
+                    if eid:
+                        t = attr(t, "id", "%s--c%d" % (eid.group(1), i + 1))
+                for k, name in (("at", "data-start"), ("from", "data-media-start"), ("dur", "data-duration"), ("fadeIn", "data-fade-in"), ("fadeOut", "data-fade-out")):
+                    t = attr(t, name, n3(max(0.0, float(c.get(k) or 0))))
+                out.append(t + (close or "</audio>"))
+            return "\n      ".join(out)
+        tag = level(tag, a)
+        for k, name in (("fadeIn", "data-fade-in"), ("fadeOut", "data-fade-out")):
+            if a.get(k) is not None:
+                tag = attr(tag, name, n3(a[k]))
+        if a.get("offset"):
+            st = re.search(r'\bdata-start="([\d.]+)"', tag)
+            tag = attr(tag, "data-start", n3(float(st.group(1) if st else 0) + float(a["offset"])))
+        return tag + (close or "")
+    def level(tag, a):
         vol = re.search(r'\bdata-volume="([\d.]+)"', tag)
         base = float(vol.group(1)) if vol else 1.0
         level = 0.0 if a.get("muted") else base * (10 ** (float(a.get("gainDb") or 0) / 20))
         if a.get("muted") or a.get("gainDb"):
-            tag = attr(tag, "data-volume", ("%.4f" % level).rstrip("0").rstrip("."))
-        for k, name in (("fadeIn", "data-fade-in"), ("fadeOut", "data-fade-out")):
-            if a.get(k) is not None:
-                tag = attr(tag, name, ("%.3f" % float(a[k])).rstrip("0").rstrip(".") or "0")
-        if a.get("offset"):
-            st = re.search(r'\bdata-start="([\d.]+)"', tag)
-            tag = attr(tag, "data-start", ("%.3f" % (float(st.group(1) if st else 0) + float(a["offset"]))).rstrip("0").rstrip("."))
+            tag = attr(tag, "data-volume", ("%.4f" % level).rstrip("0").rstrip(".") or "0")
         return tag
-    return re.sub(r'<audio\b[^>]*>', fix, html)
+    return re.sub(r'(<audio\b[^>]*>)(\s*</audio\s*>)?', fix, html)
 
 STYLE_CSS = {"color": "color", "fontFamily": "font-family", "fontSize": "font-size", "fontWeight": "font-weight", "fontStyle": "font-style",
              "letterSpacing": "letter-spacing", "lineHeight": "line-height", "textAlign": "text-align", "textTransform": "text-transform"}
@@ -230,12 +252,15 @@ def _scenes(html, E, read=None):
     out.append(html[last:])
     html = "".join(out)
     html = re.sub(_TAG, lambda m2: _set_attr(m2.group(0), "data-duration", _num(t)) if _attrs(m2.group(0)).get("data-composition-id") == "main" else m2.group(0), html)
-    def music(mm):                                         # the root's music: cut at the film's end; its fade-out follows the cut
-        tag = mm.group(0); d = re.search(r'\bdata-duration="([\d.]+)"', tag)
-        if d and float(d.group(1)) > t:
-            tag = tag.replace(d.group(0), 'data-duration="%s"' % _num(t))
-        return tag
-    return re.sub(r'<audio\b[^>]*>', music, html)
+    def music(mm):                                         # the root's music: cut at the film's end (with clips: the last one); its fade-out follows the cut
+        tag = mm.group(1); d = re.search(r'\bdata-duration="([\d.]+)"', tag); s = re.search(r'\bdata-start="([\d.]+)"', tag)
+        at = float(s.group(1)) if s else 0.0
+        if at >= t - eps and re.search(r'\bid="[^"]*--c\d+"', tag):   # a later clip that starts after the end: gone
+            return ""
+        if d and at + float(d.group(1)) > t:
+            tag = tag.replace(d.group(0), 'data-duration="%s"' % _num(max(0.0, t - at)))
+        return tag + (mm.group(2) or "")
+    return re.sub(r'(<audio\b[^>]*>)(\s*</audio\s*>)?', music, html)
 
 def _esc(s):
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

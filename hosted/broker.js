@@ -330,6 +330,19 @@
             else if (ak === "fadeIn" || ak === "fadeOut") a[ak] = num(av, "fade", 0, 3600);
             else if (ak === "offset") a.offset = num(av, "offset", -3600, 3600);
             else if (ak === "muted") { if (typeof av !== "boolean") throw err("Bad mute.", 400); a.muted = av; }
+            else if (ak === "clips") {                                       // [{ at, from, dur, fadeIn, fadeOut, curve }]: moved or trimmed clips (seconds)
+              if (!Array.isArray(av) || !av.length || av.length > 64) throw err("Bad clips.", 400);
+              a.clips = av.map((c) => {
+                if (!c || typeof c !== "object" || Array.isArray(c)) throw err("Bad clip.", 400);
+                const o = { at: num(c.at, "clip start", 0, 3600), from: num(c.from ?? 0, "clip in-point", 0, 3600), dur: num(c.dur, "clip length", 0.01, 3600) };
+                for (const [ck, cv] of Object.entries(c)) {
+                  if (ck === "fadeIn" || ck === "fadeOut") o[ck] = num(cv, "fade", 0, 3600);
+                  else if (ck === "curve") { if (!["linear", "equal", "log"].includes(cv)) throw err("Bad fade curve.", 400); o.curve = cv; }
+                  else if (!(ck in o)) throw err("Bad clip edit: " + ck, 400);
+                }
+                return o;
+              });
+            }
             else throw err("Bad audio edit: " + ak, 400);
           }
           out.audio[key] = a;

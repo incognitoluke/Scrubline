@@ -385,6 +385,18 @@
 .sl-fade--in { background:linear-gradient(to bottom right, var(--sl-surface-1) 50%, transparent 50%); }
 .sl-fade--out { background:linear-gradient(to bottom left, var(--sl-surface-1) 50%, transparent 50%); }
 .sl-gain { position:absolute; left:0; right:0; height:0; border-top:1px dashed var(--sl-text-secondary); }
+.sl-wave.is-edit { cursor:grab; }
+.sl-gain.is-edit::before { content:""; position:absolute; left:0; right:0; top:-4px; height:8px; cursor:ns-resize; }
+.scrubline-ah { position:absolute; top:0; bottom:0; width:6px; cursor:ew-resize; z-index:1; }
+.scrubline-ah--l { left:0; } .scrubline-ah--r { right:0; }
+.sl-wave.is-sel .scrubline-ah, .sl-wave.is-edit:hover .scrubline-ah { background:rgba(127,127,127,.35); }
+.scrubline-afh { position:absolute; top:3px; width:8px; height:8px; border-radius:2px; background:var(--sl-surface-1); border:1.5px solid var(--sl-layer-audio); cursor:ew-resize; z-index:2; }
+.scrubline-meter { display:flex; flex-direction:column; justify-content:center; gap:2px; width:40px; height:16px; padding:0; border:0; background:none; cursor:pointer; }
+.scrubline-meter > i { display:block; height:3px; width:0; border-radius:1px; background:linear-gradient(to right, #30a46c 70%, #e6b800 85%, #e5484d); background-size:40px 100%; }
+.scrubline-meter.is-clip { box-shadow:inset -3px 0 0 #e5484d; }
+.sl-tl__lbl.is-audio { position:relative; }
+.scrubline-lmeter { position:absolute; left:0; bottom:0; right:0; height:2px; pointer-events:none; }
+.scrubline-lmeter > i { display:block; height:100%; width:0; background:var(--sl-layer-audio); }
 .sl-ms { display:inline-grid; place-items:center; width:20px; height:20px; border:1px solid var(--sl-line-strong); border-radius:var(--sl-radius-2); background:transparent; color:var(--sl-text-secondary); font:600 10px/1 var(--sl-font-mono); padding:0; cursor:pointer; flex:none; }
 .sl-ms[aria-pressed="true"] { background:var(--sl-text-primary); border-color:var(--sl-text-primary); color:var(--sl-text-inverse); }
 .sl-range { -webkit-appearance:none; appearance:none; height:4px; border-radius:2px; background:var(--sl-surface-3); accent-color:var(--sl-select); }

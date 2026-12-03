@@ -520,7 +520,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (au) {
       const src = au.getAttribute("src");
       audio.src = res(src); S.fade = +(au.dataset.fadeOut || 0); S.fadeIn = +(au.dataset.fadeIn || 0);
-      S.lanes.push({ key: src, root: true, name: au.dataset.scrublineLabel || (au.id ? title(au.id) : "Music"), file: src.split("/").pop(), path: src, el: audio, start: 0, dur: S.fmt.duration, icon: "i-audio", peaks: null, order: 0 });
+      S.lanes.push({ key: src, root: true, name: au.dataset.scrublineLabel || (au.id ? title(au.id) : "Music"), file: src.split("/").pop(), path: src, el: audio, start: 0, dur: S.fmt.duration, icon: "i-audio", peaks: null, order: 0,
+        src0: { at: +(au.dataset.start || 0), from: +(au.dataset.mediaStart || 0), dur: Infinity, fadeIn: S.fadeIn, fadeOut: S.fade, vol: au.dataset.volume != null && au.dataset.volume !== "" ? +au.dataset.volume : 1 } });
     }
     try { const bm = (au && au.getAttribute("src") || "").split("/").pop().replace(/\.\w+$/, ".json"); S.beatMap = (await (await fetch("beats/" + bm)).json()); S.beats0 = S.beatMap.beatTimes || []; } catch { S.beats0 = []; }
     applyBeats();
@@ -654,7 +655,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       a.preload = "auto"; const xm = { v: a, m, at: +a.dataset.start, dur: +(a.dataset.duration || 1e9), from: +(a.dataset.mediaStart || 0), audio: true };
       S.media.push(xm); const src = a.getAttribute("src") || "", vo = /^vo-/.test(a.id), sfx = /^sfx-/.test(a.id);
       S.lanes.push({ key: m.cid + ":" + (a.id || src), name: a.dataset.scrublineLabel || (vo ? "Voice-over" : a.id ? title(a.id.replace(/^sfx-/, "")) : src.split("/").pop()), file: src.split("/").pop(), path: src, el: a,
-        start: m.start + xm.at, dur: Math.min(xm.dur, m.dur - xm.at), icon: vo ? "i-mic" : "i-audio", order: vo ? 1 : sfx ? 3 : 2, peaks: null, media: xm });
+        start: m.start + xm.at, dur: Math.min(xm.dur, m.dur - xm.at), icon: vo ? "i-mic" : "i-audio", order: vo ? 1 : sfx ? 3 : 2, peaks: null, media: xm,
+        src0: { at: xm.at, from: xm.from, dur: xm.dur >= 1e9 ? Infinity : xm.dur, fadeIn: +(a.dataset.fadeIn || 0), fadeOut: +(a.dataset.fadeOut || 0), vol: a.dataset.volume != null && a.dataset.volume !== "" ? +a.dataset.volume : 1 } });
     });
   }
   // ------------------------------------------------------------ Claude's work units (.scrubline/work.json), live
@@ -860,7 +862,11 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   const beatLen = () => (S.beats.length > 1 ? (S.beats[S.beats.length - 1] - S.beats[0]) / (S.beats.length - 1) : 0.5);
   const isRetimable = (ly) => !!(ly && ly.el && ly.tws && ly.tws.length);
   const musicOv = () => (S.lanes[0] && S.lanes[0].root ? (S.overrides.audio || {})[S.lanes[0].key] || {} : {});
-  function applyBeats() { const off = +musicOv().offset || 0; S.beats = (S.beats0 || []).map((b) => b + off).filter((b) => b >= 0 && b <= (S.fmt ? S.fmt.duration : 1e9)); }
+  function applyBeats() {      // the beat map is in the file's seconds: each music clip carries its own stretch of it to where it plays
+    const l0 = S.lanes[0] && S.lanes[0].root ? S.lanes[0] : null, cs = l0 && Array.isArray(musicOv().clips) ? laneClips(l0) : null, off = +musicOv().offset || 0;
+    S.beats = (cs ? cs.flatMap((c) => (S.beats0 || []).filter((b) => b >= c.from - 1e-6 && b <= c.from + c.dur + 1e-6).map((b) => c.at + b - c.from)).sort((a, b) => a - b) : (S.beats0 || []).map((b) => b + off))
+      .filter((b) => b >= 0 && b <= (S.fmt ? S.fmt.duration : 1e9));
+  }
   const span0 = (ly) => ({ a0: Math.min(...ly.tws.map((tw) => S.orig.get(tw))), b0: Math.max(...ly.tws.map((tw) => S.orig.get(tw) + tw.duration() / (S.origDur.get(tw) || 1))) });
   /** Timing (shift) and length (stretch / trim) for every retimed layer: its tweens keep their order and scale to the new length. */
   function applyTiming() {
@@ -903,13 +909,71 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     applyOverrides();
   }
 
-  // ------------------------------------------------------------ audio: the music is the clock; studio volume, lane mute/solo; film level and fades (overrides.audio)
-  let ac = null, gainNode = null;
+  // ------------------------------------------------------------ audio: the music is the clock; every sound is a list of clips (overrides.audio[lane].clips,
+  // else the file's own timing); the studio plays each lane through Web Audio: element → clip gain (level, fades) → lane gain (M / S) → lane meter →
+  // studio volume (master) → meter → speakers. Elements stay at volume 1, so a +3 dB boost or a fade is heard as the render plays it.
+  let ac = null, master = null, meters = null;
   const dbLin = (db) => Math.pow(10, (+db || 0) / 20);
   function ensureAudioGraph() {
-    if (ac || !window.AudioContext || !audio.src) return;
-    try { ac = new AudioContext(); const src = ac.createMediaElementSource(audio); gainNode = ac.createGain(); src.connect(gainNode).connect(ac.destination); }
-    catch { ac = null; gainNode = null; }
+    if (ac || !window.AudioContext) return;
+    try {
+      ac = new AudioContext(); master = ac.createGain(); master.connect(ac.destination);
+      const sp = ac.createChannelSplitter(2); master.connect(sp); meters = [0, 1].map((i) => { const an = ac.createAnalyser(); an.fftSize = 1024; sp.connect(an, i); return an; });
+    } catch { ac = null; master = null; return; }
+    applyGain();
+  }
+  /** A lane's chain, made once per element (a MediaElementSource can't be made twice; a swapped scene brings new elements). */
+  function laneNode(l) {
+    if (!ac || !l.el) return null;
+    if (l.el.__slNode) return l.el.__slNode;
+    try {
+      const src = ac.createMediaElementSource(l.el), clip = ac.createGain(), lane = ac.createGain(), an = ac.createAnalyser(); an.fftSize = 512;
+      src.connect(clip).connect(lane).connect(an).connect(master); l.el.volume = 1;
+      return (l.el.__slNode = { clip, lane, an });
+    } catch { return null; }
+  }
+  const audioOv = (l) => (S.overrides.audio || {})[l.key] || {};
+  const laneBase = (l) => (l.root ? 0 : l.media.m.start);                  // clip times are film seconds for the music, scene seconds for a scene's sound
+  const laneLim = (l) => (l.root ? S.fmt.duration : l.media.m.dur);         // where the lane ends: the film's end (the music is cut there) or the scene's
+  /** A lane's clips in its own time: overrides.audio[lane].clips when a clip was moved or trimmed, else one clip with the file's own timing (and the old offset and fades). */
+  function laneClips(l) {
+    const ov = audioOv(l), s0 = l.src0 || { at: 0, from: 0, dur: Infinity, fadeIn: 0, fadeOut: 0 };
+    if (Array.isArray(ov.clips) && ov.clips.length) return ov.clips.map((c) => ({ at: Math.max(0, +c.at || 0), from: Math.max(0, +c.from || 0), dur: Math.max(0.05, +c.dur || 0), fadeIn: Math.max(0, +c.fadeIn || 0), fadeOut: Math.max(0, +c.fadeOut || 0) }));
+    const at = s0.at + (+ov.offset || 0), dur = Number.isFinite(s0.dur) ? s0.dur : l.seconds ? Math.max(0.05, l.seconds - s0.from) : Math.max(0.05, laneLim(l) - at);
+    return [{ at, from: s0.from, dur, fadeIn: ov.fadeIn != null ? +ov.fadeIn : s0.fadeIn, fadeOut: ov.fadeOut != null ? +ov.fadeOut : s0.fadeOut }];
+  }
+  /** The clips in film time, cut at the file's end and the lane's end: { a, b } plus the clip's own fields and its index i. */
+  function filmClips(l) {
+    const b0 = laneBase(l), lim = laneLim(l), src = l.seconds || Infinity;
+    return laneClips(l).map((c, i) => ({ ...c, i, a: b0 + c.at, b: b0 + Math.min(c.at + Math.min(c.dur, src - c.from), lim) })).filter((c) => c.b > c.a + 1e-4);
+  }
+  /** Write a lane's clips (rounded to the ms): from now on they replace its offset and fades. save: false while dragging (no undo step, no write). */
+  function setClips(l, cs, { save = true } = {}) {
+    const a = (S.overrides.audio ||= {}), v = { ...(a[l.key] || {}) }, r = (n) => +(+n).toFixed(3);
+    delete v.offset; delete v.fadeIn; delete v.fadeOut;
+    v.clips = cs.map((c) => ({ at: r(c.at), from: r(c.from), dur: r(c.dur), fadeIn: r(c.fadeIn || 0), fadeOut: r(c.fadeOut || 0) }));
+    a[l.key] = v;
+    if (save) saveOverrides(); else { applyBeats(); applyGain(); }
+    renderTimeline();
+  }
+  const clipAt = (cs, t) => { let r = null; for (const c of cs) if (t >= c.a - 1e-6 && t < c.b) r = c; return r; };
+  const fadeAt = (c, t) => { let f = 1; if (c.fadeIn && t < c.a + c.fadeIn) f = clamp((t - c.a) / c.fadeIn, 0, 1); if (c.fadeOut && t > c.b - c.fadeOut) f = Math.min(f, clamp((c.b - t) / c.fadeOut, 0, 1)); return f; };
+  /** The film's level of a lane at t (0 outside its clips): the tag's data-volume × gainDb × the clip's fades, as tools/overrides.py bakes it. */
+  const laneLevel = (l, t, cs = filmClips(l)) => { const ov = audioOv(l), c = clipAt(cs, t); return ov.muted || !c ? 0 : ((l.src0 && l.src0.vol) ?? 1) * dbLin(ov.gainDb) * fadeAt(c, t); };
+  /** Play, pause and place every lane's element for the playhead: inside a clip it plays the clip's stretch of the file. The music is the clock, so
+   *  while playing it's only placed when it starts or enters another clip; a scene's sound is corrected when it drifts. */
+  function syncAudio() {
+    for (const l of S.lanes) {
+      const el = l.el; if (!el || (l.root && !audio.src)) continue;
+      const c = clipAt(filmClips(l), S.cur);
+      if (!c || (!l.root && (l.media.m.el.hidden || (S.hiddenEls || []).concat(S.peekEls || []).some((h) => h.contains(el))))) { if (!el.paused) el.pause(); l.clip = null; continue; }
+      const want = c.from + (S.cur - c.a);
+      if (S.playing) {
+        if (l.root ? l.clip !== c.i || (el.paused && !el.ended) : Math.abs(el.currentTime - want) > 0.25) { try { el.currentTime = want; } catch {} }
+        if (el.paused && !(el.ended && l.clip === c.i)) el.play().catch(() => {});
+      } else { if (!el.paused) el.pause(); if (Math.abs(el.currentTime - want) > 0.02) try { el.currentTime = want; } catch {} }
+      l.clip = c.i;
+    }
   }
   // ---- the eye on a layer: hide it in this studio only, to see what's behind it (like M and S on a sound: never saved, never rendered)
   function applyPeek() {
@@ -927,15 +991,31 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     const t = S.cur; S.cur = -1; seek(t);
   }
   const laneMuted = (key) => { const solo = Object.entries(S.mute || {}).filter(([, v]) => v === "s").map(([k]) => k); return solo.length ? !solo.includes(key) : (S.mute || {})[key] === "m"; };
+  /** Set a gain: at once when paused; while playing, a ramp to where it will be in 0.1 s (the next frame sets it again), so fades are smooth. */
+  function setParam(p, v, v2) {
+    try { p.cancelScheduledValues(0); if (S.playing && v2 != null) { const n = ac.currentTime; p.setValueAtTime(v, n); p.linearRampToValueAtTime(v2, n + 0.1); } else p.value = v; } catch { p.value = v; }
+  }
   function applyGain() {
     if (!S.fmt) return;
-    const l0 = S.lanes[0] && S.lanes[0].root ? S.lanes[0] : null, ov = musicOv(), d = S.fmt.duration, t = S.cur;
-    const fo = ov.fadeOut != null ? +ov.fadeOut : S.fade || 0, fi = ov.fadeIn != null ? +ov.fadeIn : S.fadeIn || 0, off = +ov.offset || 0;
-    let f = 1; if (fo && t > d - fo) f = clamp((d - t) / fo, 0, 1); if (fi && t - off < fi) f = Math.min(f, clamp((t - off) / fi, 0, 1));
-    const film = ov.muted ? 0 : dbLin(ov.gainDb) * f, studio = S.muted || (l0 && laneMuted(l0.key)) ? 0 : S.vol;
-    const g = film * studio;
-    if (gainNode) { audio.volume = 1; gainNode.gain.value = g; } else audio.volume = clamp(g, 0, 1);
-    for (const l of S.lanes) if (!l.root && l.el) { const o = (S.overrides.audio || {})[l.key] || {}; l.el.volume = clamp((o.muted ? 0 : dbLin(o.gainDb)) * (S.muted || laneMuted(l.key) ? 0 : S.vol), 0, 1); }
+    const studio = S.muted ? 0 : S.vol, t = S.cur;
+    if (master) setParam(master.gain, studio);
+    for (const l of S.lanes) {
+      if (!l.el) continue;
+      const cs = filmClips(l), g = laneLevel(l, t, cs), on = laneMuted(l.key) ? 0 : 1, n = laneNode(l);
+      if (n) { l.el.volume = 1; setParam(n.clip.gain, g, laneLevel(l, t + 0.1, cs)); setParam(n.lane.gain, on); }
+      else l.el.volume = clamp(g * on * studio, 0, 1);                         // no Web Audio: the element's volume, clamped to 0–1
+    }
+  }
+  /** Peak meters: the master's two channels in the transport (a red light latches at 0 dBFS until clicked), a thin one per lane while playing. */
+  const meterBuf = new Float32Array(1024);
+  const peakOf = (an) => { const n = Math.min(an.fftSize, meterBuf.length), b = meterBuf.subarray(0, n); an.getFloatTimeDomainData(b); let mx = 0; for (let i = 0; i < n; i++) { const v = Math.abs(b[i]); if (v > mx) mx = v; } return mx; };
+  const meterPct = (p) => (p > 0 ? clamp((20 * Math.log10(p) + 48) / 48, 0, 1) * 100 : 0).toFixed(1) + "%";
+  function drawMeters() {
+    const box = $("scrubline-meter"); if (!box || FRAME_MODE) return;
+    const on = S.playing && !!meters, ps = on ? meters.map(peakOf) : [0, 0];
+    box.querySelectorAll("i").forEach((e, i) => { e.style.width = meterPct(ps[i] || 0); });
+    if (ps.some((p) => p >= 0.999)) box.classList.add("is-clip");
+    document.querySelectorAll("[data-lmeter]").forEach((e) => { const l = S.lanes.find((y) => y.key === e.dataset.lmeter), n = on && l && l.el && l.el.__slNode; e.style.width = n ? meterPct(peakOf(n.an)) : "0%"; });
   }
   /** Waveform peaks: decode the file once and reduce it to bars (cached for this tab). */
   async function loadPeaks(l) {
@@ -982,16 +1062,14 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
         if (off !== c.el.hasAttribute("data-scrubline-off")) c.el.toggleAttribute("data-scrubline-off", off);
       }
     }
-    for (const xm of S.videos.concat(S.media)) {
+    for (const xm of S.videos) {
       const local = S.cur - xm.m.start - xm.at;
       if (local < 0 || local > xm.dur || xm.m.el.hidden || (S.hiddenEls || []).concat(S.peekEls || []).some((h) => h.contains(xm.v))) { if (!xm.v.paused) xm.v.pause(); continue; }
       const want = xm.from + local;
       if (S.playing) { if (xm.v.paused) xm.v.play().catch(() => {}); if (Math.abs(xm.v.currentTime - want) > 0.25) xm.v.currentTime = want; }
       else { if (!xm.v.paused) xm.v.pause(); if (Math.abs(xm.v.currentTime - want) > 0.02) xm.v.currentTime = want; }
     }
-    const off = +musicOv().offset || 0;
-    if (S.playing && audio.src) { if (S.cur < off) { if (!audio.paused) audio.pause(); } else if (audio.paused && !audio.ended) { try { audio.currentTime = S.cur - off; } catch {} audio.play().catch(() => {}); } }
-    applyGain();
+    syncAudio(); applyGain();
     if (S.cmp && S.cmp.win) try { S.cmp.win.scrubline.seek(S.cur); } catch {}
     if (S.cmp) { const tc = $("scrubline-cmp-tc"); if (tc) tc.textContent = fmtTC(S.cur); }
     if (FRAME_MODE) return;
@@ -1006,20 +1084,20 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   }
   function loop() {
     if (!S.playing) return;
-    const off = +musicOv().offset || 0;
-    const fromAudio = !audio.paused && audio.readyState >= 2 && !audio.ended;
-    const t = fromAudio ? audio.currentTime + off : (performance.now() - S.clock0) / 1000;
+    const l0 = S.lanes.find((l) => l.root), c = l0 && l0.clip != null ? laneClips(l0)[l0.clip] : null;   // the music's clip: its element's time is the film's
+    const fromAudio = !!c && !audio.paused && audio.readyState >= 2 && !audio.ended;
+    const t = fromAudio ? laneBase(l0) + c.at + audio.currentTime - c.from : (performance.now() - S.clock0) / 1000;
     if (fromAudio) S.clock0 = performance.now() - t * 1000;
     if (t >= S.fmt.duration) { seek(S.fmt.duration); pause(); if (S.drafting) draftEnded(); return; }
-    seek(t); requestAnimationFrame(loop);
+    seek(t); drawMeters(); requestAnimationFrame(loop);
   }
   function play() {
     ensureAudioGraph(); if (ac && ac.state === "suspended") ac.resume().catch(() => {});
     if (S.cur >= S.fmt.duration - 0.02) seek(0); S.playing = true; playBtn(true); S.clock0 = performance.now() - S.cur * 1000;
-    const off = +musicOv().offset || 0; if (S.cur >= off) { try { audio.currentTime = S.cur - off; } catch {} audio.play().catch(() => {}); }
-    requestAnimationFrame(loop);
+    for (const l of S.lanes) l.clip = null;                                   // every lane starts at the playhead
+    seek(S.cur); requestAnimationFrame(loop);
   }
-  function pause() { S.playing = false; audio.pause(); playBtn(false); seek(S.cur); }
+  function pause() { S.playing = false; audio.pause(); playBtn(false); seek(S.cur); drawMeters(); }
   function stepBeat(dir) { if (!S.beats.length) return seek(S.cur + dir * 0.5); const i = beatAt(S.cur), on = Math.abs(S.beats[i] - S.cur) < 0.02; seek(S.beats[clamp(dir > 0 ? (S.cur < S.beats[0] - 1e-3 ? 0 : i + 1) : on ? i - 1 : i, 0, S.beats.length - 1)]); }
 
   // ------------------------------------------------------------ timeline
@@ -1083,19 +1161,21 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     // audio lanes, under the scenes so they stay in view
     for (const l of S.lanes) {
       const ov = (S.overrides.audio || {})[l.key] || {}, sel = S.selLane === l.key, muted = laneMuted(l.key) || !!ov.muted, mute = (S.mute || {})[l.key];
-      const secs = (l.seconds || l.dur).toFixed(1), fo = l.root ? (ov.fadeOut != null ? +ov.fadeOut : S.fade || 0) : +ov.fadeOut || 0, fi = l.root ? (ov.fadeIn != null ? +ov.fadeIn : S.fadeIn || 0) : +ov.fadeIn || 0;
+      const cs = filmClips(l), secs = (l.seconds || l.dur).toFixed(1), fo = cs.length ? cs[cs.length - 1].fadeOut : 0;
       lh += `<div role="button" tabindex="0" class="sl-tl__lbl is-audio${sel ? " is-sel" : ""}" data-lane="${esc(l.key)}" aria-label="${esc(l.name)}, ${secs} seconds${ov.gainDb ? ", volume " + (+ov.gainDb).toFixed(1) + " dB" : ""}${fo ? ", fade out " + fo.toFixed(1) + " s" : ""}"><span class="sl-i sm ${l.icon}" aria-hidden="true" style="color:var(--sl-layer-audio)"></span><span class="scrubline-alabel"><span>${esc(l.name)}</span><code>${esc(l.file)}</code></span>
-        <span class="scrubline-ms"><button type="button" class="sl-ms" data-ms="m" data-lane="${esc(l.key)}" aria-pressed="${mute === "m"}" aria-label="Mute ${esc(l.name)} in the studio">M</button><button type="button" class="sl-ms" data-ms="s" data-lane="${esc(l.key)}" aria-pressed="${mute === "s"}" aria-label="Solo ${esc(l.name)} in the studio">S</button></span></div>`;
-      const off = l.root ? +ov.offset || 0 : 0, a = l.start + off, b = Math.min(S.fmt.duration, l.start + off + l.dur);
-      let wave;
-      if (l.peaks) {
-        const w = Math.max(4, x(b) - x(a)), nb = clamp(Math.round(w / 6), 8, 400), src = l.peaks, frac = Math.min(1, (b - a) / ((l.seconds || l.dur) || 1));
-        const used = Math.max(1, Math.round(src.length * frac)), bars = [];
-        for (let i = 0; i < nb; i++) { const s0 = Math.floor(i * used / nb), s1 = Math.max(s0 + 1, Math.floor((i + 1) * used / nb)); let mx = 0; for (let j = s0; j < s1; j++) mx = Math.max(mx, src[j] || 0); bars.push(mx); }
-        wave = `<span class="sl-wave${muted ? " is-muted" : ""}${sel ? " is-sel" : ""}" data-lane="${esc(l.key)}" style="${pos(a, b)}" aria-hidden="true">${bars.map((v) => `<i style="height:${Math.max(4, v)}%"></i>`).join("")}</span>`;
-      } else wave = `<span class="scrubline-lanemsg">${l.err ? esc(l.err) + ` · <button class="sl-link" type="button" data-retry-lane="${esc(l.key)}">Retry</button>` : `Loading audio${l.bytes ? " · " + kb(l.bytes) : ""}`}</span>`;
-      const fades = (fi ? `<span class="sl-fade sl-fade--in" style="${pos(a, a + fi)}"></span>` : "") + (fo ? `<span class="sl-fade sl-fade--out" style="${pos(b - fo, b)}"></span>` : "");
-      const gain = sel && l.peaks ? `<span class="sl-gain" style="top:${(50 - clamp(+ov.gainDb || 0, -24, 6) * 1.6).toFixed(0)}%"></span>` : "";
+        <span class="scrubline-ms"><button type="button" class="sl-ms" data-ms="m" data-lane="${esc(l.key)}" aria-pressed="${mute === "m"}" aria-label="Mute ${esc(l.name)} in the studio">M</button><button type="button" class="sl-ms" data-ms="s" data-lane="${esc(l.key)}" aria-pressed="${mute === "s"}" aria-label="Solo ${esc(l.name)} in the studio">S</button></span><span class="scrubline-lmeter" aria-hidden="true"><i data-lmeter="${esc(l.key)}"></i></span></div>`;
+      // one block per clip: its stretch of the waveform, its ends (trim head / tail), the fade handles on its top corners; drag the middle to move it
+      let wave = "", fades = "";
+      if (l.peaks) for (const c of cs) {
+        const w = Math.max(4, x(c.b) - x(c.a)), nb = clamp(Math.round(w / 6), 2, 400), src = l.peaks, per = src.length / ((l.seconds || l.dur) || 1), p0 = c.from * per, used = Math.max(1, (c.b - c.a) * per), bars = [];
+        for (let i = 0; i < nb; i++) { const s0 = Math.floor(p0 + i * used / nb), s1 = Math.max(s0 + 1, Math.floor(p0 + (i + 1) * used / nb)); let mx = 0; for (let j = s0; j < s1; j++) mx = Math.max(mx, src[j] || 0); bars.push(mx); }
+        const ed = S.canEdit ? `<b class="scrubline-ah scrubline-ah--l" data-ah="l" title="Trim the start (the sound starts later in the file)"></b><b class="scrubline-ah scrubline-ah--r" data-ah="r" title="Trim the end"></b>` : "";
+        wave += `<span class="sl-wave${muted ? " is-muted" : ""}${sel ? " is-sel" : ""}${S.canEdit ? " is-edit" : ""}" data-lane="${esc(l.key)}" data-clip="${c.i}" style="${pos(c.a, c.b)}" title="${S.canEdit ? "Drag to move · drag an end to trim · drag a top corner to fade" : esc(l.name)}">${bars.map((v) => `<i style="height:${Math.max(4, v)}%"></i>`).join("")}${ed}</span>`;
+        fades += (c.fadeIn ? `<span class="sl-fade sl-fade--in" style="${pos(c.a, c.a + c.fadeIn)}"></span>` : "") + (c.fadeOut ? `<span class="sl-fade sl-fade--out" style="${pos(c.b - c.fadeOut, c.b)}"></span>` : "");
+        if (S.canEdit && sel) fades += `<span class="scrubline-afh" data-lane="${esc(l.key)}" data-clip="${c.i}" data-afh="in" style="left:${(x(c.a + c.fadeIn) - 4).toFixed(1)}px" title="Fade in ${c.fadeIn.toFixed(2)} s: drag"></span><span class="scrubline-afh" data-lane="${esc(l.key)}" data-clip="${c.i}" data-afh="out" style="left:${(x(c.b - c.fadeOut) - 4).toFixed(1)}px" title="Fade out ${c.fadeOut.toFixed(2)} s: drag"></span>`;
+      }
+      else wave = `<span class="scrubline-lanemsg">${l.err ? esc(l.err) + ` · <button class="sl-link" type="button" data-retry-lane="${esc(l.key)}">Retry</button>` : `Loading audio${l.bytes ? " · " + kb(l.bytes) : ""}`}</span>`;
+      const gain = sel && l.peaks ? `<span class="sl-gain${S.canEdit ? " is-edit" : ""}" data-lane="${esc(l.key)}" style="top:${(50 - clamp(+ov.gainDb || 0, -24, 6) * 1.6).toFixed(0)}%" title="Volume ${(+ov.gainDb || 0).toFixed(1)} dB${S.canEdit ? ": drag up or down" : ""}"></span>` : "";
       const am = fmtComments().filter((c) => audioTarget(c) === l.key && c.t >= S.v0 && c.t <= S.v1 && markShown(c)).map((c) => `<button type="button" class="sl-tlmark${c.status === "resolved" ? " sl-tlmark--resolved" : ""}" data-cid="${esc(c.id)}" style="left:${x(c.t)}px;top:14px" aria-label="Comment ${nOf(c)} on ${esc(l.name)}">${nOf(c)}</button>`).join("");
       th += `<div class="sl-tlrow sl-tlrow--audio${sel ? " is-sel" : ""}" data-lane="${esc(l.key)}">${wave}${fades}${gain}${am}</div>`;
     }
@@ -1337,7 +1417,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     renderTimeline(); renderInspector(); drawSel();
   }
   function repaintAll() { for (const m of S.mounts) { const tl = window.__timelines[m.cid]; if (tl) tl.seek(0, true); } const t = S.cur; S.cur = -1; seek(t); }
-  const musicSecs = () => { const l0 = S.lanes.find((l) => l.root); return l0 && l0.seconds ? l0.seconds - (+musicOv().offset || 0) : null; };
+  const musicSecs = () => { const l0 = S.lanes.find((l) => l.root); return l0 && l0.seconds ? Math.max(...laneClips(l0).map((c) => c.at + Math.min(c.dur, l0.seconds - c.from))) : null; };
   function musicNote() {
     const ms = musicSecs(); if (ms == null || S.fmt.duration <= ms + 0.05) return;
     toast({ icon: "i-alert", title: `The film is now longer than the music`, text: `The music ends at ${fmtT(ms)}; the film runs to ${fmtT(S.fmt.duration)}.` });
@@ -1604,7 +1684,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   }
   const beatsTxt = (dt) => { const q = Math.round(dt / (beatLen() / 4)); if (!q) return "0 beats"; const n = Math.abs(q) / 4, w = Math.floor(n), f = n - w;
     const fr = f === 0.25 ? "¼" : f === 0.5 ? "½" : f === 0.75 ? "¾" : ""; return (q > 0 ? "+" : "−") + (w || !fr ? w : "") + fr + (n <= 1 ? " beat" : " beats"); };
-  const audioSummary = (v) => [v.gainDb != null && +v.gainDb ? `${(+v.gainDb).toFixed(1)} dB` : "", v.fadeIn ? `fade in ${(+v.fadeIn).toFixed(2)} s` : "", v.fadeOut != null ? `fade out ${(+v.fadeOut).toFixed(2)} s` : "", v.muted ? "muted in the film" : "", v.offset ? `starts at ${(+v.offset).toFixed(2)} s` : ""].filter(Boolean).join(", ") || "default";
+  const audioSummary = (v) => [v.gainDb != null && +v.gainDb ? `${(+v.gainDb).toFixed(1)} dB` : "", v.fadeIn ? `fade in ${(+v.fadeIn).toFixed(2)} s` : "", v.fadeOut != null ? `fade out ${(+v.fadeOut).toFixed(2)} s` : "", v.muted ? "muted in the film" : "", v.offset ? `starts at ${(+v.offset).toFixed(2)} s` : "",
+    Array.isArray(v.clips) ? (v.clips.length === 1 ? `starts at ${(+v.clips[0].at).toFixed(2)} s, from ${(+v.clips[0].from).toFixed(2)} s in the file, ${(+v.clips[0].dur).toFixed(2)} s long` : `${v.clips.length} clips`) : ""].filter(Boolean).join(", ") || "default";
   const xfSummary = (t) => [t.x || t.y ? `moved ${Math.round(num(t.x))}, ${Math.round(num(t.y))}` : "", t.scale != null ? `scaled ${Math.round(t.scale * 100)}%` : t.scaleX != null ? `scaled ${Math.round(t.scaleX * 100)}% × ${Math.round(t.scaleY * 100)}%` : "", t.rotate ? `rotated ${fmtN(t.rotate)}°` : ""].filter(Boolean).join(", ") || "unchanged";
   /** Remove one edit: a key of a bucket (per format for the layout buckets; an entry of the list for hidden). */
   function dropEdit(bk, key) {
@@ -2367,8 +2448,8 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   }
   let rtSoon = null; const renderTimelineSoon = () => { clearTimeout(rtSoon); rtSoon = setTimeout(() => { renderTimeline(); drawSel(); }, 120); };
   function audioPanel(l) {
-    const ov = (S.overrides.audio || {})[l.key] || {}, secs = l.seconds || l.dur;
-    const fo = ov.fadeOut != null ? +ov.fadeOut : l.root ? S.fade || 0 : 0, fi = ov.fadeIn != null ? +ov.fadeIn : l.root ? S.fadeIn || 0 : 0;
+    const ov = (S.overrides.audio || {})[l.key] || {}, secs = l.seconds || l.dur, cs = laneClips(l), ci = clamp(S.selClip || 0, 0, cs.length - 1), c = cs[ci];
+    const fo = c.fadeOut, fi = c.fadeIn;
     const asset = S.assets.find((a) => a.path === l.path), size = asset ? asset.size : l.bytes;
     const others = S.lanes.filter((y) => y !== l), dis = S.canEdit ? "" : " disabled";
     return `<div class="sl-section"><div class="scrubline-eh">${icon(l.icon, "")}<b class="t-title-m">${esc(l.name)}</b><span class="sl-chip">AUDIO</span></div>
@@ -2381,7 +2462,12 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
           <div class="sl-field"><label for="scrubline-au-fo">Fade out (s)</label><input id="scrubline-au-fo" class="sl-input" inputmode="decimal" value="${fo ? fo.toFixed(2) : "0"}"${dis}></div></div>
         <label class="scrubline-check t-body-s"><input type="checkbox" id="scrubline-au-mute"${ov.muted ? " checked" : ""}${dis}> Mute in the film (not just in this studio)</label>
         <p class="t-caption c-3">Level and fades are saved as edits, like text and colour, and applied on render. The M and S buttons on the lane only affect what you hear here.</p></div>
-      ${l.root ? `<div class="sl-section"><span class="sl-eyebrow">Timing</span><div class="scrubline-timing">${S.canEdit ? `<div class="sl-seg"><button class="sl-seg__opt" type="button" data-au-off="-1">−1 beat</button><button class="sl-seg__opt" type="button" data-au-off="1">+1 beat</button></div>` : ""}<span class="t-body-s c-2">Starts at ${fmtT(+ov.offset || 0)}</span></div>
+      <div class="sl-section"><span class="sl-eyebrow">Clip${cs.length > 1 ? ` ${ci + 1} of ${cs.length}` : ""}</span>
+        <div class="scrubline-toks"><div class="sl-field"><label for="scrubline-au-at">Start (s)</label><input id="scrubline-au-at" class="sl-input" inputmode="decimal" value="${c.at.toFixed(2)}"${dis}></div>
+          <div class="sl-field"><label for="scrubline-au-from">Source in (s)</label><input id="scrubline-au-from" class="sl-input" inputmode="decimal" value="${c.from.toFixed(2)}"${dis}></div>
+          <div class="sl-field"><label for="scrubline-au-dur">Length (s)</label><input id="scrubline-au-dur" class="sl-input" inputmode="decimal" value="${c.dur.toFixed(2)}"${dis}></div></div>
+        <p class="t-caption c-3">In ${l.root ? "film" : "scene"} seconds. On the timeline: drag the clip to move it, an end to trim it, a top corner to fade.</p></div>
+      ${l.root ? `<div class="sl-section"><span class="sl-eyebrow">Timing</span><div class="scrubline-timing">${S.canEdit ? `<div class="sl-seg"><button class="sl-seg__opt" type="button" data-au-off="-1">−1 beat</button><button class="sl-seg__opt" type="button" data-au-off="1">+1 beat</button></div>` : ""}<span class="t-body-s c-2">Starts at ${fmtT(cs[0].at)}</span></div>
         <p class="t-caption c-3">The music is the clock: moving it moves the beat grid with it. Claude sees the change with the round's edits.</p></div>` : ""}
       <div class="sl-section"><span class="sl-eyebrow">Other audio in this film</span>${others.length ? `<ul class="scrubline-otheraudio">${others.map((o) => `<li class="t-body-s">${icon(o.icon)}${esc(o.name)} · ${esc(o.file)}<span class="t-mono c-3">${o.root ? "whole film" : o.start.toFixed(1) + "–" + (o.start + o.dur).toFixed(1) + " s"}</span></li>`).join("")}</ul>` : `<p class="t-body-s c-3">None. Sound inside a scene (an &lt;audio&gt; with data-start) gets its own lane.</p>`}</div>`;
   }
@@ -2393,10 +2479,22 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       if (Object.keys(v).length) a[l.key] = v; else delete a[l.key]; saveOverrides(); renderTimeline();
     };
     const vol = $("scrubline-au-vol"); if (vol) { vol.addEventListener("input", () => { set({ gainDb: +vol.value }); vol.previousElementSibling.querySelector(".t-mono").textContent = `${+vol.value >= 0 ? "+" : "−"}${Math.abs(+vol.value).toFixed(1)} dB`; }); vol.addEventListener("change", renderInspector); }
-    const num = (el, k) => el && el.addEventListener("change", () => { const v = parseFloat(el.value); if (isNaN(v)) return; set({ [k]: +clamp(v, 0, l.seconds || l.dur).toFixed(3) }); renderInspector(); });
-    num($("scrubline-au-fi"), "fadeIn"); num($("scrubline-au-fo"), "fadeOut");
+    const clipped = Array.isArray(((S.overrides.audio || {})[l.key] || {}).clips), ci = () => clamp(S.selClip || 0, 0, laneClips(l).length - 1);
+    const setClip = (k, v) => {                                             // one field of the selected clip, kept inside the file and the lane
+      const cs = laneClips(l), c = cs[ci()], src = l.seconds || Infinity;
+      if (k === "at") c.at = clamp(v, 0, Math.max(0, laneLim(l) - 0.05));
+      else if (k === "from") { c.from = clamp(v, 0, Math.max(0, src - 0.1)); c.dur = Math.min(c.dur, src - c.from); }
+      else if (k === "dur") c.dur = clamp(v, 0.1, src - c.from);
+      else c[k] = clamp(v, 0, c.dur);
+      c.fadeIn = Math.min(c.fadeIn, c.dur); c.fadeOut = Math.min(c.fadeOut, c.dur - c.fadeIn);
+      setClips(l, cs);
+    };
+    const num = (el, k) => el && el.addEventListener("change", () => { const v = parseFloat(el.value); if (isNaN(v)) return; if (clipped || !/^fade/.test(k)) setClip(k, v); else set({ [k]: +clamp(v, 0, l.seconds || l.dur).toFixed(3) }); renderInspector(); });
+    num($("scrubline-au-fi"), "fadeIn"); num($("scrubline-au-fo"), "fadeOut"); num($("scrubline-au-at"), "at"); num($("scrubline-au-from"), "from"); num($("scrubline-au-dur"), "dur");
     const mu = $("scrubline-au-mute"); if (mu) mu.addEventListener("change", () => { set({ muted: mu.checked }); renderInspector(); });
-    box.querySelectorAll("[data-au-off]").forEach((b) => b.addEventListener("click", () => { const cur = +((S.overrides.audio || {})[l.key] || {}).offset || 0; set({ offset: Math.max(0, +(cur + +b.dataset.auOff * beatLen()).toFixed(3)) }); applyBeats(); renderInspector(); renderTimeline(); }));
+    box.querySelectorAll("[data-au-off]").forEach((b) => b.addEventListener("click", () => {
+      if (clipped) { const d = +b.dataset.auOff * beatLen(), cs = laneClips(l), k = Math.max(d, -Math.min(...cs.map((c) => c.at))); setClips(l, cs.map((c) => ({ ...c, at: c.at + k }))); renderInspector(); return; }   // every clip by a beat
+      const cur = +((S.overrides.audio || {})[l.key] || {}).offset || 0; set({ offset: Math.max(0, +(cur + +b.dataset.auOff * beatLen()).toFixed(3)) }); applyBeats(); renderInspector(); renderTimeline(); }));
   }
 
   // ------------------------------------------------------------ comments (pinned to a time and a point in the frame, or to a sound)
@@ -3157,6 +3255,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     $("scrubline-zin").addEventListener("click", () => zoomBy(2)); $("scrubline-zout").addEventListener("click", () => zoomBy(0.5));
     $("scrubline-snap").addEventListener("click", () => { S.snap = !S.snap; $("scrubline-snap").setAttribute("aria-pressed", S.snap); });
     $("scrubline-mute").addEventListener("click", toggleMute);
+    $("scrubline-meter").addEventListener("click", () => $("scrubline-meter").classList.remove("is-clip"));
     $("scrubline-vol").addEventListener("input", (e) => { S.vol = +e.target.value / 100; store.set("vol", S.vol); applyGain(); });
     $("scrubline-keys-btn").addEventListener("click", () => { $("scrubline-keys").hidden = false; $("scrubline-keys-close").focus(); });
     $("scrubline-keys-close").addEventListener("click", () => { $("scrubline-keys").hidden = true; $("scrubline-keys-btn").focus(); });
@@ -3263,6 +3362,16 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       for (const p of c) for (const [o, k] of [[0, t], ...(len != null ? [[len, t + len]] : [])]) { const d = Math.abs(p - k); if (d <= thr && (!best || d < best.d)) best = { d, t: p - o }; }
       return best ? best.t : snapT(t, false);
     };
+    /** A sound's edge: to the playhead, the film's ends, the scene cuts and, for a scene's sound, the beats (within 8 px); the music's own beats move with it, so not those. */
+    const snapAudio = (t, free, l, len = null) => {
+      if (free || !S.snap) return Math.round(t * FPS) / FPS;
+      const thr = 8 / trackW() * (S.v1 - S.v0), c = [S.cur, 0, S.fmt.duration];
+      for (const m of S.mounts) if (!m.root) c.push(m.start, m.start + m.dur);
+      if (!l.root) c.push(...S.beats);
+      let best = null;
+      for (const p of c) for (const [o, k] of [[0, t], ...(len != null ? [[len, t + len]] : [])]) { const d = Math.abs(p - k); if (d <= thr && (!best || d < best.d)) best = { d, t: p - o }; }
+      return best ? best.t : Math.round(t * FPS) / FPS;
+    };
     const snapT = (t, free) => { if (free || !S.snap) return Math.round(t * FPS) / FPS; const q = beatLen() / 4, b0 = S.beats.length ? S.beats[0] : 0; return b0 + Math.round((t - b0) / q) * q; };
     tracks.addEventListener("pointerdown", (e) => {
       if (e.target.closest("[data-sdel], [data-srestore], [data-restore-bar], [data-untime-bar]")) return;    // buttons on the track: their click does it
@@ -3277,6 +3386,17 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       if (e.target.closest("[data-retry-lane]")) return;
       const lane = e.target.closest(".sl-tlrow--audio[data-lane]");
       if (lane && S.commenting) { setCommenting(false); seek(tAt(e.clientX - tracks.getBoundingClientRect().left)); openCompose(null, null, "audio:" + lane.dataset.lane); return; }
+      const afh = lane && e.target.closest("[data-afh]"), awv = lane && e.target.closest(".sl-wave[data-clip]"), al = lane && S.lanes.find((y) => y.key === lane.dataset.lane);
+      if (al && S.canEdit && e.target.closest(".sl-gain.is-edit")) {          // the gain line: drag up or down for the lane's level in the film (2 px a dB)
+        if (S.playing) pause();
+        S.ad = { l: al, mode: "gain", y0: e.clientY, g0: +audioOv(al).gainDb || 0, moved: false }; tracks.setPointerCapture(e.pointerId); return;
+      }
+      if (al && S.canEdit && (afh || awv)) {                                  // a sound's clip: move it, trim an end, or drag a fade handle
+        if (S.playing) pause();
+        const ah = e.target.closest("[data-ah]"); S.selClip = +(afh || awv).dataset.clip;
+        S.ad = { l: al, i: S.selClip, mode: afh ? "f" + afh.dataset.afh : ah ? ah.dataset.ah : "move", x0: e.clientX, cs0: laneClips(al), moved: false };
+        selectLane(al.key); tracks.setPointerCapture(e.pointerId); return;
+      }
       if (lane && e.target.closest(".sl-wave")) selectLane(lane.dataset.lane);
       const bar = e.target.closest(".sl-tbar[data-key]");
       if (bar && e.shiftKey) { e.preventDefault(); return toggleMulti(bar.dataset.key); }
@@ -3299,6 +3419,31 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       seek(tAt(e.clientX - tracks.getBoundingClientRect().left));
     });
     tracks.addEventListener("pointermove", (e) => {
+      if (S.ad && S.ad.mode === "gain") {
+        const A = S.ad, dy = e.clientY - A.y0; if (Math.abs(dy) > 2) A.moved = true; if (!A.moved) return;
+        const g = clamp(Math.round((A.g0 - dy / 2) * 2) / 2, -24, 6), au = (S.overrides.audio ||= {}), v = { ...(au[A.l.key] || {}), gainDb: g };
+        if (!g) delete v.gainDb; if (Object.keys(v).length) au[A.l.key] = v; else delete au[A.l.key];
+        applyGain(); renderTimeline();
+        const row = $("scrubline-rows").querySelector(`.sl-tlrow--audio[data-lane="${CSS.escape(A.l.key)}"]`);
+        if (row) showTip(`${g >= 0 ? "+" : "−"}${Math.abs(g).toFixed(1)} dB in the film`, "i-volume", e.clientX - tracks.getBoundingClientRect().left, row);
+        return;
+      }
+      if (S.ad) {
+        const A = S.ad, dx = e.clientX - A.x0; if (Math.abs(dx) > 2) A.moved = true; if (!A.moved) return;
+        const l = A.l, dt = (dx / trackW()) * (S.v1 - S.v0), free = e.altKey || e.metaKey || e.ctrlKey, b0 = laneBase(l), lim = laneLim(l), src = l.seconds || Infinity;
+        const cs = A.cs0.map((c) => ({ ...c })), c = cs[A.i], c0 = A.cs0[A.i]; if (!c) return;
+        if (A.mode === "move") c.at = clamp(snapAudio(b0 + c0.at + dt, free, l, c0.dur) - b0, 0, Math.max(0, lim - 0.05));
+        else if (A.mode === "l") { const d = clamp(snapAudio(b0 + c0.at + dt, free, l) - b0 - c0.at, Math.max(-c0.from, -c0.at), c0.dur - 0.1); c.at = c0.at + d; c.from = c0.from + d; c.dur = c0.dur - d; }
+        else if (A.mode === "r") c.dur = clamp(snapAudio(b0 + c0.at + c0.dur + dt, free, l) - b0 - c0.at, 0.1, src - c0.from);
+        else if (A.mode === "fin") c.fadeIn = clamp(c0.fadeIn + dt, 0, c.dur - c.fadeOut);
+        else c.fadeOut = clamp(c0.fadeOut - dt, 0, c.dur - c.fadeIn);
+        c.fadeIn = Math.min(c.fadeIn, c.dur); c.fadeOut = Math.min(c.fadeOut, c.dur - c.fadeIn);
+        setClips(l, cs, { save: false });
+        const row = $("scrubline-rows").querySelector(`.sl-tlrow--audio[data-lane="${CSS.escape(l.key)}"]`), at = b0 + c.at;
+        const txt = A.mode === "move" ? `starts ${at.toFixed(2)} s${free || !S.snap ? " · free" : ""}${l.root ? " · the beats move with it" : ""}` : A.mode === "l" ? `from ${c.from.toFixed(2)} s in the file · starts ${at.toFixed(2)} s` : A.mode === "r" ? `length ${c.dur.toFixed(2)} s · ends ${(at + c.dur).toFixed(2)} s` : A.mode === "fin" ? `fade in ${c.fadeIn.toFixed(2)} s` : `fade out ${c.fadeOut.toFixed(2)} s`;
+        if (row) showTip(txt, A.mode === "move" ? "i-magnet" : "i-fit", x(A.mode === "r" ? at + c.dur : at), row);
+        return;
+      }
       if (S.srz) {
         const Z = S.srz, dx = e.clientX - Z.x0; if (Math.abs(dx) > 2) Z.moved = true; if (!Z.moved) return;
         const end = snapT(Z.m.start + Z.dur0 + (dx / trackW()) * (S.v1 - S.v0), e.altKey), dur = Math.max(MIN_SCENE, end - Z.m.start);
@@ -3336,6 +3481,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       if (drag) seek(tAt(e.clientX - tracks.getBoundingClientRect().left));
     });
     const end = (e) => {
+      if (S.ad) { const A = S.ad; S.ad = null; setTimeout(() => { tip.hidden = true; }, 900); if (A.moved) { saveOverrides(); renderInspector(); seek(S.cur); } return; }
       if (S.srz) { const Z = S.srz; S.srz = null; setTimeout(() => { tip.hidden = true; }, 900); if (Z.moved) { saveOverrides(); afterSceneResize(Z.m.cid); } renderTimeline(); renderInspector(); return; }
       if (S.sceneClick && e && Math.abs(e.clientX - S.sceneClick.x0) < 4 && !S.rt) { S.selScene = S.sceneClick.cid; S.sel = null; S.selLane = null; renderTimeline(); renderInspector(); drawSel(); if (S.canEdit) showTab("insp"); }
       S.sceneClick = null;
