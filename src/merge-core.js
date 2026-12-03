@@ -53,7 +53,7 @@ export function mergeOverrides(base, ours, theirs) {
       let v;
       if (same(av, bv)) v = tv;                       // only theirs changed (or nobody did)
       else if (same(tv, bv) || same(av, tv)) v = av;  // only ours changed, or both made the same change
-      else if (bucket === "styles" && (v = mergeProps(obj(bv), av, tv)) !== undefined) { if (!Object.keys(v).length) v = undefined; }   // a style edit per property
+      else if ((bucket === "styles" || bucket === "audio") && (v = mergeProps(obj(bv), av, tv)) !== undefined) { if (!Object.keys(v).length) v = undefined; }   // a style edit per property; a sound per field (clips as a whole)
       else { v = tv; conflicts.push({ bucket, key, base: bv, ours: av, theirs: tv }); }
       if (v !== undefined) out[key] = v;
     }

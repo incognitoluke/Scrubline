@@ -1,6 +1,6 @@
 # 05 · Audio
 
-Status: proposed · Part of [Studio editor](README.md) · Phase 1 (preview fix) and 4
+Status: steps 1–2 built (see §11) · Part of [Studio editor](README.md) · Phase 1 (preview fix) and 4
 
 ## 1. Why
 
@@ -148,6 +148,30 @@ clip light that latches until clicked.
 2. Move and trim clips (music and scene sounds); `clips` data; bake `_audio` clip loop.
 3. Fade handles and curves; gain line and volume keys; bake envelope via ffmpeg.
 4. Split, duplicate, delete; ducking; beat grid edit; scrub audio; multi-resolution waveform.
+
+### Built (steps 1–2, and the gain line from step 3)
+
+- **Playback** (`public/app.js`, audio section): `ensureAudioGraph` makes a master gain (studio volume) with a stereo
+  analyser; `laneNode` gives each lane's element `MediaElementSource → clip gain → lane gain (M / S) → analyser → master`,
+  made once per element. `applyGain` sets the clip gain to the tag's `data-volume` × `gainDb` × the clip's fades
+  (`laneLevel`), ramped 0.1 s ahead while playing; elements stay at volume 1 (clamped `el.volume` only without Web Audio).
+  `syncAudio` (from `seek`) plays, pauses and places every lane, music included, from its clips; `loop` takes the clock
+  from the music's current clip. Peak meters: `#scrubline-meter` in the transport (two channels, a red light that latches
+  at 0 dBFS until clicked) and a thin one under each lane's label while playing (`drawMeters`).
+- **Clips**: `laneClips` (overrides `clips`, else the tag's timing with the old `offset` and fades), `filmClips` (film
+  time, cut at the file's end and the lane's end), `setClips` (writes `clips`, drops `offset`/`fadeIn`/`fadeOut`). On the
+  timeline each clip is its own block: drag to move (snaps to the playhead, film ends, cuts and, for scene sounds, beats;
+  Alt/⌘ free), its ends trim head (moves `from`) and tail, the squares on its top corners drag the fades, and the dashed
+  gain line drags the lane's `gainDb` (2 px a dB). The panel has a Clip section (Start, Source in, Length); fades and
+  ±1 beat edit the clips once they exist. `applyBeats` maps the beat map through the music's clips.
+- **Bake** (`tools/overrides.py` `_audio`): one `<audio>` per clip (`<id>--c2`, …) with `data-start`, `data-media-start`,
+  `data-duration`, `data-fade-in/out`; the music cut in `_scenes` shortens the clip that crosses the film's end and drops
+  later clips. Muted now writes `data-volume="0"` (it wrote an empty value).
+- **Broker** validates `clips` (`at`, `from`, `dur`, `fadeIn`, `fadeOut`, `curve`); **MCP** `kind: "audio"` documents and
+  checks `clips`; **merge**: `audio` merges field by field per lane (`mergeProps`), `clips` as a whole.
+- Not yet: fade curves other than linear, volume keys and the ffmpeg envelope, split/duplicate/delete, ducking, beat-grid
+  edits, scrub audio, multi-resolution waveforms, lane height. A lane plays its clips on one element (it's re-placed when
+  the next clip starts), not one element per clip.
 
 ## 12. Tests
 

@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { createStudio } from "../src/studio.mjs";
 import { addVertical } from "./formats.mjs";
 import { copySample } from "./sample.mjs";
+import { mergeOverrides } from "../src/merge-core.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(here, "..");
 function loadPlaywright() {
@@ -416,6 +417,69 @@ try {
   await until("undo the reset", () => stores().trim[key]?.in != null && stores().timing[key] === dt);
   assert.ok(await S(() => !document.querySelector('.scrubline-grp__reset')), "no group-level resets in the inspector");
   console.log("clip: click selects without seeking ✓ · move → timing, speed (field, Alt-drag) → duration, trim → trim, one store each ✓ · keys follow move and speed, not trim ✓ · badges ✓ · double-click seeks to in ✓ · layer menu Reset time, one undo ✓");
+  }
+
+  // ---------------------------------------------------------------- audio: Web Audio per lane (gain and fades heard as rendered); move and trim clips
+  {
+  const MUSIC = "assets/audio/northstar-beat.mp3", SFX = "features:sfx-whoosh";
+  // a sound effect in the features scene (its own lane), 0.5 s into the scene for 1.5 s, from 1 s into the file (here only: its lane changes the layout)
+  patch("compositions/02-features.html", `<div class="glow" id="feat-glow"></div>`, `<div class="glow" id="feat-glow"></div>
+    <audio id="sfx-whoosh" src="assets/audio/northstar-beat.mp3" data-start="0.5" data-duration="1.5" data-media-start="1"></audio>`);
+  writeOv({ audio: { [SFX]: { gainDb: 3, fadeIn: 0.5 } } }); await page.waitForTimeout(500); await open("?t=0.1");
+  await until("waveforms", () => S((k) => !!document.querySelector(`.sl-wave[data-lane="${k}"][data-clip="0"]`) && !!document.querySelector('.sl-wave[data-lane="features:sfx-whoosh"]'), MUSIC));
+  await page.click("#scrubline-play"); await page.waitForTimeout(300); await page.click("#scrubline-play");     // a click: the audio graph starts
+  const lane = (t) => S(([t, k]) => { window.scrubline.seek(t); const l = window.scrubline.state.lanes.find((y) => y.key === k), n = l.el.__slNode; return { g: n && n.clip.gain.value, vol: l.el.volume }; }, [t, SFX]);
+  let a = await lane(3.5);                                                   // 1.1 s into the sound: past its fade-in
+  assert.ok(Math.abs(a.g - 1.4125) < 0.01 && a.vol === 1, "+3 dB plays at gain 1.41 on the lane's GainNode, the element at volume 1: " + JSON.stringify(a));
+  a = await lane(2.9 + 0.25);
+  assert.ok(Math.abs(a.g - 1.4125 * 0.5) < 0.02, "half way through its 0.5 s fade-in: " + JSON.stringify(a));
+  assert.equal((await lane(5)).g, 0, "silent after its clip");
+  console.log("audio: a scene sound at +3 dB plays at gain 1.41 through Web Audio (element at volume 1), its fade-in heard ✓");
+  // drag the music later; then trim its head: clips[0] = { at, from, dur }, the beats follow
+  await page.click(`.sl-tl__lbl.is-audio[data-lane="${MUSIC}"]`); await page.waitForTimeout(200);   // selected first: its panel opens, the timeline settles
+  const pxs = await S(() => document.getElementById("scrubline-tl-tracks").clientWidth / (window.scrubline.state.v1 - window.scrubline.state.v0));
+  const beat0 = await S(() => window.scrubline.state.beats[0]);
+  let wb = await page.locator(`.sl-wave[data-lane="${MUSIC}"][data-clip="0"]`).boundingBox();
+  await page.keyboard.down("Alt"); await drag({ x: wb.x + wb.width / 2, y: wb.y + wb.height / 4 }, 0.8 * pxs, 0); await page.keyboard.up("Alt");
+  await until("music moved", () => ov().audio?.[MUSIC]?.clips);
+  let c0 = ov().audio[MUSIC].clips[0];
+  assert.ok(Math.abs(c0.at - 0.8) < 0.05 && c0.from === 0 && !("offset" in ov().audio[MUSIC]), "moved 0.8 s: " + JSON.stringify(ov().audio[MUSIC]));
+  assert.ok(Math.abs(await S(() => window.scrubline.state.beats[0]) - (beat0 + c0.at)) < 0.01, "the beat grid moves with the music");
+  wb = await page.locator(`.sl-wave[data-lane="${MUSIC}"][data-clip="0"] [data-ah="l"]`).boundingBox();
+  await page.keyboard.down("Alt"); await drag({ x: wb.x + wb.width / 2, y: wb.y + wb.height / 2 }, 0.5 * pxs, 0); await page.keyboard.up("Alt");
+  await until("head trimmed", () => ov().audio[MUSIC].clips[0].from > 0);
+  const c1 = ov().audio[MUSIC].clips[0];
+  assert.ok(Math.abs(c1.from - 0.5) < 0.05 && Math.abs(c1.at - c0.at - c1.from) < 0.002 && Math.abs(c1.dur - (c0.dur - c1.from)) < 0.002, "a head trim moves the in-point: " + JSON.stringify(c1));
+  // the fade-in handle on the clip's corner
+  const fh = await page.locator(`.scrubline-afh[data-lane="${MUSIC}"][data-afh="in"]`).boundingBox();
+  await drag({ x: fh.x + fh.width / 2, y: fh.y + fh.height / 2 }, 0.4 * pxs, 0);
+  await until("fade in", () => ov().audio[MUSIC].clips[0].fadeIn > 0.2);
+  // the gain line: dragged down 12 px = −6 dB; the clips stay
+  const gl = await page.locator(`.sl-gain[data-lane="${MUSIC}"]`).boundingBox();
+  await page.waitForTimeout(700); await drag({ x: gl.x + gl.width * 0.6, y: gl.y }, 0, 12);
+  await until("gain line", () => ov().audio[MUSIC].gainDb === -6 && ov().audio[MUSIC].clips?.[0].fadeIn > 0.2);
+  await page.waitForTimeout(700); await S(() => document.activeElement && document.activeElement.blur()); await page.keyboard.press("Control+z");
+  await until("undo the gain", () => !ov().audio[MUSIC].gainDb);
+  // what the studio plays: the file from the in-point at the clip's start
+  await S(([t]) => window.scrubline.seek(t), [c1.at + 1]);
+  const mt = await S(() => document.getElementById("scrubline-audio").currentTime);
+  assert.ok(Math.abs(mt - (c1.from + 1)) < 0.05, "1 s into the clip plays the file at in-point + 1 s: " + mt);
+  // the bake: data-start, data-media-start, data-duration per clip
+  const idx2 = bake()("index.html"), c2 = ov().audio[MUSIC].clips[0];
+  assert.match(idx2, new RegExp(`<audio[^>]*id="music"[^>]*data-start="${c2.at}"[^>]*`), "baked start");
+  assert.match(idx2, new RegExp(`<audio[^>]*data-media-start="${c2.from}"`), "baked in-point"); assert.match(idx2, new RegExp(`<audio[^>]*data-fade-in="${c2.fadeIn}"`), "baked fade-in");
+  const feat = bake()("compositions/02-features.html");
+  assert.match(feat, /<audio id="sfx-whoosh"[^>]*data-volume="1\.4125"[^>]*data-fade-in="0\.5"/, "the scene sound's level and fade baked");
+  // one undo step per gesture
+  await page.waitForTimeout(700); await S(() => document.activeElement && document.activeElement.blur()); await page.keyboard.press("Control+z");
+  await until("undo the fade", () => !(ov().audio[MUSIC].clips[0].fadeIn > 0));
+  console.log(`audio: drag the music (at ${c0.at} s, the beats follow) ✓ · trim its head (from ${c1.from} s) ✓ · fade handle ✓ · gain line ✓ · the element plays the in-point ✓ · baked ✓ · undo ✓`);
+  // two people edit the same sound: one its level, the other its clips → both kept (merged field by field; clips as a whole)
+  const base = { audio: { [MUSIC]: { gainDb: -3 } } }, clips = [{ at: 1, from: 0, dur: 9, fadeIn: 0, fadeOut: 0.8 }];
+  const mg = mergeOverrides(base, { audio: { [MUSIC]: { gainDb: -6 } } }, { audio: { [MUSIC]: { gainDb: -3, clips } } });
+  assert.deepEqual(mg.merged.audio[MUSIC], { gainDb: -6, clips }); assert.equal(mg.conflicts.length, 0);
+  assert.equal(mergeOverrides(base, { audio: { [MUSIC]: { gainDb: -6 } } }, { audio: { [MUSIC]: { gainDb: -9 } } }).conflicts.length, 1, "the same field both ways is still a conflict");
+  console.log("audio: two edits to one sound's level and clips merge field by field ✓");
   }
   assert.deepEqual(errors, []);
   console.log("OK");
