@@ -61,7 +61,7 @@
   </header>
   <section class="mm-hero2" aria-labelledby="mm-hero-h"><div class="mm-hero2__frame">
     <!-- the painting and what is pinned to it (beam, the cut-out, notes 2 and 3) share one box at the painting's own
-         ratio, anchored to the hero's bottom: when the hero is capped to the screen, only the top of the painting is cut -->
+         ratio, placed by landing.css: when the hero is capped to the screen, the painting is cut top and bottom -->
     <div class="mm-hero2__stage">
       <img class="mm-hero2__art" src="/art/boardroom.jpg" width="1429" height="1035" alt="A mid-century boardroom painted in oils: walnut panelling, orange curtains and blue blinds. Faceless executives in suits sit around a long table and watch the beam of a slide projector cross the room.">
       ${beam()}
