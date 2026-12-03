@@ -20,7 +20,16 @@
   "duration": {
     "features:feat-card-bolt": 2.25,
     "features:feat-card-share": 0.1,
-    "features:feat-w0": 5.7
+    "features:feat-w0": 5.7,
+    "features:feat-w1": 0.5
+  },
+  "transform": {
+    "landscape": {
+      "features:feat-w1": {
+        "x": -16.2,
+        "y": -30.6
+      }
+    }
   },
   "trim": {
     "landscape": {
@@ -36,6 +45,50 @@
       },
       "outro": {
         "duration": 4.55
+      }
+    }
+  },
+  "keyframes": {
+    "landscape": {
+      "features:feat-w1": {
+        "position": [
+          {
+            "t": 0.6333,
+            "v": [
+              0,
+              40
+            ],
+            "ease": "back.out(1.6)"
+          },
+          {
+            "t": 0.9333,
+            "v": [
+              0,
+              0
+            ]
+          }
+        ],
+        "opacity": [
+          {
+            "t": 0.6333,
+            "v": 0,
+            "ease": "power2.in"
+          },
+          {
+            "t": 1.1,
+            "v": 1
+          }
+        ],
+        "blur": [
+          {
+            "t": 0.6333,
+            "v": 5
+          },
+          {
+            "t": 0.8814,
+            "v": 0
+          }
+        ]
       }
     }
   }
