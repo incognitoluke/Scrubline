@@ -421,11 +421,11 @@
         "compositions/08-outro.html"
       ],
       "after": [],
-      "state": "queued",
-      "owner": null,
-      "started": null,
+      "state": "working",
+      "owner": "claude",
+      "started": "2026-12-04T00:13:35.051Z",
       "finished": null
     }
   ],
-  "updated": "2026-12-04T00:13:32.946Z"
+  "updated": "2026-12-04T00:13:35.051Z"
 }
