@@ -33,7 +33,6 @@
           <div class="shade" id="ver-shade"></div>
           <div class="pop" id="ver-p0" style="left:160px;top:158px;width:272px;height:520px"><video id="ver-pv0" muted playsinline src="assets/video/studio-versions.mp4" data-start="0" data-duration="3.0" data-track-index="10" style="left:0px;top:-46px"></video></div>
           <div class="pop" id="ver-p1" style="left:698px;top:434px;width:520px;height:256px"><video id="ver-pv1" muted playsinline src="assets/video/studio-versions.mp4" data-start="0" data-duration="3.0" data-track-index="11" style="left:-538px;top:-322px"></video></div>
-          <div class="pop" id="ver-p2" style="left:978px;top:512px;width:404px;height:150px"><video id="ver-pv2" muted playsinline src="assets/video/studio-versions.mp4" data-start="0" data-duration="3.0" data-track-index="12" style="left:-818px;top:-400px"></video></div>
         </div>
       </div>
     </div>
@@ -41,15 +40,15 @@
   <script>
     (() => {
       const tl = gsap.timeline({ paused: true });
-      const S = [[0, 0.4, 176.0, 330, 1.7, 6, 22, "expo.out"], [0.45, 0.75, 176.0, 380, 1.8, 4, 26, "sine.inOut"], [1.2, 0.35, 798.0, 450.0, 1.75, 10, 0, "power3.inOut"], [1.55, 0.55, 798.0, 440.0, 1.9, 8, -6, "sine.inOut"], [2.12, 0.5, 760, 380, 1.2, 12, -16, "power3.out"]];
-      const POPS = [["#ver-p0", 0.3, 1.25, 130], ["#ver-p1", 1.3, 2.05, 170], ["#ver-p2", 2.2, 2.85, 120]];
+      const S = [[0, 0.6, 800, 450, 0.92, 8, 10, "power3.inOut"], [0.3, 0.4, 176.0, 360, 1.75, 4, 22, "power3.inOut"], [1.15, 0.35, 798.0, 450.0, 1.8, 8, 0, "power3.inOut"], [2.05, 0.45, 800, 450, 0.92, 10, -8, "power3.inOut"]];
+      const POPS = [["#ver-p0", 0.55, 1.25, 130], ["#ver-p1", 1.45, 2.05, 170]];
       const F = (px, py) => [160 + px, 112 + py];
       const cam = (px, py, z) => { const [fx, fy] = F(px, py); return { x: 960 - fx * z, y: 540 - fy * z, scale: z }; };
       tl.fromTo("#ver-glow", { opacity: 0.5, scale: 0.9 }, { opacity: 1, scale: 1.3, duration: 3.0, ease: "sine.inOut" }, 0);
       tl.fromTo("#ver-floor", { backgroundPositionY: "0px" }, { backgroundPositionY: "240px", duration: 3.0, ease: "none" }, 0);
-      tl.fromTo("#ver-cam", { ...cam(876.0, 330, 1.7) }, { ...cam(176.0, 330, 1.7), duration: 0.4, ease: "expo.out" }, 0);
-      tl.fromTo("#ver-tilt", { rotationX: 6, rotationY: -8, z: 0 }, { rotationX: 6, rotationY: 22, z: 0, duration: 0.4, ease: "expo.out" }, 0);
-      tl.fromTo("#ver-rig", { opacity: 1, filter: "blur(28px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.32000000000000006, ease: "power3.out" }, 0);
+      tl.fromTo("#ver-cam", { ...cam(800, 450, 0.92) }, { ...cam(800, 450, 0.92), duration: 0.01, ease: "none" }, 0);
+      tl.fromTo("#ver-tilt", { rotationX: 8, rotationY: 16 }, { rotationX: 8, rotationY: 10, duration: 0.3, ease: "power2.out" }, 0);
+      tl.fromTo("#ver-rig", { opacity: 0 }, { opacity: 1, duration: 0.12, ease: "none" }, 0);
       S.slice(1).forEach(([t, d, px, py, z, rx, ry, e]) => {
         tl.to("#ver-cam", { ...cam(px, py, z), duration: d, ease: e }, t);
         tl.to("#ver-tilt", { rotationX: rx, rotationY: ry, duration: d, ease: e }, t);
@@ -58,9 +57,8 @@
         tl.fromTo(id, { opacity: 0, z: 0, scale: 1 }, { opacity: 1, z: z, scale: 1.04, duration: 0.3, ease: "back.out(1.6)" }, a);
         tl.to(id, { opacity: 0, z: 0, scale: 1, duration: 0.22, ease: "power2.in" }, b - 0.22);
       });
-      tl.fromTo("#ver-shade", { opacity: 0 }, { opacity: 0.38, duration: 0.25, ease: "power2.out" }, 0.3);
-      tl.to("#ver-shade", { opacity: 0, duration: 0.22, ease: "power2.in" }, 2.63);
-      tl.to("#ver-rig", { filter: "blur(26px)", opacity: 0.4, x: -260, duration: 0.2, ease: "power3.in" }, 2.8);
+      tl.fromTo("#ver-shade", { opacity: 0 }, { opacity: 0.38, duration: 0.25, ease: "power2.out" }, 0.55);
+      tl.to("#ver-shade", { opacity: 0, duration: 0.22, ease: "power2.in" }, 1.8299999999999998);
       tl.set({}, {}, 3.0);
       window.__timelines = window.__timelines || {};
       window.__timelines["versions"] = tl;

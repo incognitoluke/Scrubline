@@ -33,7 +33,6 @@
           <div class="shade" id="com-shade"></div>
           <div class="pop" id="com-p0" style="left:1006px;top:337px;width:286px;height:205px"><video id="com-pv0" muted playsinline src="assets/video/studio-comment.mp4" data-start="0" data-duration="4.0" data-track-index="10" style="left:-846px;top:-225px"></video></div>
           <div class="pop" id="com-p1" style="left:1404px;top:297px;width:356px;height:125px"><video id="com-pv1" muted playsinline src="assets/video/studio-comment.mp4" data-start="0" data-duration="4.0" data-track-index="11" style="left:-1244px;top:-185px"></video></div>
-          <div class="pop" id="com-p2" style="left:570px;top:267px;width:692px;height:390px"><video id="com-pv2" muted playsinline src="assets/video/studio-comment.mp4" data-start="0" data-duration="4.0" data-track-index="12" style="left:-410px;top:-155px"></video></div>
         </div>
       </div>
     </div>
@@ -41,15 +40,15 @@
   <script>
     (() => {
       const tl = gsap.timeline({ paused: true });
-      const S = [[0, 0.45, 840, 230, 1.7, 8, -14, "expo.out"], [0.55, 0.9, 1009.0, 327.5, 1.95, 6, -8, "sine.inOut"], [1.65, 0.45, 1422.0, 247.5, 1.9, 8, 16, "power3.inOut"], [2.1, 0.95, 1402.0, 257.5, 2.0, 4, 20, "sine.inOut"], [3.05, 0.35, 756.0, 350.0, 1.4, 10, -10, "power3.out"]];
-      const POPS = [["#com-p0", 0.8, 1.6, 150], ["#com-p1", 1.9, 3.1, 150], ["#com-p2", 3.15, 3.85, 90]];
+      const S = [[0, 0.6, 800, 450, 0.92, 8, -10, "power3.inOut"], [0.45, 0.4, 1009.0, 327.5, 1.85, 6, -8, "power3.inOut"], [1.75, 0.4, 800, 450, 0.92, 8, -4, "power3.inOut"], [2.15, 0.4, 1422.0, 247.5, 1.85, 6, 12, "power3.inOut"], [3.4, 0.45, 800, 450, 0.92, 8, -8, "power3.inOut"]];
+      const POPS = [["#com-p0", 0.8, 1.75, 150], ["#com-p1", 2.4, 3.4, 150]];
       const F = (px, py) => [160 + px, 112 + py];
       const cam = (px, py, z) => { const [fx, fy] = F(px, py); return { x: 960 - fx * z, y: 540 - fy * z, scale: z }; };
       tl.fromTo("#com-glow", { opacity: 0.5, scale: 0.9 }, { opacity: 1, scale: 1.3, duration: 4.0, ease: "sine.inOut" }, 0);
       tl.fromTo("#com-floor", { backgroundPositionY: "0px" }, { backgroundPositionY: "240px", duration: 4.0, ease: "none" }, 0);
-      tl.fromTo("#com-cam", { ...cam(1540, 230, 1.7) }, { ...cam(840, 230, 1.7), duration: 0.45, ease: "expo.out" }, 0);
-      tl.fromTo("#com-tilt", { rotationX: 8, rotationY: -44, z: 0 }, { rotationX: 8, rotationY: -14, z: 0, duration: 0.45, ease: "expo.out" }, 0);
-      tl.fromTo("#com-rig", { opacity: 1, filter: "blur(28px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.36000000000000004, ease: "power3.out" }, 0);
+      tl.fromTo("#com-cam", { ...cam(800, 450, 0.92) }, { ...cam(800, 450, 0.92), duration: 0.01, ease: "none" }, 0);
+      tl.fromTo("#com-tilt", { rotationX: 8, rotationY: -4 }, { rotationX: 8, rotationY: -10, duration: 0.45, ease: "power2.out" }, 0);
+      tl.fromTo("#com-rig", { opacity: 0 }, { opacity: 1, duration: 0.12, ease: "none" }, 0);
       S.slice(1).forEach(([t, d, px, py, z, rx, ry, e]) => {
         tl.to("#com-cam", { ...cam(px, py, z), duration: d, ease: e }, t);
         tl.to("#com-tilt", { rotationX: rx, rotationY: ry, duration: d, ease: e }, t);
@@ -59,8 +58,9 @@
         tl.to(id, { opacity: 0, z: 0, scale: 1, duration: 0.22, ease: "power2.in" }, b - 0.22);
       });
       tl.fromTo("#com-shade", { opacity: 0 }, { opacity: 0.38, duration: 0.25, ease: "power2.out" }, 0.8);
-      tl.to("#com-shade", { opacity: 0, duration: 0.22, ease: "power2.in" }, 3.63);
-      tl.to("#com-rig", { filter: "blur(26px)", opacity: 0.4, x: -260, duration: 0.2, ease: "power3.in" }, 3.8);
+      tl.to("#com-shade", { opacity: 0, duration: 0.22, ease: "power2.in" }, 1.53);
+      tl.to("#com-shade", { opacity: 0.38, duration: 0.25, ease: "power2.out" }, 2.4);
+      tl.to("#com-shade", { opacity: 0, duration: 0.22, ease: "power2.in" }, 3.1799999999999997);
       tl.set({}, {}, 4.0);
       window.__timelines = window.__timelines || {};
       window.__timelines["comments"] = tl;

@@ -404,10 +404,10 @@
       "after": [
         "r3-pace"
       ],
-      "state": "working",
+      "state": "done",
       "owner": "claude",
       "started": "2026-12-04T00:13:44.505Z",
-      "finished": null
+      "finished": "2026-12-04T00:13:47.972Z"
     },
     {
       "id": "r3-terminals",
@@ -427,5 +427,5 @@
       "finished": "2026-12-04T00:13:42.476Z"
     }
   ],
-  "updated": "2026-12-04T00:13:44.505Z"
+  "updated": "2026-12-04T00:13:47.972Z"
 }

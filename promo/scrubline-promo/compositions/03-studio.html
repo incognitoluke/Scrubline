@@ -28,11 +28,10 @@
           <div class="floor" id="stu-floor"></div>
           <div class="bw" id="stu-bw">
             <div class="bar"><i class="dot r"></i><i class="dot y"></i><i class="dot g"></i><span class="url"><b>●</b>scrubline.video/?repo=you/lumen&amp;branch=scrubline/lumen-launch</span></div>
-            <video id="stu-v0" class="shot" muted playsinline src="assets/video/studio-build.mp4" data-start="0" data-duration="5.0" data-track-index="1"></video>
+            <video id="stu-v0" class="shot" muted playsinline src="assets/video/studio-build.mp4" data-start="0" data-duration="4.0" data-track-index="1"></video>
           </div>
           <div class="shade" id="stu-shade"></div>
-          <div class="pop" id="stu-p0" style="left:446px;top:200px;width:942px;height:46px"><video id="stu-pv0" muted playsinline src="assets/video/studio-build.mp4" data-start="0" data-duration="5.0" data-track-index="10" style="left:-286px;top:-88px"></video></div>
-          <div class="pop" id="stu-p1" style="left:570px;top:267px;width:692px;height:390px"><video id="stu-pv1" muted playsinline src="assets/video/studio-build.mp4" data-start="0" data-duration="5.0" data-track-index="11" style="left:-410px;top:-155px"></video></div>
+          <div class="pop" id="stu-p0" style="left:446px;top:200px;width:942px;height:46px"><video id="stu-pv0" muted playsinline src="assets/video/studio-build.mp4" data-start="0" data-duration="4.0" data-track-index="10" style="left:-286px;top:-88px"></video></div>
         </div>
       </div>
     </div>
@@ -40,15 +39,15 @@
   <script>
     (() => {
       const tl = gsap.timeline({ paused: true });
-      const S = [[0, 0.8, 800, 450, 0.92, 14, -16, "expo.out"], [0.9, 0.7, 757.0, 111.0, 1.55, 10, 10, "power3.inOut"], [1.7, 1.2, 877.0, 121.0, 1.7, 6, 14, "sine.inOut"], [3.0, 0.6, 756.0, 350.0, 1.45, 4, -12, "power3.inOut"], [3.6, 1.2, 736.0, 350.0, 1.55, 8, -18, "sine.inOut"]];
-      const POPS = [["#stu-p0", 1.0, 2.9, 140], ["#stu-p1", 3.2, 4.75, 110]];
+      const S = [[0, 0.6, 800, 450, 0.92, 10, -12, "power3.inOut"], [0.75, 0.45, 757.0, 111.0, 1.55, 8, 4, "power3.inOut"], [2.55, 0.5, 800, 450, 0.92, 10, -12, "power3.inOut"]];
+      const POPS = [["#stu-p0", 1.05, 2.6, 140]];
       const F = (px, py) => [160 + px, 112 + py];
       const cam = (px, py, z) => { const [fx, fy] = F(px, py); return { x: 960 - fx * z, y: 540 - fy * z, scale: z }; };
-      tl.fromTo("#stu-glow", { opacity: 0.5, scale: 0.9 }, { opacity: 1, scale: 1.3, duration: 5.0, ease: "sine.inOut" }, 0);
-      tl.fromTo("#stu-floor", { backgroundPositionY: "0px" }, { backgroundPositionY: "240px", duration: 5.0, ease: "none" }, 0);
-      tl.fromTo("#stu-cam", { ...cam(800, 450, 0.276) }, { ...cam(800, 450, 0.92), duration: 0.8, ease: "expo.out" }, 0);
-      tl.fromTo("#stu-tilt", { rotationX: 48, rotationY: -34, z: -600 }, { rotationX: 14, rotationY: -16, z: 0, duration: 0.8, ease: "expo.out" }, 0);
-      tl.fromTo("#stu-rig", { opacity: 0, filter: "blur(40px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.5599999999999999, ease: "power3.out" }, 0);
+      tl.fromTo("#stu-glow", { opacity: 0.5, scale: 0.9 }, { opacity: 1, scale: 1.3, duration: 4.0, ease: "sine.inOut" }, 0);
+      tl.fromTo("#stu-floor", { backgroundPositionY: "0px" }, { backgroundPositionY: "240px", duration: 4.0, ease: "none" }, 0);
+      tl.fromTo("#stu-cam", { ...cam(800, 450, 0.92) }, { ...cam(800, 450, 0.92), duration: 0.01, ease: "none" }, 0);
+      tl.fromTo("#stu-tilt", { rotationX: 10, rotationY: -6 }, { rotationX: 10, rotationY: -12, duration: 0.6, ease: "power2.out" }, 0);
+      tl.fromTo("#stu-rig", { opacity: 0 }, { opacity: 1, duration: 0.12, ease: "none" }, 0);
       S.slice(1).forEach(([t, d, px, py, z, rx, ry, e]) => {
         tl.to("#stu-cam", { ...cam(px, py, z), duration: d, ease: e }, t);
         tl.to("#stu-tilt", { rotationX: rx, rotationY: ry, duration: d, ease: e }, t);
@@ -57,12 +56,9 @@
         tl.fromTo(id, { opacity: 0, z: 0, scale: 1 }, { opacity: 1, z: z, scale: 1.04, duration: 0.3, ease: "back.out(1.6)" }, a);
         tl.to(id, { opacity: 0, z: 0, scale: 1, duration: 0.22, ease: "power2.in" }, b - 0.22);
       });
-      tl.fromTo("#stu-shade", { opacity: 0 }, { opacity: 0.38, duration: 0.25, ease: "power2.out" }, 1.0);
-      tl.to("#stu-shade", { opacity: 0, duration: 0.22, ease: "power2.in" }, 2.6799999999999997);
-      tl.to("#stu-shade", { opacity: 0.38, duration: 0.25, ease: "power2.out" }, 3.2);
-      tl.to("#stu-shade", { opacity: 0, duration: 0.22, ease: "power2.in" }, 4.53);
-      tl.to("#stu-rig", { filter: "blur(26px)", opacity: 0.4, x: -260, duration: 0.2, ease: "power3.in" }, 4.8);
-      tl.set({}, {}, 5.0);
+      tl.fromTo("#stu-shade", { opacity: 0 }, { opacity: 0.38, duration: 0.25, ease: "power2.out" }, 1.05);
+      tl.to("#stu-shade", { opacity: 0, duration: 0.22, ease: "power2.in" }, 2.38);
+      tl.set({}, {}, 4.0);
       window.__timelines = window.__timelines || {};
       window.__timelines["studio"] = tl;
     })();
