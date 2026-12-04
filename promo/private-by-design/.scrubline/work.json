@@ -72,10 +72,10 @@
       "after": [
         "skeleton"
       ],
-      "state": "working",
+      "state": "done",
       "owner": "claude",
       "started": "2026-12-04T01:31:22.578Z",
-      "finished": null
+      "finished": "2026-12-04T01:31:32.564Z"
     },
     {
       "id": "sb-repos",
@@ -132,5 +132,5 @@
       "finished": null
     }
   ],
-  "updated": "2026-12-04T01:31:30.428Z"
+  "updated": "2026-12-04T01:31:32.564Z"
 }
