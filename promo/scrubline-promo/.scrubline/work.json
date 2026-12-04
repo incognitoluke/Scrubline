@@ -425,7 +425,44 @@
       "owner": "claude",
       "started": "2026-12-04T00:13:35.051Z",
       "finished": "2026-12-04T00:13:42.476Z"
+    },
+    {
+      "id": "r4-soft-cuts",
+      "title": "Soft blur dissolves between scenes, crossfades inside the refine section, no white flashes, no logo in the install scene",
+      "comment_ids": [],
+      "scenes": [],
+      "files": [
+        "capture",
+        "assets/video",
+        "compositions/01-install.html",
+        "compositions/02-prompt.html",
+        "compositions/03-studio.html",
+        "compositions/04-comments.html",
+        "compositions/05-versions.html",
+        "compositions/06-refine.html",
+        "compositions/07-export.html"
+      ],
+      "after": [],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "r4-captions",
+      "title": "Quiet all-caps feature captions at the bottom (a layer you can drop for the clean cut)",
+      "comment_ids": [],
+      "scenes": [],
+      "files": [
+        "compositions/09-captions.html",
+        "index.html"
+      ],
+      "after": [],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
     }
   ],
-  "updated": "2026-12-04T00:13:47.972Z"
+  "updated": "2026-12-04T00:27:22.771Z"
 }
