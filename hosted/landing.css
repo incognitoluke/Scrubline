@@ -71,11 +71,12 @@ body:has(.mm-landing) > .b-bar { display: none; }
   .mm-hero2__frame { max-height:max(calc(100svh - 96px), 100vw / 2.4); }
   .mm-hero2 .mm-hero2__title { font-size:min(7cqw, 12svh); }
 }
-/* the note cards grow a little on wide screens */
+/* wide screens: the note cards grow, and the navbar spans the screen (the logo near the left edge) */
 @media (min-width: 1600px) {
-  .mm-hero2 .mm-memo { max-width:345px; padding:16px 20px 14px; font-size:16px; }
-  .mm-hero2 .mm-memo .mm-smallcaps { font-size:12.5px; }
-  .mm-hero2 .mm-memo__reply { font-size:14.5px; }
+  .mm-hero2 .mm-memo { max-width:380px; padding:18px 22px 15px; font-size:17.5px; }
+  .mm-hero2 .mm-memo .mm-smallcaps { font-size:13.5px; }
+  .mm-hero2 .mm-memo__reply { font-size:16px; }
+  .mm-hero2__nav .mm-wrap { max-width:none; padding:0 56px; }
 }
 .mm-hero2__art { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block; }
 .mm-hero2__top { position:absolute; left:0; right:0; top:0; height:26%; pointer-events:none;

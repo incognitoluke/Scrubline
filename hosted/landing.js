@@ -72,7 +72,7 @@
     <div class="mm-wrap mm-navrow">
       <a class="mm-brand" href="/">${LOGO}<span class="mm-nav__word">Scrubline</span></a>
       <nav class="mm-navlinks" aria-label="Site">
-        <a class="mm-smallcaps mm-plain mm-navtext" href="#how">How it works</a><a class="mm-smallcaps mm-plain mm-navtext" href="${GITHUB}" rel="noopener noreferrer">Docs</a>
+        <a class="mm-smallcaps mm-plain mm-navtext" href="${GITHUB}" rel="noopener noreferrer">Docs</a>
         <button class="mm-btn mm-btn--nav mm-nav__btn" type="button" id="mm-nav-signin" data-signin>Sign in</button>
       </nav>
     </div>
