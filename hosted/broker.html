@@ -25,6 +25,7 @@
 </head>
 <body>
   <header class="b-bar">
+    <div class="b-bar__l">
     <a class="b-brand" id="b-home" href="/" aria-label="Scrubline home"><svg class="b-logo" width="20" height="20" viewBox="0 0 22 22" aria-hidden="true"><path d="M2 15v4M6 13v6M10 15v4M18 15v4" stroke="currentColor" stroke-width="1.5"/><path d="M14 4v16" stroke="#D8AE2C" stroke-width="2"/><path d="M11 2h6l-3 4z" fill="#D8AE2C"/></svg><span>Scrubline</span></a>
     <!-- In a studio session this is the studio's one bar (the frame below has none): Home / project / review round on the
          left; live state, save state, theme, Details, Share and the account on the right. -->
@@ -34,6 +35,10 @@
       <span class="b-menuwrap"><button class="b-btn" id="b-round" type="button" aria-haspopup="true" aria-expanded="false" hidden></button><span class="b-popmenu" id="b-round-menu" role="menu" hidden></span></span>
     </nav>
     <span class="b-repo" id="b-repo"></span>
+    </div>
+    <!-- Storyboard | Studio: which of the studio's two views is showing (the studio keeps it; this bar only asks and reflects) -->
+    <nav class="b-mode b-studio-only" id="b-mode" aria-label="Storyboard or studio"><button class="b-mode__opt" type="button" data-mode="sb" aria-current="false" aria-label="Storyboard" title="Storyboard"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/></svg><span>Storyboard</span></button><button class="b-mode__opt" type="button" data-mode="studio" aria-current="true" aria-label="Studio" title="Studio"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span>Studio</span></button></nav>
+    <div class="b-bar__r">
     <span class="b-spacer"></span>
     <span class="b-rec" id="b-rec" role="status" hidden></span>
     <span class="b-live" id="b-live"></span>
@@ -48,6 +53,7 @@
     <button class="b-btn b-studio-only" id="b-details" type="button"></button>
     <button class="b-btn b-primary b-studio-only" id="b-share" type="button"></button>
     <button class="b-btn b-account" id="b-account" type="button">Sign in</button>
+    </div>
   </header>
   <div class="b-banner" id="b-banner" role="status" hidden></div>
   <div class="b-install b-banner b-banner--open" id="b-install" hidden></div>

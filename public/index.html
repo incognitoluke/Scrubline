@@ -26,6 +26,8 @@
       <div class="scrubline-menuwrap"><button class="sl-btn sl-btn--sm" id="scrubline-round" type="button" aria-haspopup="true" aria-expanded="false" hidden></button>
         <div class="scrubline-menu" id="scrubline-round-menu" role="menu" hidden></div></div>
     </nav>
+    <!-- Storyboard | Studio: the storyboard of a new video (still frames, approved first) or the live film -->
+    <nav class="sl-seg scrubline-modeseg" data-mode-seg aria-label="Storyboard or studio"></nav>
     <div class="sl-bar__spacer"></div>
     <span class="sl-status sl-status--paused" id="scrubline-live" title="Reloads when project files change"><span class="sl-dot sl-dot--hollow" aria-hidden="true"></span><span>Connecting…</span></span>
     <span class="sl-hr scrubline-vr" aria-hidden="true"></span>
@@ -55,8 +57,6 @@
   <!-- Centre: the picture -->
   <main class="sl-studio__view" id="scrubline-view" aria-label="Picture">
     <div class="sl-viewbar">
-      <!-- Storyboard | Studio: shown once Claude has made a storyboard (.scrubline/storyboard.json) -->
-      <nav class="sl-seg scrubline-modeseg" data-mode-seg aria-label="Storyboard or studio" hidden></nav>
       <nav class="sl-seg" id="scrubline-formats" aria-label="Format"></nav>
       <div class="scrubline-viewacts">
         <button class="sl-btn sl-btn--sm" id="scrubline-text-tool" type="button" aria-pressed="false" title="Add text: click in the picture, then type (T)"><span class="sl-i sm i-font" aria-hidden="true"></span>Text <span class="sl-kbd">T</span></button>

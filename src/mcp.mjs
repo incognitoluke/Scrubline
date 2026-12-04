@@ -776,13 +776,24 @@ function cleanSvg(svg, id) {
   if (/(href|src)\s*=\s*["']\s*(https?:)?\/\//i.test(v)) throw new Error(`Frame ${id}: svg must not load anything from the network (inline it, or use a project image as the frame's image).`);
   return /xmlns=/.test(v) ? v : v.replace(/<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
 }
+/** A mark the person drew over a frame, in the frame's pixels: what it is, where (its bounding box), and for strokes a short path. */
+function markView(m, fmt) {
+  const W = fmt?.width || 1920, H = fmt?.height || 1080, px = (p) => [Math.round(p[0] * W), Math.round(p[1] * H)];
+  const P = (m.pts || []).map(px), xs = P.map((p) => p[0]), ys = P.map((p) => p[1]);
+  const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  const what = m.kind === "box" ? "a box drawn around" : m.kind === "highlight" ? "a highlighter stroke over" : "a pen stroke over";
+  const step = Math.max(1, Math.ceil(P.length / 12));
+  return { kind: m.kind, color: m.color, area: { x: box[0], y: box[1], width: box[2] - box[0], height: box[3] - box[1] },
+    says: `${what} x ${box[0]}–${box[2]}, y ${box[1]}–${box[3]} (of ${W}×${H})`, ...(m.kind !== "box" && P.length > 2 ? { path: P.filter((_, i) => i % step === 0 || i === P.length - 1) } : {}) };
+}
 function sbFeedback(list, b) {
   const title = (id) => (b?.frames || []).find((f) => f.id === id)?.title || id;
   const sb = list.filter((c) => c.kind !== "marker" && isSB(c));
   const approval = sb.filter((c) => c.request?.type === "storyboard-approve").sort((a, x) => String(x.created).localeCompare(String(a.created)))[0] || null;
   const fb = sb.filter((c) => c.request?.type !== "storyboard-approve" && (c.status === "open" || (c.status === "fixed" && !/claude|codex/i.test((c.replies || []).at(-1)?.author || "claude"))));
   return { approval, feedback: fb.sort((a, x) => String(a.created).localeCompare(String(x.created))).map((c) => { const fid = c.target.slice(11);
-    return { id: c.id, n: c.n, frame: fid === "*" ? "the whole storyboard" : `${fid} (${title(fid)})`, comment: c.text, author: c.author, ...(c.replies?.length ? { replies: c.replies } : {}) }; }) };
+    return { id: c.id, n: c.n, frame: fid === "*" ? "the whole storyboard" : `${fid} (${title(fid)})`, comment: c.text, author: c.author,
+      ...(c.marks?.length ? { drawn_on_the_frame: c.marks.map((m) => markView(m, b?.format)) } : {}), ...(c.replies?.length ? { replies: c.replies } : {}) }; }) };
 }
 
 server.tool("scrubline_storyboard", {
@@ -791,7 +802,7 @@ server.tool("scrubline_storyboard", {
     "Use it when a video is made from scratch (or rebuilt from a new brief). Each frame is one beat or scene: a short title, a one or two sentence caption (what we see and hear), a length in seconds, and a still image: " +
     "an inline `svg` you write (a quick flat sketch of the layout, the real copy and colours, no animation; 1920×1080 or the project's format) or `image`, a picture already in the project. " +
     "With `frames`: writes the storyboard (a new version; the previous frames are replaced), commits it (pushed at once in github mode) and the studio shows it live. `replies` answers the person's storyboard comments in the same commit (they become \"Fixed · check it\"). " +
-    "Without `frames`: reads the storyboard, whether it's approved, and the person's open feedback (one comment per frame, or on the whole board). " +
+    "Without `frames`: reads the storyboard, whether it's approved, and the person's open feedback (one comment per frame, or on the whole board). A comment may carry `drawn_on_the_frame`: boxes, highlighter and pen strokes the person drew over the frame's picture to point at something, in the frame's pixels (the same coordinates as your SVG's viewBox): read them with the comment to see which element it means. " +
     "When the person approves (the studio's Approve button, or they say so in the chat: then pass approve: true), build the video in the Studio from the approved frames: a skeleton unit (one scene per frame, the frames' lengths and titles) then one unit per scene (scrubline_plan). Storyboard comments never appear in scrubline_comments.",
   properties: {
     title: { type: "string", description: "The video's working title" },

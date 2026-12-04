@@ -222,5 +222,28 @@ export function cleanRequest(r) {
   return out;
 }
 
+/** Marks a person drew over a storyboard frame with a comment: pen strokes, highlighter strokes and boxes, in frame
+ *  fractions (0–1 across and down). A clean copy, or null when anything is off. */
+export const MARK_KINDS = ["pen", "highlight", "box"];
+export const MARK_COLORS = ["red", "yellow", "blue", "green"];
+export function cleanMarks(v) {
+  if (!Array.isArray(v) || v.length > 30) return null;
+  const out = []; let total = 0;
+  for (const m of v) {
+    if (!m || typeof m !== "object" || Array.isArray(m) || !MARK_KINDS.includes(m.kind) || !Array.isArray(m.pts)) return null;
+    if (Object.keys(m).some((k) => k !== "kind" && k !== "color" && k !== "pts")) return null;
+    const color = m.color == null ? "red" : m.color; if (!MARK_COLORS.includes(color)) return null;
+    const box = m.kind === "box", n = m.pts.length;
+    if (n < (box ? 2 : 1) || n > (box ? 2 : 500) || (total += n) > 3000) return null;
+    const pts = [];
+    for (const p of m.pts) {
+      if (!Array.isArray(p) || p.length !== 2 || !p.every((x) => typeof x === "number" && Number.isFinite(x) && x >= 0 && x <= 1)) return null;
+      pts.push([+p[0].toFixed(4), +p[1].toFixed(4)]);
+    }
+    out.push({ kind: m.kind, color, pts });
+  }
+  return out;
+}
+
 if (typeof window !== "undefined") window.ScrublineMerge = Object.freeze({ mergeOverrides, diffOverrides, mergeComments, numbered, nextN, markerOf, getEdit, setEdit, BUCKETS, FORMAT_BUCKETS, STATUSES,
-  INSERT_KINDS, INSERT_KEY, INSERT_STYLE, REQUEST_TYPES, isStoryboardTarget, safeSrc, cleanInsert, cleanInserts, cleanRequest });
+  INSERT_KINDS, INSERT_KEY, INSERT_STYLE, REQUEST_TYPES, isStoryboardTarget, MARK_KINDS, MARK_COLORS, cleanMarks, safeSrc, cleanInsert, cleanInserts, cleanRequest });

@@ -77,30 +77,63 @@ try {
   assert.equal(await page.locator(".scrubline-sb__card").count(), 4, "four frames");
   await page.waitForFunction(() => [...document.querySelectorAll(".scrubline-sb__thumb img")].every((i) => i.complete && i.naturalWidth > 0), null, { timeout: 10000 });
   assert.equal(await page.locator(".scrubline-sb__state").innerText(), "Ready for review");
-  assert.ok(await page.locator("#scrubline-sb [data-sb-mode='studio']").isVisible(), "the Storyboard | Studio toggle");
+  assert.ok(await page.locator("#scrubline-bar [data-mode-seg] [data-sb-mode='studio']").isVisible(), "the Storyboard | Studio toggle, in the top bar");
+  const bar = await page.locator("#scrubline-bar").boundingBox(), seg = await page.locator("#scrubline-bar [data-mode-seg]").boundingBox();
+  assert.ok(Math.abs(seg.x + seg.width / 2 - (bar.x + bar.width / 2)) < 2, "centred in the bar");
   console.log("studio: Storyboard tab with 4 frames and their pictures ✓");
 
-  // the person comments on frame 2
-  await page.click("[data-sb-frame='app'] [data-sb-comment]");
-  await page.fill("[data-sb-form='app'] textarea", "Show a constellation being tapped.");
-  await page.click("[data-sb-form='app'] button[type=submit]");
-  await page.waitForSelector("[data-sb-frame='app'] .scrubline-sb__c");
+  // every card the same size
+  const sizes = await page.$$eval(".scrubline-sb__card", (cs) => cs.map((c) => [Math.round(c.getBoundingClientRect().width), Math.round(c.getBoundingClientRect().height)]));
+  assert.ok(sizes.every(([w, h]) => w === sizes[0][0] && h === sizes[0][1]), "cards are all the same size: " + JSON.stringify(sizes));
+
+  // the person opens frame 2, draws a box around the sun and comments
+  await page.click("[data-sb-frame='app']");
+  await page.waitForSelector(".scrubline-sbm [data-sbm-draw].is-on");
+  assert.match(await page.locator("[data-sbm-title]").innerText(), /Meet Orbit/);
+  await page.click("[data-sbm-tool='box']"); await page.click("[data-sbm-color='yellow']");
+  const r = await page.locator("[data-sbm-draw]").boundingBox();
+  const at = (fx, fy) => [r.x + fx * r.width, r.y + fy * r.height];
+  await page.mouse.move(...at(0.66, 0.18)); await page.mouse.down(); await page.mouse.move(...at(0.75, 0.3), { steps: 4 }); await page.mouse.move(...at(0.9, 0.6), { steps: 4 }); await page.mouse.up();
+  await page.click("[data-sbm-tool='pen']");
+  await page.mouse.move(...at(0.1, 0.7)); await page.mouse.down(); for (let i = 1; i <= 8; i++) await page.mouse.move(...at(0.1 + i * 0.04, 0.7 + (i % 2) * 0.02)); await page.mouse.up();
+  assert.equal(await page.locator("[data-sbm-count]").innerText(), "2 marks on the frame");
+  await page.keyboard.press("ControlOrMeta+z");
+  assert.equal(await page.locator("[data-sbm-count]").innerText(), "1 mark on the frame", "undo takes back the last mark");
+  if (shot) await page.screenshot({ path: shot.replace(/\.png$/, "-modal.png") });
+  await page.fill("[data-sbm-form] textarea", "Make this a phone showing the sky map, not a sun.");
+  await page.click("[data-sbm-form] button[type=submit]");
+  await page.waitForSelector(".scrubline-sbm [data-sbm-thread] .scrubline-sb__c");
+  assert.equal(await page.locator("[data-sbm-marks] rect").count(), 1, "the sent box shows on the frame");
+  assert.equal(await page.locator("[data-sbm-count]").innerText(), "⌘/Ctrl + Enter", "the draft is cleared");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".scrubline-sbm"));
+  assert.equal(await page.locator("[data-sb-frame='app'] .scrubline-sb__marks rect").count(), 1, "the card shows the mark too");
+  assert.match(await page.locator("[data-sb-frame='app'] .scrubline-sb__foot").innerText(), /1 comment · 1 open/);
   const cs = JSON.parse(fs.readFileSync(path.join(proj, ".scrubline", "comments.json"), "utf8"));
   const c = cs.find((x) => x.target === "storyboard:app");
   assert.ok(c && c.request.type === "storyboard" && c.request.version === 1 && c.x === null, "a storyboard comment, on its frame");
+  assert.equal(c.marks.length, 1); assert.equal(c.marks[0].kind, "box"); assert.equal(c.marks[0].color, "yellow");
+  assert.ok(Math.abs(c.marks[0].pts[0][0] - 0.66) < 0.01 && Math.abs(c.marks[0].pts[1][1] - 0.6) < 0.01, "the box in frame fractions");
   assert.match(raw(await call("scrubline_comments")), /No open comments\. \(1 open storyboard comment/, "kept out of the film's comments");
   const read = json(await call("scrubline_storyboard"));
   assert.equal(read.approved, false); assert.equal(read.feedback.length, 1); assert.match(read.feedback[0].frame, /^app \(Meet Orbit\)/);
-  console.log("comment on a frame → scrubline_storyboard feedback ✓");
+  const mk = read.feedback[0].drawn_on_the_frame[0];
+  assert.ok(Math.abs(mk.area.x - 1267) < 20 && Math.abs(mk.area.y + mk.area.height - 648) < 20, "Claude gets the box in frame pixels: " + mk.says);
+  // a bad drawing is refused by the server
+  const bad2 = await page.evaluate(async () => (await fetch("/api/comments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ t: 0, format: "landscape", target: "storyboard:app", text: "x", marks: [{ kind: "pen", pts: [[2, 0]] }] }) })).status);
+  assert.equal(bad2, 400, "marks outside the frame are refused");
+  console.log("equal cards · modal: box drawn, comment sent, marks on frame and card · Claude gets the box in pixels ✓");
 
   // Claude revises it: v2, with a reply
   const v2 = json(await call("scrubline_storyboard", { frames: frames(2), replies: [{ id: c.id, reply: "Added the tap on a constellation." }] }));
   assert.equal(v2.version, 2); assert.deepEqual(v2.replied_to, [c.id]);
   await page.waitForFunction(() => /v2/.test(document.querySelector(".scrubline-sb__titles")?.textContent || ""), null, { timeout: 10000 });
-  await page.waitForSelector("[data-sb-frame='app'] .scrubline-sb__c.is-fixed");
   assert.equal(await page.locator(".scrubline-sb__state").innerText(), "Revised");
-  await page.click("[data-sb-resolve]");
-  await page.waitForSelector("[data-sb-frame='app'] .scrubline-sb__c.is-resolved");
+  await page.click("[data-sb-frame='app']");
+  await page.waitForSelector(".scrubline-sbm .scrubline-sb__c.is-fixed");
+  await page.click(".scrubline-sbm [data-sb-resolve]");
+  await page.waitForSelector(".scrubline-sbm .scrubline-sb__c.is-resolved");
+  await page.click("[data-sbm-close]");
   console.log("v2 with Claude's reply, resolved by the person ✓");
 
   // the person approves; Claude acknowledges and builds
@@ -114,9 +147,9 @@ try {
   assert.equal(JSON.parse(fs.readFileSync(path.join(proj, ".scrubline", "storyboard.json"), "utf8")).status, "approved");
   await page.click("#scrubline-sb [data-sb-mode='studio']");
   await page.waitForFunction(() => document.getElementById("scrubline-sb").hidden && !document.getElementById("scrubline").classList.contains("is-storyboard"));
-  assert.ok(await page.locator("#scrubline-view [data-mode-seg] [data-sb-mode='sb']").isVisible(), "the toggle stays in the Studio's view bar");
+  assert.ok(await page.locator("#scrubline-bar [data-mode-seg] [data-sb-mode='sb']").isVisible(), "the toggle stays in the top bar");
   await page.reload();
-  await page.waitForSelector("#scrubline-view [data-mode-seg]:not([hidden])", { timeout: 15000 });
+  await page.waitForSelector("#scrubline-bar [data-mode-seg] [data-sb-mode='studio'][aria-current='true']", { timeout: 15000 });
   assert.ok(await page.locator("#scrubline-sb").isHidden(), "an approved storyboard opens in the Studio");
   assert.deepEqual(errors, [], "no page errors");
   console.log("approved → Studio tab ✓");
