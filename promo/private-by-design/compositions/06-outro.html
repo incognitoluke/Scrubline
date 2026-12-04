@@ -1,0 +1,20 @@
+<template>
+  <style>#root { position: absolute; inset: 0; }</style>
+  <div id="root" data-composition-id="outro" data-width="1920" data-height="1080" class="scene">
+
+    <img id="ou-logo" src="assets/brand/logo.svg" alt="" style="position:absolute;left:880px;top:190px;width:160px;height:160px" />
+    <div id="ou-word" style="position:absolute;left:0;right:0;top:380px;text-align:center;font:400 190px/1 var(--font-display)">Scrubline</div>
+    <div id="ou-line" style="position:absolute;left:0;right:0;top:600px;text-align:center;font:400 52px var(--font-display)">Review video <em style="color:var(--burgundy)">where it lives.</em></div>
+    <div id="ou-pill" style="position:absolute;left:50%;translate:-50% 0;top:720px;padding:16px 34px;border-radius:999px;background:var(--burgundy);color:#fff;font:500 28px var(--font-mono)">scrubline.video</div>
+    <div class="board" id="outro-board"><div class="no">Scene 06 · 18–21 s<b>Outro</b></div><div><div class="on"><i>On screen</i>Scrubline — review video where it lives.</div><div class="mo"><i>Motion</i>Logo builds; wordmark and the scrubline.video pill settle in. Hold to the end.</div></div></div>
+  </div>
+  <script>
+    (() => {
+      // Storyboard still: no motion yet. The motion note in the caption is what this scene will do once it's built.
+      const tl = gsap.timeline({ paused: true });
+      tl.set({}, {}, 3);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["outro"] = tl;
+    })();
+  </script>
+</template>

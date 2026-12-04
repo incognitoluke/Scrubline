@@ -126,11 +126,11 @@
       "after": [
         "skeleton"
       ],
-      "state": "working",
+      "state": "done",
       "owner": "claude",
       "started": "2026-12-04T01:31:38.500Z",
-      "finished": null
+      "finished": "2026-12-04T01:31:46.922Z"
     }
   ],
-  "updated": "2026-12-04T01:31:44.954Z"
+  "updated": "2026-12-04T01:31:46.922Z"
 }
