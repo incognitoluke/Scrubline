@@ -507,11 +507,11 @@
         "assets/fonts/ibm-plex-sans-latin-700-normal.woff2"
       ],
       "after": [],
-      "state": "queued",
-      "owner": null,
-      "started": null,
+      "state": "working",
+      "owner": "claude",
+      "started": "2026-12-04T01:23:22.314Z",
       "finished": null
     }
   ],
-  "updated": "2026-12-04T01:23:20.027Z"
+  "updated": "2026-12-04T01:23:22.314Z"
 }
