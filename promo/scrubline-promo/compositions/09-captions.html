@@ -4,10 +4,13 @@
   <style>
     #root { position: absolute; inset: 0; pointer-events: none; }
     .fcap { position: absolute; left: 0; right: 0; bottom: 46px; text-align: center; opacity: 0;
-            font: 600 28px/1 var(--font-ui); letter-spacing: .22em; text-transform: uppercase;
-            color: rgba(236, 239, 238, .5); text-shadow: 0 1px 6px rgba(0, 0, 0, .9); }
+            font: 600 34px/1 var(--font-ui); letter-spacing: .2em; text-transform: uppercase;
+            color: rgba(236, 239, 238, .82); text-shadow: 0 1px 8px rgba(0, 0, 0, .95); }
+    #cap-shade { position: absolute; left: 0; right: 0; bottom: 0; height: 240px; opacity: 0;
+                 background: linear-gradient(rgba(5, 8, 8, 0), rgba(5, 8, 8, .78)); }
   </style>
   <div id="root" data-composition-id="captions" data-width="1920" data-height="1080">
+    <div id="cap-shade"></div>
     <div class="fcap" id="cap-2">Watch Claude build live</div>
     <div class="fcap" id="cap-3">Comment. Claude fixes it.</div>
     <div class="fcap" id="cap-4">Restore any version</div>
@@ -36,6 +39,8 @@
       tl.to("#cap-8", { opacity: 0, duration: 0.2, ease: "power2.in" }, 23.6);
       tl.fromTo("#cap-9", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, ease: "power2.out" }, 24.35);
       tl.to("#cap-9", { opacity: 0, duration: 0.2, ease: "power2.in" }, 27.1);
+      tl.fromTo("#cap-shade", { opacity: 0 }, { opacity: 1, duration: 0.4, ease: "power2.out" }, 4.85);
+      tl.to("#cap-shade", { opacity: 0, duration: 0.3, ease: "power2.in" }, 27.1);
       tl.set({}, {}, 27.5);
       window.__timelines = window.__timelines || {};
       window.__timelines["captions"] = tl;

@@ -486,11 +486,11 @@
         "compositions/09-captions.html"
       ],
       "after": [],
-      "state": "working",
+      "state": "done",
       "owner": "claude",
       "started": "2026-12-04T01:18:55.706Z",
-      "finished": null
+      "finished": "2026-12-04T01:18:59.301Z"
     }
   ],
-  "updated": "2026-12-04T01:18:55.706Z"
+  "updated": "2026-12-04T01:18:59.301Z"
 }
