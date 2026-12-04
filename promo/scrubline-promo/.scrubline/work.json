@@ -462,7 +462,21 @@
       "owner": "claude",
       "started": "2026-12-04T00:27:26.958Z",
       "finished": "2026-12-04T00:27:33.140Z"
+    },
+    {
+      "id": "r5-captions",
+      "title": "Captions only on the studio features and the export (none on install or prompt)",
+      "comment_ids": [],
+      "scenes": [],
+      "files": [
+        "compositions/09-captions.html"
+      ],
+      "after": [],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
     }
   ],
-  "updated": "2026-12-04T00:27:33.140Z"
+  "updated": "2026-12-04T01:10:32.695Z"
 }
