@@ -1,0 +1,136 @@
+{
+  "version": 1,
+  "branch": "scrubline/private-by-design",
+  "created": "2026-12-04T01:31:08.709Z",
+  "units": [
+    {
+      "id": "skeleton",
+      "title": "Storyboard skeleton: six scenes mounted (21 s), paper-and-ink look, fonts",
+      "comment_ids": [],
+      "scenes": [],
+      "files": [
+        "index.html",
+        "meta.json",
+        "package.json",
+        "hyperframes.json",
+        "overrides.json",
+        "storyboard.py",
+        "assets"
+      ],
+      "after": [],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "sb-opener",
+      "title": "Frame 1, Opener: Your film stays yours.",
+      "comment_ids": [],
+      "scenes": [
+        "opener"
+      ],
+      "files": [
+        "compositions/01-opener.html"
+      ],
+      "after": [
+        "skeleton"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "sb-copies",
+      "title": "Frame 2, No copies: the film never leaves GitHub",
+      "comment_ids": [],
+      "scenes": [
+        "copies"
+      ],
+      "files": [
+        "compositions/02-no-copies.html"
+      ],
+      "after": [
+        "skeleton"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "sb-signin",
+      "title": "Frame 3, Your sign-in stays put: it goes only to GitHub",
+      "comment_ids": [],
+      "scenes": [
+        "signin"
+      ],
+      "files": [
+        "compositions/03-sign-in.html"
+      ],
+      "after": [
+        "skeleton"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "sb-repos",
+      "title": "Frame 4, You pick the repositories",
+      "comment_ids": [],
+      "scenes": [
+        "repos"
+      ],
+      "files": [
+        "compositions/04-repos.html"
+      ],
+      "after": [
+        "skeleton"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "sb-browser",
+      "title": "Frame 5, Any browser: nothing to install",
+      "comment_ids": [],
+      "scenes": [
+        "browser"
+      ],
+      "files": [
+        "compositions/05-any-browser.html"
+      ],
+      "after": [
+        "skeleton"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "sb-outro",
+      "title": "Frame 6, Outro: review video where it lives",
+      "comment_ids": [],
+      "scenes": [
+        "outro"
+      ],
+      "files": [
+        "compositions/06-outro.html"
+      ],
+      "after": [
+        "skeleton"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    }
+  ],
+  "updated": "2026-12-04T01:31:08.709Z"
+}
