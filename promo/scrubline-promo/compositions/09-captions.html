@@ -1,0 +1,50 @@
+<template>
+  <!-- Feature captions: a quiet line at the bottom of the frame, one per feature. Remove the m-captions mount in
+       index.html for the version without captions. -->
+  <style>
+    #root { position: absolute; inset: 0; pointer-events: none; }
+    .fcap { position: absolute; left: 0; right: 0; bottom: 46px; text-align: center; opacity: 0;
+            font: 600 28px/1 var(--font-ui); letter-spacing: .22em; text-transform: uppercase;
+            color: rgba(236, 239, 238, .5); text-shadow: 0 1px 6px rgba(0, 0, 0, .9); }
+  </style>
+  <div id="root" data-composition-id="captions" data-width="1920" data-height="1080">
+    <div class="fcap" id="cap-0">Install the plugin</div>
+    <div class="fcap" id="cap-1">Just ask Claude</div>
+    <div class="fcap" id="cap-2">Watch Claude build live</div>
+    <div class="fcap" id="cap-3">Comment. Claude fixes it.</div>
+    <div class="fcap" id="cap-4">Restore any version</div>
+    <div class="fcap" id="cap-5">Free transform anything</div>
+    <div class="fcap" id="cap-6">Keyframe every move</div>
+    <div class="fcap" id="cap-7">Edit copy in place</div>
+    <div class="fcap" id="cap-8">Every asset, one click</div>
+    <div class="fcap" id="cap-9">Export from Claude</div>
+  </div>
+  <script>
+    (() => {
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#cap-0", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, ease: "power2.out" }, 0.35);
+      tl.to("#cap-0", { opacity: 0, duration: 0.2, ease: "power2.in" }, 2.1);
+      tl.fromTo("#cap-1", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, ease: "power2.out" }, 2.8);
+      tl.to("#cap-1", { opacity: 0, duration: 0.2, ease: "power2.in" }, 4.1);
+      tl.fromTo("#cap-2", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, ease: "power2.out" }, 4.85);
+      tl.to("#cap-2", { opacity: 0, duration: 0.2, ease: "power2.in" }, 8.1);
+      tl.fromTo("#cap-3", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, ease: "power2.out" }, 8.85);
+      tl.to("#cap-3", { opacity: 0, duration: 0.2, ease: "power2.in" }, 12.1);
+      tl.fromTo("#cap-4", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, ease: "power2.out" }, 12.85);
+      tl.to("#cap-4", { opacity: 0, duration: 0.2, ease: "power2.in" }, 15.1);
+      tl.fromTo("#cap-5", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, ease: "power2.out" }, 15.85);
+      tl.to("#cap-5", { opacity: 0, duration: 0.2, ease: "power2.in" }, 17.2);
+      tl.fromTo("#cap-6", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, ease: "power2.out" }, 17.6);
+      tl.to("#cap-6", { opacity: 0, duration: 0.2, ease: "power2.in" }, 20.0);
+      tl.fromTo("#cap-7", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, ease: "power2.out" }, 20.4);
+      tl.to("#cap-7", { opacity: 0, duration: 0.2, ease: "power2.in" }, 21.9);
+      tl.fromTo("#cap-8", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, ease: "power2.out" }, 22.3);
+      tl.to("#cap-8", { opacity: 0, duration: 0.2, ease: "power2.in" }, 23.6);
+      tl.fromTo("#cap-9", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, ease: "power2.out" }, 24.35);
+      tl.to("#cap-9", { opacity: 0, duration: 0.2, ease: "power2.in" }, 27.1);
+      tl.set({}, {}, 27.5);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["captions"] = tl;
+    })();
+  </script>
+</template>
