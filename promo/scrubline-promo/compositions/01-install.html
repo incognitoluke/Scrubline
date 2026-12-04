@@ -37,9 +37,9 @@
       tl.fromTo("#ins-glow", { scale: 0.8, opacity: 0.4 }, { scale: 1.2, opacity: 1, duration: 2.5, ease: "sine.inOut" }, 0);
       tl.fromTo("#ins-grid", { y: 0 }, { y: 60, duration: 2.5, ease: "none" }, 0);
       // the terminal swings in from depth and keeps turning slowly
-      tl.fromTo("#ins-tilt", { rotationY: -42, rotationX: 22, z: -900, scale: 1 }, { rotationY: -14, rotationX: 8, z: 0, scale: 1, duration: 0.6, ease: "expo.out" }, 0);
-      tl.to("#ins-tilt", { rotationY: 10, rotationX: 4, z: 120, duration: 1.6, ease: "sine.inOut" }, 0.6);
-      tl.fromTo("#ins-rig", { opacity: 0, filter: "blur(30px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.4, ease: "power3.out" }, 0);
+      tl.fromTo("#ins-tilt", { rotationY: -22, rotationX: 10 }, { rotationY: -14, rotationX: 8, duration: 0.6, ease: "power2.out" }, 0);
+      tl.to("#ins-tilt", { rotationY: 8, rotationX: 4, duration: 1.9, ease: "sine.inOut" }, 0.6);
+      tl.fromTo("#ins-rig", { opacity: 0 }, { opacity: 1, duration: 0.15, ease: "none" }, 0);
       tl.fromTo("#ins-badge", { opacity: 0, z: 0, rotationY: -90, scale: 0.4 }, { opacity: 1, z: 220, rotationY: 0, scale: 1, duration: 0.45, ease: "back.out(1.8)" }, 1.55);
       type("#ins-t1", 47, 0.3, 0.55);
       pop("#ins-o1", 0.9);
@@ -47,8 +47,6 @@
       type("#ins-t2", 35, 1.0, 0.4);
       pop("#ins-o2", 1.45);
       pop("#ins-o3", 1.6);
-      // whip toward the prompt
-      tl.to("#ins-rig", { opacity: 0, scale: 1.5, filter: "blur(26px)", duration: 0.28, ease: "power3.in" }, 2.22);
       tl.set({}, {}, 2.5);
       window.__timelines = window.__timelines || {};
       window.__timelines["install"] = tl;

@@ -43,9 +43,9 @@
       const pop = (id, at) => tl.fromTo(id, { opacity: 0, x: -30, filter: "blur(10px)" }, { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.16, ease: "power3.out" }, at);
       tl.fromTo("#pr-glow", { scale: 1, x: 0 }, { scale: 1.2, x: 120, duration: 2, ease: "sine.inOut" }, 0);
       tl.fromTo("#pr-grid", { y: 0 }, { y: 50, duration: 2, ease: "none" }, 0);
-      tl.fromTo("#pr-tilt", { rotationY: 34, rotationX: 16, z: -700 }, { rotationY: 12, rotationX: 6, z: 0, duration: 0.5, ease: "expo.out" }, 0);
-      tl.to("#pr-tilt", { rotationY: -6, rotationX: 4, z: 80, duration: 1.0, ease: "sine.inOut" }, 0.5);
-      tl.fromTo("#pr-rig", { opacity: 0, filter: "blur(24px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.3, ease: "power3.out" }, 0);
+      tl.fromTo("#pr-tilt", { rotationY: 20, rotationX: 8 }, { rotationY: 12, rotationX: 6, duration: 0.5, ease: "power2.out" }, 0);
+      tl.to("#pr-tilt", { rotationY: -6, rotationX: 4, duration: 1.5, ease: "sine.inOut" }, 0.5);
+      tl.fromTo("#pr-rig", { opacity: 0 }, { opacity: 1, duration: 0.12, ease: "none" }, 0);
       tl.fromTo("#pr-type", { width: "0ch" }, { width: "46ch", duration: 0.65, ease: "steps(46)" }, 0.15);
       // enter: the prompt moves up into the log
       tl.set("#pr-type", { width: "0ch" }, 0.88);
@@ -55,8 +55,6 @@
       pop("#pr-l3", 1.26);
       pop("#pr-l4", 1.36);
       tl.fromTo("#pr-link", { scale: 1, textShadow: "0 0 0 rgba(228,154,164,0)" }, { scale: 1.1, textShadow: "0 0 18px rgba(228,154,164,.9)", duration: 0.12, yoyo: true, repeat: 1, ease: "sine.inOut" }, 1.2);
-      // dive into the link: the studio opens from it
-      tl.to("#pr-rig", { scale: 3.2, x: 300, y: 120, opacity: 0, filter: "blur(30px)", transformOrigin: "40% 40%", duration: 0.45, ease: "power3.in" }, 1.55);
       tl.fromTo("#pr-flash", { opacity: 0 }, { opacity: 0.35, duration: 0.1, ease: "power2.in" }, 1.9);
       tl.set({}, {}, 2.0);
       window.__timelines = window.__timelines || {};
