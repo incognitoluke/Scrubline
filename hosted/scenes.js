@@ -201,6 +201,8 @@
     if (p === "session") return { project: H.hello.project || ".", repo: `${H.hello.owner}/${H.hello.name}`, base: H.hello.defaultBranch, git: true, hosted: true };
     if (p === "assets") return assets();
     if (p === "work") { const r = await fetch(fileAt(".scrubline/work.json"), { cache: "no-store" }).catch(() => null); return r && r.ok ? r.json().catch(() => null) : null; }
+    if (p === "storyboard") { if (!H.paths.has(inProject(".scrubline/storyboard.json")) && H.current === H.loaded) return null;
+      const r = await fetch(fileAt(".scrubline/storyboard.json"), { cache: "no-store" }).catch(() => null); return r && r.ok ? r.json().catch(() => null) : null; }
     if (p === "git") return gitState();
     if (p === "overrides" && m === "GET") return rpc("read", { kind: "overrides" });
     if (p === "overrides" && m === "PUT") return rpc("overrides.put", { value: v });

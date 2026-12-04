@@ -11,7 +11,7 @@ import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as G from "./git.mjs";
-import { markerOf, nextN, numbered, STATUSES, cleanInserts, cleanRequest } from "./merge-core.js";
+import { markerOf, nextN, numbered, STATUSES, cleanInserts, cleanRequest, isStoryboardTarget } from "./merge-core.js";
 import { createExports } from "./exports.mjs";
 import { parseRoot, sceneSrc, tagsOf } from "./compositions.js";
 import { createUndo } from "./undo.mjs";
@@ -84,6 +84,7 @@ export async function createStudio({ project, repo = null, base = null, host = "
   const OVERRIDES = path.join(PROJECT, "overrides.json");            // applied live by the studio and at build time by the generators
   const COMMENTS = path.join(PROJECT, ".scrubline", "comments.json");
   const WORK = path.join(PROJECT, ".scrubline", "work.json");
+  const STORYBOARD = path.join(PROJECT, ".scrubline", "storyboard.json");   // Claude's storyboard (scrubline_storyboard): frames, captions, still images
   const session = { repo, base, started: new Date().toISOString(), versionsOff: repo ? null : versionsOff || "no-git" };
   let undoChain = Promise.resolve();
   const undo = createUndo({ project: PROJECT, repo, gitLock: gitLock || ((fn) => { const p = undoChain.then(fn, fn); undoChain = p.catch(() => {}); return p; }) });
@@ -236,11 +237,12 @@ export async function createStudio({ project, repo = null, base = null, host = "
         writeJSON(OVERRIDES, o); return send(res, 200, { ok: true }); }
       if (p === "/api/comments" && req.method === "GET") return send(res, 200, readJSON(COMMENTS, []));
       if (p === "/api/work" && req.method === "GET") return send(res, 200, readJSON(WORK, null));   // Claude's work units (written by the MCP server)
+      if (p === "/api/storyboard" && req.method === "GET") return send(res, 200, readJSON(STORYBOARD, null));   // the storyboard (written by the MCP server)
       if (p === "/api/comments" && req.method === "POST") {
         const v = await body(req); const list = readJSON(COMMENTS, []);
         if (v.kind === "marker") { const mk = { id: crypto.randomUUID().slice(0, 8), ...markerOf(v), author: v.author || "you", created: new Date().toISOString() };   // a marker on the ruler
           fs.mkdirSync(path.dirname(COMMENTS), { recursive: true }); list.push(mk); writeJSON(COMMENTS, numbered(list)); return send(res, 200, mk); }
-        const audioT = typeof v.target === "string" && v.target.startsWith("audio:");      // a comment on a sound has no point in the frame
+        const audioT = typeof v.target === "string" && (v.target.startsWith("audio:") || isStoryboardTarget(v.target));   // a comment on a sound or a storyboard frame has no point in the frame
         const request = v.request == null ? null : cleanRequest(v.request);   // a typed request to Claude (new scene, captions, …)
         if (v.request != null && !request) return send(res, 400, { error: "Bad request: type must be one of the request types, with short fields." });
         const under = Array.isArray(v.under) ? v.under.filter((x) => typeof x === "string" && x && x !== v.target).slice(0, 5).map((x) => x.slice(0, 120)) : [];

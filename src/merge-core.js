@@ -203,7 +203,9 @@ export function cleanInserts(b) {
   return out;
 }
 /** Typed requests to Claude: a comment's optional `request` ({ type, ...fields }). */
-export const REQUEST_TYPES = ["new-scene", "edit-scene", "text-animation", "make-editable", "captions", "voice-over", "remove-background", "make-permanent", "variant"];
+export const REQUEST_TYPES = ["new-scene", "edit-scene", "text-animation", "make-editable", "captions", "voice-over", "remove-background", "make-permanent", "variant", "storyboard", "storyboard-approve"];
+/** A storyboard comment's target: "storyboard:<frame id>", or "storyboard:*" for the whole board (no point in the frame, no scene). */
+export const isStoryboardTarget = (t) => typeof t === "string" && /^storyboard:(\*|[\w-]{1,64})$/.test(t);
 /** A request, checked: a clean copy, or null. Fields are short strings, finite numbers, booleans or short lists of strings. */
 export function cleanRequest(r) {
   if (!r || typeof r !== "object" || Array.isArray(r) || !REQUEST_TYPES.includes(r.type)) return null;
@@ -221,4 +223,4 @@ export function cleanRequest(r) {
 }
 
 if (typeof window !== "undefined") window.ScrublineMerge = Object.freeze({ mergeOverrides, diffOverrides, mergeComments, numbered, nextN, markerOf, getEdit, setEdit, BUCKETS, FORMAT_BUCKETS, STATUSES,
-  INSERT_KINDS, INSERT_KEY, INSERT_STYLE, REQUEST_TYPES, safeSrc, cleanInsert, cleanInserts, cleanRequest });
+  INSERT_KINDS, INSERT_KEY, INSERT_STYLE, REQUEST_TYPES, isStoryboardTarget, safeSrc, cleanInsert, cleanInserts, cleanRequest });

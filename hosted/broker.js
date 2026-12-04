@@ -631,7 +631,7 @@
       if (v.kind === "marker") { const mk = { id: rid(), ...M().markerOf({ t: num(v.t, "time", 0, 1e5), format: str(v.format, 60, "format"), label: v.label == null ? "" : str(v.label, 80, "label", { empty: true }), color: v.color }), author: G.login || "you", created: new Date().toISOString() };
         return writeData("comments", (list) => ({ value: [...list, mk], result: mk }), `Scrubline: marker at ${mk.t.toFixed(2)}s`); }   // a marker on the ruler (no number, never a review comment)
       const target = v.target == null ? null : str(v.target, 200, "target");
-      const sound = !!target && target.startsWith("audio:");               // a comment on a sound has no point in the frame
+      const sound = !!target && (target.startsWith("audio:") || M().isStoryboardTarget(target));   // a comment on a sound or a storyboard frame has no point in the frame
       const c = { id: rid(), t: num(v.t, "time", 0, 1e5), format: str(v.format, 60, "format"), scene: v.scene == null ? null : str(v.scene, 120, "scene"),
                   x: sound && v.x == null ? null : num(v.x, "x"), y: sound && v.y == null ? null : num(v.y, "y"), target, text: str(v.text, 4000, "comment"),
                   author: G.login || "you", status: "open", created: new Date().toISOString(), replies: [] };

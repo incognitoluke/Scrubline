@@ -194,6 +194,7 @@ const METHOD = [
   "4. Units that share a file run one after another (in the plan: after).",
   "5. Each unit: scrubline_unit_start, edit its files, run `npx hyperframes lint` in the project, check with scrubline_frame, then scrubline_unit_done with a reply on its comment. That commits only this unit's files and, in github mode, pushes at once. If it can't be done, scrubline_unit_failed: the others carry on.",
   "6. Never hold finished work for a final checkpoint: commit each unit the moment it's done. scrubline_checkpoint is for leftovers only.",
+  "A new video from scratch (or a rebuild from a new brief): storyboard it first, so the person sees the whole plan within a couple of minutes, before any animation or rendering. If there's no project yet, make the folder with a minimal index.html (one root element with id=\"main\", data-composition-id=\"main\", data-width=\"1920\" data-height=\"1080\" data-duration set to the storyboard's total, and no scenes), then scrubline_open and give the link. Then scrubline_storyboard with frames: one per beat or scene, each a short title, a one or two sentence caption, a length, and a light still SVG you write directly (flat shapes and the real copy and colours; no animation, no rendering, no Playwright). Write all the frames in one call, quickly; don't polish them. Then stop and wait: the person comments on frames and approves in the studio's Storyboard tab (or tells you in the chat). Revise with scrubline_storyboard (the whole frames list again, same ids, replies to each comment) until it's approved; then scrubline_storyboard approve: true, and build the video in the Studio as below, one scene per approved frame (its id, length and title).",
   "Building a new video: first commit a quick skeleton (every scene mounted in index.html with placeholder titles and timings) as its own unit, so the timeline shows the whole structure at once; then fill it scene by scene, one unit and one commit each.",
   "Reviewers' hand edits (scrubline_overrides: text, styles, timing, and per format the layout and timeline: moved, resized, rotated and hidden items, text boxes, on-screen times, scene lengths and deleted scenes) are theirs: read them before you change an element, and never undo one unless a comment asks. To make one permanent, move it into the scene HTML and delete the override (scrubline_set_override with no value) in the same commit. An offset adds to the scene's own motion; keyframes replace it.",
   "Typed requests: a comment may carry request {type, …fields} (scrubline_comments). Plan it as one unit like any comment, with these files and steps: new-scene (after, length, purpose): a skeleton unit owning index.html and the new compositions/<id>.html (mounted after the `after` scene, the later scenes shifted), then fill it; edit-scene (scene): that scene's file; text-animation (layer, preset): split the text into word or letter spans with stable ids in its scene file and animate them; make-editable (layer, reason): rewrite that animation in the scene file as GSAP properties on the element (or register the 3D objects); captions (lane, style): transcribe the sound (Hyperframes media tools) and add a captions overlay scene; voice-over (text, voice, at): generate the speech and add a sound to the scene or the root; remove-background (layer): process the asset into a new file and point the element at it; make-permanent (layers, or none: all edits): move those overrides (inserts included) into the scene HTML and delete them in the same commit; variant (format): a new format folder.",
@@ -671,9 +672,11 @@ server.tool("scrubline_comments", {
   // is still "fixed" (an older studio, or a reply written into the file) is counted as open too, so it's never missed.
   // Markers on the ruler (kind "marker", in the same file) are the reviewer's own navigation, never review comments.
   const followUp = (c) => c.status === "fixed" && !/claude|codex/i.test((c.replies || []).at(-1)?.author || "claude");
-  const list = (await call("comments")).filter((c) => c.kind !== "marker").filter((c) => status === "all" || (status === "open" ? c.status === "open" || followUp(c) : c.status === status && !(status === "fixed" && followUp(c))))
+  const all = await call("comments"), sbOpen = all.filter((c) => isSB(c) && c.status === "open").length;
+  const list = all.filter((c) => c.kind !== "marker" && !isSB(c)).filter((c) => status === "all" || (status === "open" ? c.status === "open" || followUp(c) : c.status === status && !(status === "fixed" && followUp(c))))
     .sort((a, b) => a.t - b.t);
-  if (!list.length) return text(status === "open" ? "No open comments." : "No comments.");
+  const sbNote = sbOpen ? ` (${sbOpen} open storyboard comment${sbOpen === 1 ? "" : "s"}: read ${sbOpen === 1 ? "it" : "them"} with scrubline_storyboard.)` : "";
+  if (!list.length) return text((status === "open" ? "No open comments." : "No comments.") + sbNote);
   const toClaim = claim ? list.filter((c) => c.status === "open" && !c.claim) : [];
   if (toClaim.length) {
     for (const c of toClaim) await call("comments/" + c.id, { method: "PATCH", body: JSON.stringify({ claim: { by: "claude" } }) });
@@ -754,6 +757,127 @@ async function keysFollow(o, key, before) {
   }
   return moved;
 }
+// ---- storyboard: a fast, still, thumbnail-by-thumbnail plan of a new video, approved before any animation is built.
+// <project>/.scrubline/storyboard.json holds the frames (title, caption, length, still image); the images are SVGs Claude
+// writes (.scrubline/storyboard/<frame>.svg) or project images. The person comments on frames and approves in the
+// studio's Storyboard tab; both are comments (target "storyboard:<frame>" / "storyboard:*", request storyboard or
+// storyboard-approve) in .scrubline/comments.json, so the hosted studio writes nothing new.
+const SB_FILE = (s) => path.join(s.project, ".scrubline", "storyboard.json");
+const SB_DIR = ".scrubline/storyboard";
+const SB_FRAME = /^[A-Za-z0-9][\w-]{0,63}$/;
+const readSB = (s) => { try { const b = JSON.parse(fs.readFileSync(SB_FILE(s), "utf8")); return b && Array.isArray(b.frames) ? b : null; } catch { return null; } };
+const isSB = (c) => typeof c?.target === "string" && c.target.startsWith("storyboard:");
+/** An SVG Claude wrote for a frame, checked: a still picture, nothing that runs or reaches out. */
+function cleanSvg(svg, id) {
+  const v = String(svg || "").trim();
+  if (!/^(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(v) || !/<\/svg>\s*$/i.test(v)) throw new Error(`Frame ${id}: svg must be one <svg>…</svg> document.`);
+  if (v.length > 300000) throw new Error(`Frame ${id}: svg is too big (keep a storyboard frame light: shapes and text, under 300 KB).`);
+  if (/<script|<foreignObject|\son[a-z]+\s*=|javascript:|<iframe|<embed|<object/i.test(v)) throw new Error(`Frame ${id}: svg must be a still picture: no scripts, event handlers, foreignObject or embeds.`);
+  if (/(href|src)\s*=\s*["']\s*(https?:)?\/\//i.test(v)) throw new Error(`Frame ${id}: svg must not load anything from the network (inline it, or use a project image as the frame's image).`);
+  return /xmlns=/.test(v) ? v : v.replace(/<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+}
+function sbFeedback(list, b) {
+  const title = (id) => (b?.frames || []).find((f) => f.id === id)?.title || id;
+  const sb = list.filter((c) => c.kind !== "marker" && isSB(c));
+  const approval = sb.filter((c) => c.request?.type === "storyboard-approve").sort((a, x) => String(x.created).localeCompare(String(a.created)))[0] || null;
+  const fb = sb.filter((c) => c.request?.type !== "storyboard-approve" && (c.status === "open" || (c.status === "fixed" && !/claude|codex/i.test((c.replies || []).at(-1)?.author || "claude"))));
+  return { approval, feedback: fb.sort((a, x) => String(a.created).localeCompare(String(x.created))).map((c) => { const fid = c.target.slice(11);
+    return { id: c.id, n: c.n, frame: fid === "*" ? "the whole storyboard" : `${fid} (${title(fid)})`, comment: c.text, author: c.author, ...(c.replies?.length ? { replies: c.replies } : {}) }; }) };
+}
+
+server.tool("scrubline_storyboard", {
+  title: "Storyboard a new video",
+  description: "Storyboard a new video before building it: a fast, still, thumbnail-by-thumbnail plan the person reviews in the studio's Storyboard tab within a couple of minutes of asking, before any time goes into animation or rendering. " +
+    "Use it when a video is made from scratch (or rebuilt from a new brief). Each frame is one beat or scene: a short title, a one or two sentence caption (what we see and hear), a length in seconds, and a still image: " +
+    "an inline `svg` you write (a quick flat sketch of the layout, the real copy and colours, no animation; 1920×1080 or the project's format) or `image`, a picture already in the project. " +
+    "With `frames`: writes the storyboard (a new version; the previous frames are replaced), commits it (pushed at once in github mode) and the studio shows it live. `replies` answers the person's storyboard comments in the same commit (they become \"Fixed · check it\"). " +
+    "Without `frames`: reads the storyboard, whether it's approved, and the person's open feedback (one comment per frame, or on the whole board). " +
+    "When the person approves (the studio's Approve button, or they say so in the chat: then pass approve: true), build the video in the Studio from the approved frames: a skeleton unit (one scene per frame, the frames' lengths and titles) then one unit per scene (scrubline_plan). Storyboard comments never appear in scrubline_comments.",
+  properties: {
+    title: { type: "string", description: "The video's working title" },
+    frames: { type: "array", description: "The whole storyboard, in order (replaces the previous version)", items: { type: "object", properties: {
+      id: { type: "string", description: "Stable id (letters, digits, - and _), kept across versions so comments stay on their frame; becomes the scene id when the video is built" },
+      title: { type: "string", description: "A few words: the beat (e.g. \"Hook: the problem\")" },
+      caption: { type: "string", description: "One or two sentences: what we see, and the line we hear or read" },
+      duration: { type: "number", description: "Seconds on screen" },
+      svg: { type: "string", description: "The frame's still image: one <svg> document (shapes, text, gradients; no scripts, no network). Keep it light: a storyboard sketch, not final art" },
+      image: { type: "string", description: "Instead of svg: a picture already in the project (project-relative path, e.g. assets/hero.jpg)" },
+      notes: { type: "string", description: "Optional: motion or sound notes for the build (shown smaller under the caption)" } }, required: ["id", "title", "caption", "duration"] } },
+    replies: { type: "array", description: "Replies to storyboard comments, saved with this version", items: { type: "object", properties: { id: { type: "string" }, reply: { type: "string" } }, required: ["id", "reply"] } },
+    approve: { type: "boolean", description: "Mark the current version approved (only when the person approved it in the chat, or to acknowledge their Approve in the studio before you start building)" },
+  },
+}, async ({ title, frames, replies, approve }) => {
+  const s = needRepo(); await syncIn(true);
+  const prev = readSB(s);
+  if (!frames) {
+    if (approve) {
+      if (!prev) throw new Error("There is no storyboard to approve yet: write one first (scrubline_storyboard with frames).");
+      const r = await gitLock(async () => {
+        const b = readSB(s); b.status = "approved"; b.approved = { at: new Date().toISOString(), version: b.version };
+        fs.writeFileSync(SB_FILE(s), JSON.stringify(b, null, 2) + "\n");
+        const { approval } = sbFeedback(await call("comments"), b);
+        if (approval && approval.status !== "resolved") await call("comments/" + approval.id, { method: "PATCH", body: JSON.stringify({ reply: "Approved: building the video in the Studio now, scene by scene.", author: "claude", status: "resolved" }) }).catch(() => null);
+        return commitIf(s, [inRepo(".scrubline", "storyboard.json"), COMMENTS_FILE()], `Scrubline: storyboard v${b.version} approved`);
+      });
+      const pushed = await requestPush();
+      return text({ approved: true, version: readSB(s).version, commit: r ? `${r.short} ${r.subject}` : null, pushed: pushed ? `origin/${pushed}` : false,
+        next: "Build the video from the approved frames: scrubline_plan with a skeleton unit (index.html with one scene per frame, the frames' ids, lengths and titles) and then one unit per scene, in parallel where they own different files. Tell the user to switch to the Studio tab to watch it come together." });
+    }
+    if (!prev) return text({ storyboard: null, next: "No storyboard yet. For a new video, write one with scrubline_storyboard (frames) before building anything." });
+    const { approval, feedback } = sbFeedback(await call("comments"), prev);
+    const approved = prev.status === "approved" || !!(approval && approval.request?.version === prev.version);
+    return text({ title: prev.title, version: prev.version, approved, ...(approval ? { approval: { by: approval.author, at: approval.created, version: approval.request?.version ?? null, ...(approval.text ? { note: approval.text } : {}) } } : {}),
+      frames: prev.frames.map(({ id, title, caption, duration, image, notes }) => ({ id, title, caption, duration, image, ...(notes ? { notes } : {}) })),
+      total_seconds: +prev.frames.reduce((a, f) => a + (+f.duration || 0), 0).toFixed(2),
+      feedback, next: approved ? (prev.status === "approved" ? "Approved: build (or keep building) the video in the Studio." : "The person approved this version in the studio: call scrubline_storyboard with approve: true, then build the video (a skeleton unit, then one unit per scene).")
+        : feedback.length ? "Revise the storyboard for this feedback: call scrubline_storyboard with the whole updated frames list (keep the ids) and replies to each comment." : "Waiting for the person's comments or approval in the Storyboard tab." });
+  }
+  // a new version
+  if (!Array.isArray(frames) || !frames.length) throw new Error("frames must list at least one frame.");
+  if (frames.length > 60) throw new Error("A storyboard has at most 60 frames.");
+  const ids = new Set();
+  const clean = frames.map((f, i) => {
+    const id = String(f?.id || "").trim();
+    if (!SB_FRAME.test(id)) throw new Error(`Frame ${i + 1}: id must be letters, digits, - or _ (got "${id}").`);
+    if (ids.has(id)) throw new Error(`Frame id ${id} is used twice.`); ids.add(id);
+    const dur = +f.duration; if (!Number.isFinite(dur) || dur <= 0 || dur > 600) throw new Error(`Frame ${id}: duration must be seconds (0–600).`);
+    if (!f.svg && !f.image) throw new Error(`Frame ${id}: give it a still image (svg, or image: a picture in the project).`);
+    let image = null;
+    if (f.image && !f.svg) {
+      image = projectFile(s, f.image);
+      if (!/\.(svg|png|jpe?g|webp|gif|avif)$/i.test(image) || !fs.existsSync(path.join(s.project, image))) throw new Error(`Frame ${id}: image ${f.image} isn't a picture in the project.`);
+    }
+    return { id, title: String(f.title || "").trim().slice(0, 120), caption: String(f.caption || "").trim().slice(0, 600), duration: +dur.toFixed(3),
+      ...(f.notes ? { notes: String(f.notes).trim().slice(0, 600) } : {}), svg: f.svg ? cleanSvg(f.svg, id) : null, image };
+  });
+  let fmt = null;
+  try { const p = await call("project"); const f0 = p.formats[0]; fmt = { id: f0.id, width: f0.width, height: f0.height }; } catch {}
+  const r = await gitLock(async () => {
+    const dir = path.join(s.project, SB_DIR); fs.mkdirSync(dir, { recursive: true });
+    const version = (readSB(s)?.version || 0) + 1, keep = new Set();
+    for (const f of clean) if (f.svg) { const name = `${f.id}.svg`; fs.writeFileSync(path.join(dir, name), f.svg + "\n"); f.image = `${SB_DIR}/${name}`; keep.add(name); }
+    for (const n of fs.readdirSync(dir)) if (n.endsWith(".svg") && !keep.has(n)) fs.rmSync(path.join(dir, n));   // frames that left the board
+    const b = { version, title: String(title || prev?.title || path.basename(s.project)).slice(0, 160), status: "draft", ...(fmt ? { format: fmt } : {}),
+      updated: new Date().toISOString(), frames: clean.map(({ svg, ...f }) => f) };
+    fs.writeFileSync(SB_FILE(s), JSON.stringify(b, null, 2) + "\n");
+    const answered = [];
+    for (const x of replies || []) {
+      const c = await call("comments/" + x.id, { method: "PATCH", body: JSON.stringify({ reply: String(x.reply || "").slice(0, 4000), author: "claude", status: "fixed" }) }).catch(() => null);
+      if (c) answered.push(x.id);
+    }
+    const c = await commitIf(s, [inRepo(".scrubline", "storyboard.json"), inRepo(SB_DIR), ...(answered.length ? [COMMENTS_FILE()] : [])].filter(Boolean),
+      `Scrubline: storyboard v${version} (${clean.length} frame${clean.length === 1 ? "" : "s"})${answered.length ? ` (answers comment${answered.length === 1 ? "" : "s"} ${answered.join(", ")})` : ""}`);
+    return { version, answered, commit: c };
+  });
+  const pushed = await requestPush();
+  if (!GH() && s.repo) { const g = await s.studio.git(); s.studio.notify({ type: "git", git: { ...g, project: s.scope || "." } }); }
+  return text({ version: r.version, frames: clean.length, total_seconds: +clean.reduce((a, f) => a + f.duration, 0).toFixed(2),
+    commit: r.commit ? `${r.commit.short} ${r.commit.subject}` : s.repo ? "nothing changed" : "saved (no git repository: not committed)", pushed: pushed ? `origin/${pushed}` : false,
+    ...(r.answered.length ? { replied_to: r.answered } : {}),
+    tell_the_user: `The storyboard (v${r.version}, ${clean.length} frames) is up in the studio's Storyboard tab: ${s.url}\nComment on any frame there, or press Approve storyboard, and tell me when you're done.`,
+    next: "Stop here and wait for the person: don't build the video until the storyboard is approved. When they say they commented or approved, call scrubline_storyboard (no frames) to read their feedback." });
+});
+
 server.tool("scrubline_overrides", {
   title: "Studio edits",
   description: "The hand edits reviewers made in the studio (overrides.json): text, styles, brand tokens, timing and length, audio, and, per format (the format id first), layout moves/resizes/rotations (transform), text boxes (box), hidden items (hidden), on-screen time (trim), scene lengths (scenes), keyframes (Effect Controls: per property, [{t, v, ease}] in scene seconds) and inserts (layers added in the studio: '<scene>:ins-<n>' → {kind image|video|text|shape, src (a project file), text, style, at, dur (scene seconds), box {x, y, w, h} video px, z top|bottom|{above: id}}, put into the scene before its scripts run), plus clips: each edited layer's edits read together (start, speed, and per format in/out, offsets, keyed, removed). An offset adds to the scene's own motion; keyframes replace it. They show live in the studio, and tools/overrides.py (bake, generators) applies them to renders. Read them before you change an element: never undo a reviewer's hand edit unless a comment asks. To make one permanent, move it into the scene HTML and delete the override in the same commit.",

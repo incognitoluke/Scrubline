@@ -55,6 +55,8 @@
   <!-- Centre: the picture -->
   <main class="sl-studio__view" id="scrubline-view" aria-label="Picture">
     <div class="sl-viewbar">
+      <!-- Storyboard | Studio: shown once Claude has made a storyboard (.scrubline/storyboard.json) -->
+      <nav class="sl-seg scrubline-modeseg" data-mode-seg aria-label="Storyboard or studio" hidden></nav>
       <nav class="sl-seg" id="scrubline-formats" aria-label="Format"></nav>
       <div class="scrubline-viewacts">
         <button class="sl-btn sl-btn--sm" id="scrubline-text-tool" type="button" aria-pressed="false" title="Add text: click in the picture, then type (T)"><span class="sl-i sm i-font" aria-hidden="true"></span>Text <span class="sl-kbd">T</span></button>
@@ -85,6 +87,9 @@
 
   <div class="scrubline-split scrubline-split--deck" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Resize timeline" aria-controls="scrubline-pane-deck" data-panel="deck"></div>
   <!-- Bottom: transport + timeline -->
+  <!-- Storyboard: Claude's still, thumbnail-by-thumbnail plan of a new video, reviewed and approved before it's built -->
+  <section class="scrubline-sb" id="scrubline-sb" aria-label="Storyboard" hidden></section>
+
   <section class="sl-studio__deck" id="scrubline-pane-deck" aria-label="Timeline">
     <div class="sl-transport">
       <button class="sl-btn sl-btn--quiet sl-btn--icon" id="scrubline-prev" type="button" aria-label="Back one beat (Shift+Left)" title="Back one beat (Shift+←)"><span class="sl-i i-beat-back" aria-hidden="true"></span></button>
