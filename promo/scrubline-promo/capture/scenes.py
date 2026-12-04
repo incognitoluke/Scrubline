@@ -5,6 +5,7 @@ import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "compositions")
 BX, BY, BAR = 160, 68, 44          # browser window position in the 1920×1080 scene, and its tab bar height
+XF = 0.4                           # crossfade between clips inside one scene
 URL = "scrubline.video/?repo=you/lumen&amp;branch=scrubline/lumen-launch"
 
 # panel rectangles in the studio (x, y, w, h)
@@ -42,7 +43,9 @@ def scene(cid, segs, pops, shots, dur, enter="dive", tail=None):
     p = cid[:3]
     vids, popd = [], []
     for i, (clip, st, d) in enumerate(segs):
-        vids.append(f'<video id="{p}-v{i}" class="shot" muted playsinline src="assets/video/studio-{clip}.mp4" data-start="{st}" data-duration="{d}" data-track-index="{i + 1}"></video>')
+        # every clip but the last carries XF s more, so the next one can crossfade in over it
+        dd = round(d + XF, 3) if i < len(segs) - 1 else d
+        vids.append(f'<video id="{p}-v{i}" class="shot" muted playsinline src="assets/video/studio-{clip}.mp4" data-start="{st}" data-duration="{dd}" data-track-index="{i + 1}"></video>')
     for j, (key, si, a, b, z) in enumerate(pops):
         x, y, w, h = P[key]
         clip, st, d = segs[si]
@@ -57,7 +60,11 @@ def scene(cid, segs, pops, shots, dur, enter="dive", tail=None):
     # a clean cut in: the camera starts on the wide shot; only the tilt settles, there is no zoom
     js.append(f'tl.fromTo("#{p}-cam", {{ ...cam({px}, {py}, {z}) }}, {{ ...cam({px}, {py}, {z}), duration: 0.01, ease: "none" }}, 0);')
     js.append(f'tl.fromTo("#{p}-tilt", {{ rotationX: {rx}, rotationY: {ry + 6} }}, {{ rotationX: {rx}, rotationY: {ry}, duration: {min(0.6, shots[1][0]) if len(shots) > 1 else 0.6}, ease: "power2.out" }}, 0);')
-    js.append(f'tl.fromTo("#{p}-rig", {{ opacity: 0 }}, {{ opacity: 1, duration: 0.12, ease: "none" }}, 0);')
+    # a soft dissolve in and out of each scene through the background, with a little blur
+    js.append(f'tl.fromTo("#{p}-rig", {{ opacity: 0, filter: "blur(10px)" }}, {{ opacity: 1, filter: "blur(0px)", duration: 0.3, ease: "power2.out" }}, 0);')
+    js.append(f'tl.to("#{p}-rig", {{ opacity: 0, filter: "blur(10px)", duration: 0.25, ease: "power2.in" }}, {dur - 0.25});')
+    for i, (clip, st, d) in enumerate(segs[1:], 1):
+        js.append(f'tl.fromTo("#{p}-v{i}", {{ opacity: 0 }}, {{ opacity: 1, duration: {XF}, ease: "sine.inOut" }}, {st});')
     js.append("S.slice(1).forEach(([t, d, px, py, z, rx, ry, e]) => {")
     js.append(f'  tl.to("#{p}-cam", {{ ...cam(px, py, z), duration: d, ease: e }}, t);')
     js.append(f'  tl.to("#{p}-tilt", {{ rotationX: rx, rotationY: ry, duration: d, ease: e }}, t);')

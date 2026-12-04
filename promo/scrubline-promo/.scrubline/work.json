@@ -443,10 +443,10 @@
         "compositions/07-export.html"
       ],
       "after": [],
-      "state": "working",
+      "state": "done",
       "owner": "claude",
       "started": "2026-12-04T00:27:24.862Z",
-      "finished": null
+      "finished": "2026-12-04T00:27:30.684Z"
     },
     {
       "id": "r4-captions",
@@ -464,5 +464,5 @@
       "finished": null
     }
   ],
-  "updated": "2026-12-04T00:27:26.958Z"
+  "updated": "2026-12-04T00:27:30.684Z"
 }

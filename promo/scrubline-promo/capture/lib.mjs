@@ -117,8 +117,8 @@ export function encode({ frames, marks }, outDir, clips, { width = 2400 } = {}) 
   const at = (n) => { const m = marks.find((x) => x.name === n); if (!m) throw new Error("no mark " + n); return m.t - t0; };
   fs.mkdirSync(outDir, { recursive: true });
   for (const c of clips) {
-    const a = at(c.from), b = at(c.to), len = b - a, speed = c.duration ? len / c.duration : 1;
-    execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-ss", a.toFixed(3), "-t", len.toFixed(3), "-i", master, "-vf", `setpts=PTS/${speed.toFixed(5)},fps=30,format=yuv420p`, "-an",
+    const a = at(c.from), b = at(c.to), len = b - a, speed = c.duration ? len / c.duration : 1, cut = len + (c.tail || 0) * speed;
+    execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-ss", a.toFixed(3), "-t", cut.toFixed(3), "-i", master, "-vf", `setpts=PTS/${speed.toFixed(5)},fps=30,format=yuv420p`, "-an",
       "-c:v", "libx264", "-crf", String(c.crf || 22), "-preset", "slow", "-profile:v", "high", "-movflags", "+faststart", path.join(outDir, c.name + ".mp4")]);
     console.log(`clip ${c.name}: ${len.toFixed(2)} s recorded → ${(c.duration || len).toFixed(2)} s (×${speed.toFixed(2)})`);
   }

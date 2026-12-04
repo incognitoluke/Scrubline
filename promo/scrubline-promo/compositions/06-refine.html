@@ -28,9 +28,9 @@
           <div class="floor" id="ref-floor"></div>
           <div class="bw" id="ref-bw">
             <div class="bar"><i class="dot r"></i><i class="dot y"></i><i class="dot g"></i><span class="url"><b>●</b>scrubline.video/?repo=you/lumen&amp;branch=scrubline/lumen-launch</span></div>
-            <video id="ref-v0" class="shot" muted playsinline src="assets/video/studio-transform.mp4" data-start="0" data-duration="2.0" data-track-index="1"></video>
-            <video id="ref-v1" class="shot" muted playsinline src="assets/video/studio-keys.mp4" data-start="2.0" data-duration="2.8" data-track-index="2"></video>
-            <video id="ref-v2" class="shot" muted playsinline src="assets/video/studio-copy.mp4" data-start="4.8" data-duration="1.9" data-track-index="3"></video>
+            <video id="ref-v0" class="shot" muted playsinline src="assets/video/studio-transform.mp4" data-start="0" data-duration="2.4" data-track-index="1"></video>
+            <video id="ref-v1" class="shot" muted playsinline src="assets/video/studio-keys.mp4" data-start="2.0" data-duration="3.2" data-track-index="2"></video>
+            <video id="ref-v2" class="shot" muted playsinline src="assets/video/studio-copy.mp4" data-start="4.8" data-duration="2.3" data-track-index="3"></video>
             <video id="ref-v3" class="shot" muted playsinline src="assets/video/studio-assets.mp4" data-start="6.7" data-duration="1.8" data-track-index="4"></video>
           </div>
           <div class="shade" id="ref-shade"></div>
@@ -54,7 +54,11 @@
       tl.fromTo("#ref-floor", { backgroundPositionY: "0px" }, { backgroundPositionY: "240px", duration: 8.5, ease: "none" }, 0);
       tl.fromTo("#ref-cam", { ...cam(800, 450, 0.92) }, { ...cam(800, 450, 0.92), duration: 0.01, ease: "none" }, 0);
       tl.fromTo("#ref-tilt", { rotationX: 8, rotationY: -4 }, { rotationX: 8, rotationY: -10, duration: 0.25, ease: "power2.out" }, 0);
-      tl.fromTo("#ref-rig", { opacity: 0 }, { opacity: 1, duration: 0.12, ease: "none" }, 0);
+      tl.fromTo("#ref-rig", { opacity: 0, filter: "blur(10px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.3, ease: "power2.out" }, 0);
+      tl.to("#ref-rig", { opacity: 0, filter: "blur(10px)", duration: 0.25, ease: "power2.in" }, 8.25);
+      tl.fromTo("#ref-v1", { opacity: 0 }, { opacity: 1, duration: 0.4, ease: "sine.inOut" }, 2.0);
+      tl.fromTo("#ref-v2", { opacity: 0 }, { opacity: 1, duration: 0.4, ease: "sine.inOut" }, 4.8);
+      tl.fromTo("#ref-v3", { opacity: 0 }, { opacity: 1, duration: 0.4, ease: "sine.inOut" }, 6.7);
       S.slice(1).forEach(([t, d, px, py, z, rx, ry, e]) => {
         tl.to("#ref-cam", { ...cam(px, py, z), duration: d, ease: e }, t);
         tl.to("#ref-tilt", { rotationX: rx, rotationY: ry, duration: d, ease: e }, t);
