@@ -126,7 +126,7 @@
 
   <section id="how" class="mm-wrap mm-fig">
     <div class="mm-fig__head"><h2>The studio, after Claude’s reply.</h2></div>
-    <div class="mm-fig__frame"><img src="/art/studio-replied.jpg" width="1440" height="900" loading="lazy" alt="The Scrubline studio on the sample film: a numbered note pinned to the frame, the layered timeline below, and the note with Claude’s reply on the right."></div>
+    <div class="mm-fig__frame"><video class="mm-fig__video" src="/art/studio-promo.mp4" poster="/art/studio-promo.jpg" width="1920" height="1080" muted loop playsinline preload="metadata" disablepictureinpicture aria-label="The Scrubline studio at work: notes pinned to the frame, the layered timeline, and Claude’s replies alongside."></video></div>
     <div class="mm-install">
       <div class="mm-install__head"><span id="mm-install-h" class="mm-smallcaps mm-c-burgundy">Install in</span>
         <div class="mm-agents" role="tablist" aria-labelledby="mm-install-h">${AGENTS.map((a, i) => `<button class="mm-agent" type="button" role="tab" id="mm-agent-${a.id}" aria-controls="mm-install-${a.id}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}" data-agent="${a.id}">${a.logo}<span>${a.label}</span></button>`).join("")}</div></div>
@@ -172,6 +172,13 @@
         const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return;
         e.preventDefault(); pick(tabs[(tabs.indexOf(t) + d + tabs.length) % tabs.length], true);
       });
+    }
+    // the studio film plays (muted, looping, no controls) while it is in view, and pauses when scrolled away
+    const film = main.querySelector(".mm-fig__video");
+    if (film) {
+      film.muted = true;
+      const io = new IntersectionObserver(([e]) => { if (!film.isConnected) return io.disconnect(); if (e.isIntersecting) film.play().catch(() => {}); else film.pause(); }, { threshold: 0.35 });
+      io.observe(film);
     }
     // in-page anchors scroll the landing's own scroller (main), not the window, and keep the URL's hash for the dashboard
     for (const a of main.querySelectorAll('a[href^="#"]')) a.addEventListener("click", (e) => {

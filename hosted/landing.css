@@ -268,7 +268,7 @@ body:has(.mm-landing) > .b-bar { display: none; }
 .mm-fig__head { display:flex; align-items:baseline; gap:20px; flex-wrap:wrap; }
 .mm-fig__head h2 { font:400 44px/1.1 var(--sl-font-display); margin:0; }
 .mm-fig__frame { position:relative; width:1143px; max-width:100%; overflow:hidden; border:10px solid var(--sl-p-ink-warm); box-shadow:14px 14px 0 var(--sl-p-burgundy-800); background:#0E1312; }
-.mm-fig__frame img { display:block; width:100%; height:auto; aspect-ratio:1440 / 900; }
+.mm-fig__frame video { display:block; width:100%; height:auto; aspect-ratio:16 / 9; object-fit:cover; background:#0E1312; }
 /* install in Claude Code, under Fig. 1 */
 .mm-install { width:1143px; max-width:100%; margin-top:40px; display:grid; gap:12px; }
 .mm-install__list { list-style:none; margin:0; padding:0; background:var(--sl-p-ink-warm); color:var(--sl-p-paper-50); border:1.5px solid var(--sl-p-ink-warm); }
