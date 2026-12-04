@@ -458,11 +458,11 @@
         "index.html"
       ],
       "after": [],
-      "state": "queued",
-      "owner": null,
-      "started": null,
+      "state": "working",
+      "owner": "claude",
+      "started": "2026-12-04T00:27:26.958Z",
       "finished": null
     }
   ],
-  "updated": "2026-12-04T00:27:24.862Z"
+  "updated": "2026-12-04T00:27:26.958Z"
 }
