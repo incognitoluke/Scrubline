@@ -511,7 +511,22 @@
       "owner": "claude",
       "started": "2026-12-04T01:23:22.314Z",
       "finished": "2026-12-04T01:23:26.199Z"
+    },
+    {
+      "id": "r8-flat-terminals",
+      "title": "Opening terminals sit flat: no tilting in the install and prompt scenes",
+      "comment_ids": [],
+      "scenes": [],
+      "files": [
+        "compositions/01-install.html",
+        "compositions/02-prompt.html"
+      ],
+      "after": [],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
     }
   ],
-  "updated": "2026-12-04T01:23:26.199Z"
+  "updated": "2026-12-04T16:23:26.368Z"
 }
