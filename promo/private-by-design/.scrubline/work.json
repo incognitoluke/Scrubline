@@ -36,9 +36,9 @@
       "after": [
         "skeleton"
       ],
-      "state": "queued",
-      "owner": null,
-      "started": null,
+      "state": "working",
+      "owner": "claude",
+      "started": "2026-12-04T01:31:18.448Z",
       "finished": null
     },
     {
@@ -132,5 +132,5 @@
       "finished": null
     }
   ],
-  "updated": "2026-12-04T01:31:16.360Z"
+  "updated": "2026-12-04T01:31:18.448Z"
 }
