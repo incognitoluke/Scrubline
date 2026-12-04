@@ -490,7 +490,28 @@
       "owner": "claude",
       "started": "2026-12-04T01:18:55.706Z",
       "finished": "2026-12-04T01:18:59.301Z"
+    },
+    {
+      "id": "r7-caption-band",
+      "title": "Captions get their own band: browser and player stay above it; captions in IBM Plex Sans Bold, larger",
+      "comment_ids": [],
+      "scenes": [],
+      "files": [
+        "capture",
+        "compositions/03-studio.html",
+        "compositions/04-comments.html",
+        "compositions/05-versions.html",
+        "compositions/06-refine.html",
+        "compositions/07-export.html",
+        "compositions/09-captions.html",
+        "assets/fonts/ibm-plex-sans-latin-700-normal.woff2"
+      ],
+      "after": [],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
     }
   ],
-  "updated": "2026-12-04T01:18:59.301Z"
+  "updated": "2026-12-04T01:23:20.027Z"
 }
