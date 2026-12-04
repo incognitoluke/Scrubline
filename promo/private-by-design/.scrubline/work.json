@@ -36,10 +36,10 @@
       "after": [
         "skeleton"
       ],
-      "state": "working",
+      "state": "done",
       "owner": "claude",
       "started": "2026-12-04T01:31:18.448Z",
-      "finished": null
+      "finished": "2026-12-04T01:31:28.470Z"
     },
     {
       "id": "sb-copies",
@@ -132,5 +132,5 @@
       "finished": null
     }
   ],
-  "updated": "2026-12-04T01:31:22.578Z"
+  "updated": "2026-12-04T01:31:28.470Z"
 }

@@ -1,0 +1,22 @@
+<template>
+  <style>#root { position: absolute; inset: 0; }</style>
+  <div id="root" data-composition-id="opener" data-width="1920" data-height="1080" class="scene">
+
+    <div class="tag">PRIVATE BY DESIGN</div>
+    <div id="op-ruler" style="position:absolute;left:120px;right:120px;top:250px;height:40px;border-bottom:2px solid var(--ink);
+         background:repeating-linear-gradient(90deg,var(--ink) 0 2px,transparent 2px 84px) bottom/100% 16px no-repeat;"></div>
+    <div id="op-head" style="position:absolute;left:120px;top:330px;font:700 200px/.9 var(--font-ui);letter-spacing:-.02em;text-transform:uppercase">Your film<br/>stays <span style="color:var(--burgundy)">yours.</span></div>
+    <div id="op-ph" style="position:absolute;left:1500px;top:226px;width:4px;height:560px;background:var(--gold)">
+      <div style="position:absolute;left:-20px;top:-6px;width:44px;height:30px;background:var(--gold);border-radius:0 0 6px 6px"></div></div>
+    <div class="board" id="opener-board"><div class="no">Scene 01 · 0–3 s<b>Opener</b></div><div><div class="on"><i>On screen</i>Your film stays yours.</div><div class="mo"><i>Motion</i>Type slams in word by word on the beat; a gold playhead wipes across the ruler and leaves the title behind.</div></div></div>
+  </div>
+  <script>
+    (() => {
+      // Storyboard still: no motion yet. The motion note in the caption is what this scene will do once it's built.
+      const tl = gsap.timeline({ paused: true });
+      tl.set({}, {}, 3);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["opener"] = tl;
+    })();
+  </script>
+</template>
