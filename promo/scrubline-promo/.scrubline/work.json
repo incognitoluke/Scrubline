@@ -385,9 +385,9 @@
         "capture"
       ],
       "after": [],
-      "state": "queued",
-      "owner": null,
-      "started": null,
+      "state": "working",
+      "owner": "claude",
+      "started": "2026-12-04T00:13:32.946Z",
       "finished": null
     },
     {
@@ -427,5 +427,5 @@
       "finished": null
     }
   ],
-  "updated": "2026-12-04T00:13:30.705Z"
+  "updated": "2026-12-04T00:13:32.946Z"
 }
