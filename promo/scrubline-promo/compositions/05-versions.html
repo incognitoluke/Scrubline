@@ -1,7 +1,8 @@
 <template>
   <style>
     #root { position: absolute; inset: 0; }
-    .rig { position: absolute; inset: 0; perspective: 2400px; perspective-origin: 960px 540px; }
+    .rig { position: absolute; left: 0; top: 0; width: 1920px; height: 920px; overflow: hidden; perspective: 2400px; perspective-origin: 960px 460px;
+           -webkit-mask-image: linear-gradient(#000 calc(100% - 70px), transparent); mask-image: linear-gradient(#000 calc(100% - 70px), transparent); }
     .cam { position: absolute; inset: 0; transform-origin: 0 0; transform-style: preserve-3d; }
     .tilt { position: absolute; inset: 0; transform-origin: 960px 540px; transform-style: preserve-3d; }
     .bw { position: absolute; left: 160px; top: 68px; width: 1600px; height: 944px; border-radius: 16px; overflow: hidden; background: #0B0F0E;
@@ -40,13 +41,13 @@
   <script>
     (() => {
       const tl = gsap.timeline({ paused: true });
-      const S = [[0, 0.6, 800, 450, 0.92, 8, 10, "power3.inOut"], [0.3, 0.4, 176.0, 360, 1.75, 4, 22, "power3.inOut"], [1.15, 0.35, 798.0, 450.0, 1.8, 8, 0, "power3.inOut"], [2.05, 0.45, 800, 450, 0.92, 10, -8, "power3.inOut"]];
+      const S = [[0, 0.6, 800, 450, 0.86, 8, 10, "power3.inOut"], [0.3, 0.4, 176.0, 360, 1.75, 4, 22, "power3.inOut"], [1.15, 0.35, 798.0, 450.0, 1.8, 8, 0, "power3.inOut"], [2.05, 0.45, 800, 450, 0.86, 10, -8, "power3.inOut"]];
       const POPS = [["#ver-p0", 0.55, 1.25, 130], ["#ver-p1", 1.45, 2.05, 170]];
       const F = (px, py) => [160 + px, 112 + py];
-      const cam = (px, py, z) => { const [fx, fy] = F(px, py); return { x: 960 - fx * z, y: 540 - fy * z, scale: z }; };
+      const cam = (px, py, z) => { const [fx, fy] = F(px, py); return { x: 960 - fx * z, y: 460 - fy * z, scale: z }; };
       tl.fromTo("#ver-glow", { opacity: 0.5, scale: 0.9 }, { opacity: 1, scale: 1.3, duration: 3.0, ease: "sine.inOut" }, 0);
       tl.fromTo("#ver-floor", { backgroundPositionY: "0px" }, { backgroundPositionY: "240px", duration: 3.0, ease: "none" }, 0);
-      tl.fromTo("#ver-cam", { ...cam(800, 450, 0.92) }, { ...cam(800, 450, 0.92), duration: 0.01, ease: "none" }, 0);
+      tl.fromTo("#ver-cam", { ...cam(800, 450, 0.86) }, { ...cam(800, 450, 0.86), duration: 0.01, ease: "none" }, 0);
       tl.fromTo("#ver-tilt", { rotationX: 8, rotationY: 16 }, { rotationX: 8, rotationY: 10, duration: 0.3, ease: "power2.out" }, 0);
       tl.fromTo("#ver-rig", { opacity: 0, filter: "blur(10px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.3, ease: "power2.out" }, 0);
       tl.to("#ver-rig", { opacity: 0, filter: "blur(10px)", duration: 0.25, ease: "power2.in" }, 2.75);

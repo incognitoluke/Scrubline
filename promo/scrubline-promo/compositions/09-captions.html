@@ -2,11 +2,12 @@
   <!-- Feature captions: a quiet line at the bottom of the frame, one per feature. Remove the m-captions mount in
        index.html for the version without captions. -->
   <style>
+    @font-face { font-family: "IBM Plex Sans Bold"; src: url("assets/fonts/ibm-plex-sans-latin-700-normal.woff2") format("woff2"); font-weight: 700; }
     #root { position: absolute; inset: 0; pointer-events: none; }
-    .fcap { position: absolute; left: 0; right: 0; bottom: 46px; text-align: center; opacity: 0;
-            font: 600 34px/1 var(--font-ui); letter-spacing: .2em; text-transform: uppercase;
+    .fcap { position: absolute; left: 0; right: 0; bottom: 52px; text-align: center; opacity: 0;
+            font: 700 40px/1 "IBM Plex Sans Bold", var(--font-ui); letter-spacing: .16em; text-transform: uppercase;
             color: rgba(236, 239, 238, .82); text-shadow: 0 1px 8px rgba(0, 0, 0, .95); }
-    #cap-shade { position: absolute; left: 0; right: 0; bottom: 0; height: 240px; opacity: 0;
+    #cap-shade { position: absolute; left: 0; right: 0; bottom: 0; height: 180px; opacity: 0;
                  background: linear-gradient(rgba(5, 8, 8, 0), rgba(5, 8, 8, .78)); }
   </style>
   <div id="root" data-composition-id="captions" data-width="1920" data-height="1080">

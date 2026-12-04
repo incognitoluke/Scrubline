@@ -1,7 +1,8 @@
 <template>
   <style>
     #root { position: absolute; inset: 0; }
-    .rig { position: absolute; inset: 0; perspective: 2400px; perspective-origin: 960px 540px; }
+    .rig { position: absolute; left: 0; top: 0; width: 1920px; height: 920px; overflow: hidden; perspective: 2400px; perspective-origin: 960px 460px;
+           -webkit-mask-image: linear-gradient(#000 calc(100% - 70px), transparent); mask-image: linear-gradient(#000 calc(100% - 70px), transparent); }
     .cam { position: absolute; inset: 0; transform-origin: 0 0; transform-style: preserve-3d; }
     .tilt { position: absolute; inset: 0; transform-origin: 960px 540px; transform-style: preserve-3d; }
     .bw { position: absolute; left: 160px; top: 68px; width: 1600px; height: 944px; border-radius: 16px; overflow: hidden; background: #0B0F0E;
@@ -46,13 +47,13 @@
   <script>
     (() => {
       const tl = gsap.timeline({ paused: true });
-      const S = [[0, 0.6, 800, 450, 0.92, 8, -10, "power3.inOut"], [0.25, 0.4, 720, 245, 1.8, 8, -10, "power3.inOut"], [1.6, 0.4, 800, 450, 0.92, 8, -6, "power3.inOut"], [2.3, 0.4, 1241.0, 350, 1.5, 6, 16, "power3.inOut"], [3.55, 0.35, 660, 320, 1.65, 8, -8, "power3.inOut"], [4.4, 0.4, 800, 450, 0.92, 8, -4, "power3.inOut"], [5.3, 0.4, 1150, 260, 1.95, 4, 16, "power3.inOut"], [6.3, 0.4, 800, 450, 0.92, 8, 8, "power3.inOut"], [6.85, 0.4, 176.0, 360, 1.8, 4, 24, "power3.inOut"], [8.1, 0.4, 800, 450, 0.92, 8, 10, "power3.inOut"]];
-      const POPS = [["#ref-p0", 0.5, 1.65, 120], ["#ref-p1", 2.65, 3.6, 130], ["#ref-p2", 3.85, 4.45, 110], ["#ref-p3", 5.6, 6.35, 170], ["#ref-p4", 7.05, 8.15, 140]];
+      const S = [[0, 0.6, 800, 450, 0.86, 8, -10, "power3.inOut"], [0.25, 0.4, 720, 245, 1.8, 8, -10, "power3.inOut"], [1.6, 0.4, 800, 450, 0.86, 8, -6, "power3.inOut"], [2.3, 0.4, 1241.0, 350, 1.5, 6, 16, "power3.inOut"], [3.55, 0.35, 660, 320, 1.65, 8, -8, "power3.inOut"], [4.4, 0.4, 800, 450, 0.86, 8, -4, "power3.inOut"], [5.45, 0.35, 1150, 260, 1.95, 4, 16, "power3.inOut"], [6.42, 0.28, 800, 450, 0.86, 8, 8, "power3.inOut"], [6.85, 0.4, 176.0, 360, 1.8, 4, 24, "power3.inOut"], [8.1, 0.4, 800, 450, 0.86, 8, 10, "power3.inOut"]];
+      const POPS = [["#ref-p0", 0.5, 1.65, 120], ["#ref-p1", 2.65, 3.6, 130], ["#ref-p2", 3.85, 4.45, 110], ["#ref-p3", 5.75, 6.45, 170], ["#ref-p4", 7.05, 8.15, 140]];
       const F = (px, py) => [160 + px, 112 + py];
-      const cam = (px, py, z) => { const [fx, fy] = F(px, py); return { x: 960 - fx * z, y: 540 - fy * z, scale: z }; };
+      const cam = (px, py, z) => { const [fx, fy] = F(px, py); return { x: 960 - fx * z, y: 460 - fy * z, scale: z }; };
       tl.fromTo("#ref-glow", { opacity: 0.5, scale: 0.9 }, { opacity: 1, scale: 1.3, duration: 8.5, ease: "sine.inOut" }, 0);
       tl.fromTo("#ref-floor", { backgroundPositionY: "0px" }, { backgroundPositionY: "240px", duration: 8.5, ease: "none" }, 0);
-      tl.fromTo("#ref-cam", { ...cam(800, 450, 0.92) }, { ...cam(800, 450, 0.92), duration: 0.01, ease: "none" }, 0);
+      tl.fromTo("#ref-cam", { ...cam(800, 450, 0.86) }, { ...cam(800, 450, 0.86), duration: 0.01, ease: "none" }, 0);
       tl.fromTo("#ref-tilt", { rotationX: 8, rotationY: -4 }, { rotationX: 8, rotationY: -10, duration: 0.25, ease: "power2.out" }, 0);
       tl.fromTo("#ref-rig", { opacity: 0, filter: "blur(10px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.3, ease: "power2.out" }, 0);
       tl.to("#ref-rig", { opacity: 0, filter: "blur(10px)", duration: 0.25, ease: "power2.in" }, 8.25);
@@ -71,8 +72,8 @@
       tl.to("#ref-shade", { opacity: 0, duration: 0.22, ease: "power2.in" }, 1.43);
       tl.to("#ref-shade", { opacity: 0.38, duration: 0.25, ease: "power2.out" }, 2.65);
       tl.to("#ref-shade", { opacity: 0, duration: 0.22, ease: "power2.in" }, 4.23);
-      tl.to("#ref-shade", { opacity: 0.38, duration: 0.25, ease: "power2.out" }, 5.6);
-      tl.to("#ref-shade", { opacity: 0, duration: 0.22, ease: "power2.in" }, 6.13);
+      tl.to("#ref-shade", { opacity: 0.38, duration: 0.25, ease: "power2.out" }, 5.75);
+      tl.to("#ref-shade", { opacity: 0, duration: 0.22, ease: "power2.in" }, 6.23);
       tl.to("#ref-shade", { opacity: 0.38, duration: 0.25, ease: "power2.out" }, 7.05);
       tl.to("#ref-shade", { opacity: 0, duration: 0.22, ease: "power2.in" }, 7.930000000000001);
       tl.set({}, {}, 8.5);
