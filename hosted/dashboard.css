@@ -312,7 +312,7 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
 .d-scanbox { margin-top: 28px; display: grid; gap: 8px; max-width: 520px; }
 .d-scanbox > div:first-child { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .d-scanbox .sl-btn { margin-left: auto; }
-.d-vids { margin-top: 32px; border-top: 1px solid var(--sl-line-strong); }
+.d .d-vids { margin-top: 32px; border-top: 1px solid var(--sl-line-strong); }
 .d-vid { display: grid; grid-template-columns: 240px minmax(0, 1fr) auto; gap: 24px; padding: 24px 0; border-bottom: 1px solid var(--sl-line-hair); align-items: start; }
 .d-vid__body { display: grid; gap: 10px; min-width: 0; }
 .d-vid__name { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
@@ -437,7 +437,7 @@ body.d-auth .b-bar, body.d-auth .b-install, body.d-auth .b-installed, body.d-aut
 .d-perm__url { padding: 6px 8px; background: var(--sl-surface-2); border-radius: var(--sl-radius-2); overflow-wrap: anywhere; min-width: 0; flex: 1 1 260px; }
 .d-permupdated { display: flex; align-items: center; gap: 10px; margin-top: 20px; padding: 10px 12px; background: var(--sl-status-resolved-bg); border-radius: var(--sl-radius-4); font: 400 13px/1.4 var(--sl-font-ui); }
 .d-permupdated .sl-i { color: var(--sl-status-resolved); flex: none; }
-.d-perm-need { display: grid; margin: 4px 0 8px; border-top: 1px solid var(--sl-line-hair); }
+.d .d-perm-need { display: grid; margin: 4px 0 8px; border-top: 1px solid var(--sl-line-hair); }
 .d-perm-need li { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--sl-line-hair); }
 .d-permcard { display: grid; grid-template-columns: auto 1fr auto; gap: 12px 14px; align-items: center; margin-top: 28px; padding: 16px; border: 1px solid var(--sl-status-open); border-radius: var(--sl-radius-4); background: var(--sl-status-open-bg); }
 .d-permcard > .sl-i { color: var(--sl-status-open); align-self: start; margin-top: 2px; }
