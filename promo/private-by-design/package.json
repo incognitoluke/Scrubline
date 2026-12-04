@@ -1,0 +1,12 @@
+{
+  "name": "private-by-design",
+  "private": true,
+  "description": "A 21-second film on how Scrubline keeps your work private (storyboard).",
+  "type": "module",
+  "scripts": {
+    "check": "npx --yes hyperframes@0.9.104 check",
+    "lint": "npx --yes hyperframes@0.9.104 lint",
+    "bake": "python3 ../../tools/bake.py .",
+    "render": "python3 ../../tools/bake.py . && cd dist && npx --yes hyperframes@0.9.104 render"
+  }
+}

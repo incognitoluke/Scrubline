@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- "Private by design": a 21-second film on how Scrubline keeps your work private, from the landing page's four promises.
+     STORYBOARD: one still frame per scene, each with a review caption at the bottom. No motion or music yet. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="assets/vendor/gsap.min.js"></script>
+    <link rel="stylesheet" href="assets/brand/board.css" />
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: #F4EDE0; }
+      #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="21" data-width="1920" data-height="1080">
+      <div id="m-opener" data-composition-id="opener" data-composition-src="compositions/01-opener.html" data-start="0" data-duration="3" data-track-index="1" data-width="1920" data-height="1080"></div>
+      <div id="m-copies" data-composition-id="copies" data-composition-src="compositions/02-no-copies.html" data-start="3" data-duration="4" data-track-index="1" data-width="1920" data-height="1080"></div>
+      <div id="m-signin" data-composition-id="signin" data-composition-src="compositions/03-sign-in.html" data-start="7" data-duration="4" data-track-index="1" data-width="1920" data-height="1080"></div>
+      <div id="m-repos" data-composition-id="repos" data-composition-src="compositions/04-repos.html" data-start="11" data-duration="3.5" data-track-index="1" data-width="1920" data-height="1080"></div>
+      <div id="m-browser" data-composition-id="browser" data-composition-src="compositions/05-any-browser.html" data-start="14.5" data-duration="3.5" data-track-index="1" data-width="1920" data-height="1080"></div>
+      <div id="m-outro" data-composition-id="outro" data-composition-src="compositions/06-outro.html" data-start="18" data-duration="3" data-track-index="1" data-width="1920" data-height="1080"></div>
+    </div>
+    <script>
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = gsap.timeline({ paused: true });
+    </script>
+  </body>
+</html>
