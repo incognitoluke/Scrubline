@@ -46,8 +46,8 @@
   // read from there, while the page's <base> stays on the commit it loaded (its other files didn't change)
   const projEnc = () => (H.hello.project ? H.hello.project.split("/").map(encodeURIComponent).join("/") + "/" : "");
   const fileAt = (p) => `${HERE}p/${H.current}/${projEnc()}${String(p).split("/").map(encodeURIComponent).join("/")}`;
-  const UI = new Set(["theme", "details", "versions", "access", "preview", "draft"]), uiQueue = [];
-  const toStudio = (m) => { const ev = { event: m.event }; for (const k of ["theme", "round", "comment", "edit", "restore", "why", "login", "export", "exportWhy", "step", "nonce"]) if (k in m && (m[k] === null || ["string", "number", "boolean"].includes(typeof m[k]))) ev[k] = m[k];
+  const UI = new Set(["theme", "details", "versions", "access", "preview", "draft", "mode"]), uiQueue = [];
+  const toStudio = (m) => { const ev = { event: m.event }; for (const k of ["theme", "mode", "round", "comment", "edit", "restore", "why", "login", "export", "exportWhy", "step", "nonce"]) if (k in m && (m[k] === null || ["string", "number", "boolean"].includes(typeof m[k]))) ev[k] = m[k];
     window.scrublineHost ? window.scrublineHost(ev) : uiQueue.push(ev); };
   listeners.add((m) => { if (UI.has(m.event)) toStudio(m); });
   const inProject = (f) => (H.hello.project ? H.hello.project + "/" + f : f);
@@ -201,12 +201,14 @@
     if (p === "session") return { project: H.hello.project || ".", repo: `${H.hello.owner}/${H.hello.name}`, base: H.hello.defaultBranch, git: true, hosted: true };
     if (p === "assets") return assets();
     if (p === "work") { const r = await fetch(fileAt(".scrubline/work.json"), { cache: "no-store" }).catch(() => null); return r && r.ok ? r.json().catch(() => null) : null; }
+    if (p === "storyboard") { if (!H.paths.has(inProject(".scrubline/storyboard.json")) && H.current === H.loaded) return null;
+      const r = await fetch(fileAt(".scrubline/storyboard.json"), { cache: "no-store" }).catch(() => null); return r && r.ok ? r.json().catch(() => null) : null; }
     if (p === "git") return gitState();
     if (p === "overrides" && m === "GET") return rpc("read", { kind: "overrides" });
     if (p === "overrides" && m === "PUT") return rpc("overrides.put", { value: v });
     if (p === "comments" && m === "GET") return rpc("read", { kind: "comments" });
     if (p === "comments" && m === "POST" && v.kind === "marker") return rpc("comment.add", { kind: "marker", t: +v.t, format: v.format, label: v.label ?? "", color: v.color ?? null });
-    if (p === "comments" && m === "POST") return rpc("comment.add", { t: +v.t, format: v.format, scene: v.scene ?? null, x: v.x == null ? null : +v.x, y: v.y == null ? null : +v.y, target: v.target ?? null, text: v.text, ...(v.request ? { request: v.request } : {}) });
+    if (p === "comments" && m === "POST") return rpc("comment.add", { t: +v.t, format: v.format, scene: v.scene ?? null, x: v.x == null ? null : +v.x, y: v.y == null ? null : +v.y, target: v.target ?? null, text: v.text, ...(v.request ? { request: v.request } : {}), ...(v.marks ? { marks: v.marks } : {}) });
     const cm = p.match(/^comments\/([\w-]+)$/);
     if (cm && m === "PATCH" && (v.t != null || v.label != null || v.color != null)) return rpc("comment.update", { id: cm[1], marker: { t: v.t, label: v.label, color: v.color } });   // a marker
     if (cm && m === "DELETE") return rpc("comment.update", { id: cm[1], remove: true });
@@ -267,6 +269,7 @@
     window.SCRUBLINE_API = api; window.SCRUBLINE_LIVE = live;
     window.scrublineHosted = { owner: H.hello.owner, name: H.hello.name, branch: H.hello.branch, project: H.hello.project, sha: () => H.current, url: (p) => fileAt(p) };
     window.scrublineHosted.share = () => rpc("share").catch(() => {});
+    window.scrublineHosted.mode = (m) => rpc("mode", { mode: m }).catch(() => {});   // Storyboard | Studio: the broker's bar shows which
     window.scrublineHosted.restore = (v) => rpc("version.restore", { sha: v.sha, label: v.label });   // opens the broker's own "Restore this version" dialog
     window.scrublineHosted.exportOpen = (v) => rpc("export.open", { sha: v && v.sha || null, label: v && v.label || null }).catch(() => {});   // opens the broker's own Export panel
     // "Record a draft" (the broker records this tab): ready, with the crop target for the picture; then the film's end

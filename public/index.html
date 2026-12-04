@@ -26,6 +26,8 @@
       <div class="scrubline-menuwrap"><button class="sl-btn sl-btn--sm" id="scrubline-round" type="button" aria-haspopup="true" aria-expanded="false" hidden></button>
         <div class="scrubline-menu" id="scrubline-round-menu" role="menu" hidden></div></div>
     </nav>
+    <!-- Storyboard | Studio: the storyboard of a new video (still frames, approved first) or the live film -->
+    <nav class="sl-seg scrubline-modeseg" data-mode-seg aria-label="Storyboard or studio"></nav>
     <div class="sl-bar__spacer"></div>
     <span class="sl-status sl-status--paused" id="scrubline-live" title="Reloads when project files change"><span class="sl-dot sl-dot--hollow" aria-hidden="true"></span><span>Connecting…</span></span>
     <span class="sl-hr scrubline-vr" aria-hidden="true"></span>
@@ -85,6 +87,9 @@
 
   <div class="scrubline-split scrubline-split--deck" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Resize timeline" aria-controls="scrubline-pane-deck" data-panel="deck"></div>
   <!-- Bottom: transport + timeline -->
+  <!-- Storyboard: Claude's still, thumbnail-by-thumbnail plan of a new video, reviewed and approved before it's built -->
+  <section class="scrubline-sb" id="scrubline-sb" aria-label="Storyboard" hidden></section>
+
   <section class="sl-studio__deck" id="scrubline-pane-deck" aria-label="Timeline">
     <div class="sl-transport">
       <button class="sl-btn sl-btn--quiet sl-btn--icon" id="scrubline-prev" type="button" aria-label="Back one beat (Shift+Left)" title="Back one beat (Shift+←)"><span class="sl-i i-beat-back" aria-hidden="true"></span></button>

@@ -522,8 +522,21 @@ try {
     assert.equal(run(bare, "rev-parse", "refs/heads/scrubline/video"), mainSha, "the review round starts at main");
     assert.ok(gh.requests.some((r) => r.method === "POST" && r.path.endsWith("/git/refs") && r.status === 201));
     assert.equal(new URL(p9.url()).searchParams.get("project"), "video");
-    await loaded(p9);
+    const sf9 = await loaded(p9);
     assert.ok(await p9.isVisible("#b-back")); assert.equal(await p9.textContent("#b-back"), "Home");
+    // Storyboard | Studio in the middle of the broker's bar, clear of the crumbs and buttons; it switches the studio's view
+    { const bar = await p9.locator(".b-bar").boundingBox(), seg = await p9.locator("#b-mode").boundingBox(), right = await p9.locator(".b-bar__r").boundingBox();
+      const left = await p9.locator(".b-bar__l").boundingBox();
+      const firstBtn = await p9.evaluate(() => Math.min(...[...document.querySelectorAll(".b-bar__r > *")].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0).map((r) => r.left)));
+      const ownRow = seg.y >= left.y + left.height - 1;                    // a phone: the toggle has its own row under the bar
+      assert.ok(seg && (ownRow || (left.x + left.width <= seg.x + 1 && seg.x + seg.width <= firstBtn + 1)), "the crumbs (clipped to their side) and the buttons stay clear of the toggle: " + JSON.stringify({ left, seg, firstBtn }));
+      if (ownRow) assert.ok(Math.abs(seg.x + seg.width / 2 - (bar.x + bar.width / 2)) < 4, "centred on its own row");
+      if (bar.width >= 1100) assert.ok(Math.abs(seg.x + seg.width / 2 - (bar.x + bar.width / 2)) < 4, "and it's centred in a wide bar");
+      await p9.click("#b-mode [data-mode='sb']");
+      await until("storyboard view", () => sf9.evaluate(() => !document.getElementById("scrubline-sb").hidden && !!document.querySelector(".scrubline-sb__empty")), 10000);
+      await sf9.evaluate(() => document.querySelector(".scrubline-sb__empty [data-sb-mode='studio']").click());
+      await until("the bar follows the studio", () => p9.evaluate(() => document.querySelector("#b-mode [data-mode='studio']").getAttribute("aria-current") === "true"), 10000);
+      await shot(p9, "3-mode"); }
     // back to Home: the session is first in "Continue where you left off", one tap reopens it
     await p9.click("#b-back"); await p9.waitForSelector("#d-recent-h");
     assert.equal(await p9.textContent("#d-recent-h"), "Continue where you left off");

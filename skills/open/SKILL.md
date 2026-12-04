@@ -25,7 +25,9 @@ There are two modes (`scrubline_open` picks one; pass `mode` only if the user as
    directory. A GitHub `owner/name` or URL also works: Scrubline clones it to `~/.scrubline/repos/<owner>/<name>`, and
    then you edit the files there by absolute path.
 2. **Make sure there's a project.** If `scrubline_open` says there's no Hyperframes project in the repo, offer to
-   create one (`npx hyperframes init <folder>`, then write the scenes), rather than stopping there.
+   create one rather than stopping there. For a new video, storyboard it first (`/scrubline:storyboard`): a minimal
+   `index.html`, then `scrubline_storyboard`, so the user approves still frames in the Storyboard tab within minutes,
+   before any scene is animated.
 3. **Start the session** with `scrubline_open` (`mcp__plugin_scrubline_scrubline__scrubline_open`), passing `repo`
    and, only if needed, `project`, `branch` and `mode`. If the repo has several projects and the user hasn't named one,
    it returns `needs_choice: "project"` with the `projects` list (nothing is opened yet): ask the user which one, with

@@ -477,7 +477,10 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
   // workspace (docs/studio-editor/02): timecode mode, playback rate (speed menu × J/K/L shuttle; negative plays backwards), loop range, solo, lock
   Object.assign(S, { tc: store.get("tc", "frames"), speed: 1, rate: 1, loop: null, markers: [], solo: [], locks: [] });
   { let list = [];   // .scrubline/comments.json holds the ruler's markers too (kind "marker"): S.comments is the review comments only, S.markers the markers
-    Object.defineProperty(S, "comments", { enumerable: true, get: () => list, set: (l) => { l = Array.isArray(l) ? l : []; list = l.filter((c) => c && c.kind !== "marker"); S.markers = l.filter((c) => c && c.kind === "marker"); } }); }
+    Object.defineProperty(S, "comments", { enumerable: true, get: () => list, set: (l) => { l = Array.isArray(l) ? l : [];
+      // storyboard comments (target "storyboard:<frame>") belong to the Storyboard tab, never to the film's comments, pins or timeline
+      const sb = (c) => c && typeof c.target === "string" && c.target.startsWith("storyboard:");
+      list = l.filter((c) => c && c.kind !== "marker" && !sb(c)); S.markers = l.filter((c) => c && c.kind === "marker"); S.sbComments = l.filter(sb); } }); }
   const MARKER_COLORS = ["yellow", "red", "orange", "green", "blue", "purple"];          // as src/merge-core.js markerOf()
   const markerOf = (v) => ({ kind: "marker", t: +clamp(+v.t || 0, 0, 1e5).toFixed(3), format: String(v.format || "").slice(0, 60), label: String(v.label || "").slice(0, 80), color: MARKER_COLORS.includes(v.color) ? v.color : "yellow" });
   async function staticApi(p, o) {
@@ -657,6 +660,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     S.overrides = normOv(AT ? await fetch("overrides.json").then((r) => (r.ok ? r.json() : {})).catch(() => ({})) : await api("overrides"));
     hist.top = JSON.stringify(S.overrides);
     S.comments = AT ? [] : await api("comments");
+    loadSb(true);                                                            // the storyboard, if Claude made one: shown at once, while the scenes load
     // size the picture now, before the film's own scripts and styles load (they can take seconds): it never spills out meanwhile
     stage.style.width = S.fmt.width + "px"; stage.style.height = S.fmt.height + "px";
     fit(); new ResizeObserver(fit).observe(view);
@@ -1585,7 +1589,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (patch) Object.assign(mk, patch); else S.markers = S.markers.filter((m) => m !== mk);
     renderTimeline();
     try { await api("comments/" + id, patch ? { method: "PATCH", body: JSON.stringify(patch) } : { method: "DELETE" }); } catch (e) { toast({ icon: "i-alert", title: "Marker not saved", text: e.message }); }
-    S.comments = await api("comments").catch(() => S.comments.concat(S.markers)); renderTimeline();
+    S.comments = await api("comments").catch(() => S.comments.concat(S.markers, S.sbComments || [])); renderTimeline();
   }
   /** Double-click a marker: name it, colour it, or remove it. */
   function editMarker(id) {
@@ -3547,7 +3551,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (c.format !== S.fmt.id) return;
     if (!visibleComments().includes(c)) { S.filter = "all"; S.sceneFilter = ""; S.mine = false; }
     seek(c.t); showTab("com"); renderComments(); renderTimeline(); renderPins();
-    const ly = c.target && allLayers().find((l) => l.id === c.target && l.scene === c.scene); if (ly) { S.sel = ly.key; renderTimeline(); drawSel(); }
+    // only the time and the thread: opening a comment never selects its element, so no selection frame is drawn over the picture
     const lk = audioTarget(c); if (lk) { S.selLane = lk; renderTimeline(); }
     $("scrubline-com").querySelector(`[data-thread="${CSS.escape(c.id)}"]`)?.scrollIntoView({ block: "nearest" });
   }
@@ -4059,6 +4063,280 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (document.documentElement.classList.contains("sl-light") || root.classList.contains("sl-light")) document.querySelector(".xp-scrim")?.classList.add("xp-light");
     xpanel.open(v);
   }
+
+  // ------------------------------------------------------------ storyboard (scrubline_storyboard, skills/storyboard): Claude's still,
+  // thumbnail-by-thumbnail plan of a new video, in .scrubline/storyboard.json. The person comments on frames and approves it here;
+  // both are comments (target "storyboard:<frame>" or "storyboard:*", request storyboard / storyboard-approve), so the hosted
+  // studio writes nothing new. Once it's approved Claude builds the video, which the Studio tab shows live.
+  Object.assign(S, { sb: null, sbOn: false, sbComments: [], sbCompose: null, sbBusy: false,
+    sbOpen: null, sbDraw: [], sbTool: "pen", sbColor: "red", sbText: "", sbFocus: null });          // the frame open in the modal, and what's drawn on it, unsent
+  // what a person draws over a frame (src/merge-core.js cleanMarks): pen and highlighter strokes and boxes, in frame fractions
+  const SB_COLORS = { red: "#ff4d4f", yellow: "#ffd34d", blue: "#3fa2ff", green: "#3ecf8e" };
+  const sbSize = () => { const b = S.sb || {}; return { w: (b.format && b.format.width) || (S.fmt && S.fmt.width) || 1920, h: (b.format && b.format.height) || (S.fmt && S.fmt.height) || 1080 }; };
+  function marksSvg(marks, { label = null, dim = false } = {}) {
+    const { w, h } = sbSize(), u = Math.max(w, h) / 1000;
+    return (marks || []).map((m, i) => { const col = SB_COLORS[m.color] || SB_COLORS.red, P = (m.pts || []).map(([x, y]) => [x * w, y * h]);
+      if (!P.length) return "";
+      let g;
+      if (m.kind === "box") { const [[x0, y0], [x1, y1]] = [P[0], P[1] || P[0]];
+        g = `<rect x="${Math.min(x0, x1).toFixed(1)}" y="${Math.min(y0, y1).toFixed(1)}" width="${Math.abs(x1 - x0).toFixed(1)}" height="${Math.abs(y1 - y0).toFixed(1)}" fill="${col}" fill-opacity=".12" stroke="${col}" stroke-width="${(4 * u).toFixed(1)}" rx="${(6 * u).toFixed(1)}"/>`; }
+      else { const d = P.map(([x, y], j) => (j ? "L" : "M") + x.toFixed(1) + " " + y.toFixed(1)).join("") + (P.length === 1 ? "l0.1 0" : "");
+        g = m.kind === "highlight" ? `<path d="${d}" fill="none" stroke="${col}" stroke-opacity=".38" stroke-width="${(30 * u).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"/>`
+          : `<path d="${d}" fill="none" stroke="${col}" stroke-width="${(5 * u).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"/>`; }
+      const tag = label != null && i === 0 ? `<g transform="translate(${P[0][0].toFixed(1)} ${P[0][1].toFixed(1)})"><circle r="${(22 * u).toFixed(1)}" fill="${col}"/><text text-anchor="middle" dy=".35em" font-size="${(24 * u).toFixed(1)}" font-family="IBM Plex Mono, monospace" font-weight="600" fill="#111">${esc(label)}</text></g>` : "";
+      return `<g${dim ? ' opacity=".35"' : ""}>${g}${tag}</g>`; }).join("");
+  }
+  const sbApproved = () => { const b = S.sb; if (!b) return false; if (b.status === "approved") return true;
+    return S.sbComments.some((c) => c.request && c.request.type === "storyboard-approve" && c.request.version === b.version); };
+  const sbImg = (f) => { if (!f.image) return ""; const p = String(f.image);
+    if (window.scrublineHosted && window.scrublineHosted.url) return window.scrublineHosted.url(p);   // the file at the commit the studio shows now
+    if (STATIC) return p; return "/" + p.split("/").map(encodeURIComponent).join("/") + "?v=" + (S.sb.version || 0); };
+  async function loadSb(first) {
+    if (AT || FRAME_MODE) return;
+    let b = null; try { b = await api("storyboard"); } catch {}
+    b = b && Array.isArray(b.frames) && b.frames.length ? b : null;
+    const was = S.sb; S.sb = b;
+    if (!b) { if (first) S.sbOn = false; }                                  // none (yet): the Storyboard tab says how to get one
+    else if (first) { const pref = ss.get("scrubline.sbmode"); S.sbOn = pref === "sb" || (pref !== "studio" && !sbApproved()); }
+    else if (!was) S.sbOn = true;                                          // a storyboard just arrived: show it
+    else if (b.version !== was.version && !S.sbOn) toast({ icon: "i-grid", title: `Storyboard v${b.version} is ready`, text: `${plural(b.frames.length, "frame")}: check it and comment, or approve it.`, action: "Show", ms: 12000, onAction: () => setSbMode(true) });
+    setSbMode(S.sbOn, true);
+  }
+  function setSbMode(on, quiet) {
+    S.sbOn = !!on;
+    if (S.sbOn && S.playing) pause();
+    if (!S.sbOn && S.sbOpen) closeSbFrame(true);
+    root.classList.toggle("is-storyboard", S.sbOn); $("scrubline-sb").hidden = !S.sbOn;
+    if (!quiet) ss.set("scrubline.sbmode", S.sbOn ? "sb" : "studio");
+    renderSb(); renderModeSeg();
+    if (window.scrublineHosted && window.scrublineHosted.mode) window.scrublineHosted.mode(S.sbOn ? "sb" : "studio");   // the broker's bar shows the same
+    if (!S.sbOn) requestAnimationFrame(() => { try { fit(); renderTimeline(); } catch {} });
+  }
+  function renderModeSeg() {
+    document.querySelectorAll("[data-mode-seg]").forEach((n) => {
+      n.innerHTML = !AT && !FRAME_MODE ? `<button class="sl-seg__opt" type="button" data-sb-mode="sb" aria-current="${S.sbOn}">${icon("i-grid")}Storyboard</button><button class="sl-seg__opt" type="button" data-sb-mode="studio" aria-current="${!S.sbOn}">${icon("i-play")}Studio</button>` : ""; });
+  }
+  const SB_ST = { open: ["Open", "is-open"], fixed: ["Revised · check it", "is-fixed"], resolved: ["Resolved", "is-resolved"] };
+  function sbThread(list) {
+    if (!list.length) return "";
+    return `<ul class="scrubline-sb__thread">${list.map((c) => { const st = SB_ST[c.status] || SB_ST.open;
+      return `<li class="scrubline-sb__c ${st[1]}${S.sbFocus === c.id ? " is-focus" : ""}" data-sb-cid="${esc(c.id)}"><div class="scrubline-sb__chead"><b>${esc(c.author || "you")}</b>${Number.isInteger(c.n) ? `<span class="t-mono c-3">#${c.n}</span>` : ""}<span class="c-3">${esc(ago(c.created))}</span>${c.marks && c.marks.length ? `<span class="scrubline-sb__drew" title="Drawn on the frame">${icon("i-pin")}${plural(c.marks.length, "mark")}</span>` : ""}<span class="scrubline-sb__st">${esc(st[0])}</span></div>
+        <p>${esc(c.text)}</p>${(c.replies || []).map((r) => `<div class="scrubline-sb__reply${/claude|codex/i.test(r.author || "") ? " is-claude" : ""}"><b>${/claude/i.test(r.author || "") ? icon("i-claude") + "Claude" : esc(r.author || "")}</b> ${esc(r.text)}</div>`).join("")}
+        ${c.status === "fixed" && S.canComment ? `<div class="scrubline-acts"><button class="sl-btn sl-btn--sm" type="button" data-sb-resolve="${esc(c.id)}">${icon("i-check")}Resolve</button><button class="sl-btn sl-btn--sm sl-btn--quiet" type="button" data-sb-reopen="${esc(c.id)}">Still not right</button></div>` : ""}</li>`; }).join("")}</ul>`;
+  }
+  function sbCompose(id, ok) {
+    if (ok || !S.canComment) return "";
+    if (S.sbCompose !== id) return `<button class="sl-btn sl-btn--sm sl-btn--quiet scrubline-sb__add" type="button" data-sb-comment="${esc(id)}">${icon("i-pin")}${id === "*" ? "Comment on the whole storyboard" : "Comment"}</button>`;
+    return `<form class="scrubline-sb__form" data-sb-form="${esc(id)}"><textarea class="sl-input" rows="3" maxlength="4000" placeholder="${id === "*" ? "What should change overall? (pacing, tone, story…)" : "What should change in this frame?"}" required></textarea>
+      <div class="scrubline-acts"><button class="sl-btn sl-btn--sm sl-btn--primary" type="submit"${S.sbBusy ? " disabled" : ""}>Send to Claude</button><button class="sl-btn sl-btn--sm sl-btn--quiet" type="button" data-sb-cancel>Cancel</button><span class="t-caption c-3">⌘/Ctrl + Enter</span></div></form>`;
+  }
+  function renderSb() {
+    const el = $("scrubline-sb"); if (!el) return;
+    if (!S.sbOn) { el.innerHTML = ""; return; }
+    if (!S.sb) {                                                             // no storyboard yet
+      const ask = "Storyboard this video in Scrubline: one still frame per scene, with a caption, for me to review before you build anything.";
+      el.innerHTML = `<div class="scrubline-sb__empty"><span class="t-mono-label c-3">Storyboard</span><h2>No storyboard yet</h2>
+        <p class="t-body-s c-2">A new video starts here: Claude sketches it as still frames with short captions, within a couple of minutes and before anything is animated. You comment on the frames, draw on them, and approve; then Claude builds it in the Studio.</p>
+        <p class="t-body-s c-2">To storyboard this video, ask Claude:</p><code>${esc(ask)}</code>
+        <div class="scrubline-acts"><button class="sl-btn sl-btn--sm" type="button" data-sb-copy="${esc(ask)}">Copy</button><button class="sl-btn sl-btn--sm sl-btn--quiet" type="button" data-sb-mode="studio">${icon("i-play")}Back to the Studio</button></div></div>`;
+      return;
+    }
+    const b = S.sb, ok = sbApproved(), fr = b.frames, total = fr.reduce((a, f) => a + (+f.duration || 0), 0);
+    const w = (b.format && b.format.width) || (S.fmt && S.fmt.width) || 16, h = (b.format && b.format.height) || (S.fmt && S.fmt.height) || 9;
+    const fb = S.sbComments.filter((c) => !(c.request && c.request.type === "storyboard-approve"));
+    const open = fb.filter((c) => c.status === "open").length, fixed = fb.filter((c) => c.status === "fixed").length;
+    const state = ok ? ["Approved", "is-approved", b.status === "approved" ? "Claude is building the video in the Studio, scene by scene. Switch to Studio to watch it come together." : "Approved. Tell Claude in the chat (“storyboard approved”) if it isn't building yet; the video then comes together in the Studio, scene by scene."]
+      : open ? ["Changes requested", "is-changes", `${plural(open, "open comment")}: tell Claude in the chat when you're done, and it revises the storyboard here.`]
+      : fixed ? ["Revised", "is-fixed", `Claude revised the storyboard for ${plural(fixed, "comment")}. Check each frame, resolve what's right, then approve.`]
+      : ["Ready for review", "is-draft", "A quick, still plan of the video: no animation yet. Comment on any frame, or approve it and Claude builds the video in the Studio."];
+    let t = 0;
+    const cards = fr.map((f, i) => { const at = t; t += +f.duration || 0; const th = fb.filter((c) => c.target === "storyboard:" + f.id);
+      const nOpen = th.filter((c) => c.status === "open").length, live = th.filter((c) => c.status !== "resolved" && c.marks && c.marks.length);
+      const foot = th.length ? `${icon("i-pin")}<span>${plural(th.length, "comment")}${nOpen ? ` · <b>${nOpen} open</b>` : ""}</span>` : ok || !S.canComment ? "<span>Open</span>" : `${icon("i-pin")}<span>Comment or draw</span>`;
+      return `<article class="scrubline-sb__card${nOpen ? " has-open" : ""}" data-sb-frame="${esc(f.id)}" data-sb-open="${esc(f.id)}" role="button" tabindex="0" aria-label="${esc(`Frame ${i + 1}: ${f.title || ""}. Open it to comment`)}">
+        <div class="scrubline-sb__thumb" style="aspect-ratio:${w} / ${h}">${f.image ? `<img src="${esc(sbImg(f))}" alt="" loading="lazy" decoding="async">` : `<span class="c-3">No picture</span>`}
+          ${live.length ? `<svg class="scrubline-sb__marks" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">${live.map((c) => marksSvg(c.marks, { label: Number.isInteger(c.n) ? String(c.n) : "" })).join("")}</svg>` : ""}
+          <span class="scrubline-sb__num">${String(i + 1).padStart(2, "0")}</span>${nOpen ? `<span class="scrubline-sb__badge" title="${esc(plural(nOpen, "open comment"))}">${icon("i-pin")}${nOpen}</span>` : ""}</div>
+        <div class="scrubline-sb__meta"><span class="t-mono c-3">${esc(fmtT(at))} – ${esc(fmtT(t))}</span><span class="t-mono c-3">${esc(String(+(+f.duration).toFixed(2)))} s</span></div>
+        <h3 class="scrubline-sb__title">${esc(f.title || "Frame " + (i + 1))}</h3>
+        <p class="scrubline-sb__cap">${esc(f.caption || "")}</p>
+        <span class="scrubline-sb__foot">${foot}</span></article>`; }).join("");
+    const board = fb.filter((c) => c.target === "storyboard:*");
+    const lock = !S.canComment && !ok ? `<p class="t-caption c-3">${icon("i-lock")} ${esc(S.cantWhy || "Sign in to comment on the storyboard or approve it.")}</p>` : "";
+    el.innerHTML = `<header class="scrubline-sb__head">
+        <div class="scrubline-sb__titles"><span class="t-mono-label c-3">Storyboard · v${esc(String(b.version || 1))}</span><h2>${esc(b.title || S.project && S.project.name || "Storyboard")}</h2>
+          <span class="t-caption c-2">${esc(plural(fr.length, "frame"))} · ${esc(fmtT(total))}${b.updated ? " · updated " + esc(ago(b.updated)) : ""}</span></div>
+        <span class="scrubline-sb__state ${state[1]}">${ok ? icon("i-check") : ""}${esc(state[0])}</span>
+        <div class="scrubline-sb__acts">${ok ? `<button class="sl-btn sl-btn--sm sl-btn--primary" type="button" data-sb-mode="studio">${icon("i-play")}Go to Studio</button>`
+          : S.canComment ? `<button class="sl-btn sl-btn--sm sl-btn--primary" type="button" data-sb-approve${S.sbBusy ? " disabled" : ""}>${icon("i-check")}Approve storyboard</button>` : ""}</div>
+      </header>
+      <div class="scrubline-sb__lede"><p class="t-body-s c-2">${esc(state[2])}</p>${lock}
+        ${sbThread(board)}${sbCompose("*", ok)}</div>
+      <div class="scrubline-sb__grid">${cards}</div>`;
+    renderModeSeg();
+    if (S.sbCompose) { const ta = el.querySelector(`[data-sb-form="${CSS.escape(S.sbCompose)}"] textarea`); if (ta && document.activeElement !== ta) ta.focus(); }
+    if (S.sbOpen) refreshSbModal();
+  }
+  // ---- one frame, expanded: the picture large, its caption and thread, a comment box, and tools to draw on the picture
+  // (pen, highlighter, box). The shell is built once per opened frame; live updates refresh the parts around the text box.
+  const sbModal = () => document.querySelector(".scrubline-sbm");
+  const sbCanDraw = () => S.canComment && !sbApproved();
+  function openSbFrame(id) {
+    if (!S.sb || !S.sb.frames.some((f) => f.id === id)) return;
+    S.sbOpen = id; S.sbDraw = []; S.sbText = ""; S.sbFocus = null;
+    sbModal()?.remove();
+    const { w, h } = sbSize(), m = document.createElement("div");
+    m.className = "scrubline-sbm"; m.dataset.sbmBackdrop = "";
+    const tool = (k, ic, label, kb) => `<button class="sl-btn sl-btn--sm sl-btn--quiet" type="button" data-sbm-tool="${k}" title="${label} (${kb})">${icon(ic)}${label}</button>`;
+    m.innerHTML = `<div class="scrubline-sbm__box" role="dialog" aria-modal="true" aria-labelledby="scrubline-sbm-title">
+      <header class="scrubline-sbm__head"><div class="scrubline-sbm__titles"><span class="t-mono-label c-3" data-sbm-where></span><h3 id="scrubline-sbm-title" data-sbm-title></h3></div>
+        <button class="sl-btn sl-btn--sm sl-btn--quiet sl-btn--icon" type="button" data-sbm-nav="-1" aria-label="Previous frame (←)" title="Previous frame (←)">‹</button>
+        <button class="sl-btn sl-btn--sm sl-btn--quiet sl-btn--icon" type="button" data-sbm-nav="1" aria-label="Next frame (→)" title="Next frame (→)">›</button>
+        <button class="sl-btn sl-btn--sm sl-btn--quiet sl-btn--icon" type="button" data-sbm-close aria-label="Close (Esc)" title="Close (Esc)">${icon("i-x")}</button></header>
+      <div class="scrubline-sbm__body">
+        <div class="scrubline-sbm__stage">
+          <div class="scrubline-sbm__tools" data-sbm-tools>${tool("pen", "i-pen", "Pen", "D")}${tool("highlight", "i-marker", "Highlight", "H")}${tool("box", "i-box", "Box", "B")}
+            <span class="scrubline-sbm__sep"></span>${Object.keys(SB_COLORS).map((c) => `<button class="scrubline-sbm__swatch" type="button" data-sbm-color="${c}" style="--c:${SB_COLORS[c]}" aria-label="${c}" title="${title(c)}"></button>`).join("")}
+            <span class="scrubline-sbm__sep"></span><button class="sl-btn sl-btn--sm sl-btn--quiet" type="button" data-sbm-undo title="Undo the last mark (⌘/Ctrl+Z)">Undo</button><button class="sl-btn sl-btn--sm sl-btn--quiet" type="button" data-sbm-clear>Clear</button></div>
+          <div class="scrubline-sbm__pic" style="aspect-ratio:${w} / ${h}; width:min(100%, calc((100vh - 230px) * ${(w / h).toFixed(4)}))"><img data-sbm-img alt="">
+            <svg class="scrubline-sbm__marks" data-sbm-marks viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"></svg>
+            <svg class="scrubline-sbm__draw" data-sbm-draw viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="Draw on the frame"></svg></div>
+          <p class="t-caption c-3" data-sbm-hint></p>
+        </div>
+        <aside class="scrubline-sbm__side">
+          <p class="scrubline-sbm__cap" data-sbm-cap></p><p class="scrubline-sb__notes" data-sbm-notes></p>
+          <div data-sbm-thread></div>
+          <form class="scrubline-sb__form" data-sbm-form><textarea class="sl-input" rows="4" maxlength="4000" placeholder="What should change in this frame? Draw on the picture to point at it."></textarea>
+            <div class="scrubline-acts"><button class="sl-btn sl-btn--sm sl-btn--primary" type="submit">Send to Claude</button><span class="t-caption c-3" data-sbm-count></span></div></form>
+        </aside></div></div>`;
+    root.appendChild(m);
+    const ta = m.querySelector("[data-sbm-form] textarea"); ta.addEventListener("input", () => { S.sbText = ta.value; });
+    sbDrawing(m.querySelector("[data-sbm-draw]"));
+    refreshSbModal();
+    (sbCanDraw() ? ta : m.querySelector("[data-sbm-close]")).focus({ preventScroll: true });
+  }
+  function closeSbFrame(force) {
+    if (!force && (S.sbDraw.length || S.sbText.trim()) && !confirm("Discard your unsent comment and drawing?")) return false;
+    const id = S.sbOpen; S.sbOpen = null; S.sbDraw = []; S.sbText = ""; sbModal()?.remove();
+    const card = id && document.querySelector(`#scrubline-sb [data-sb-open="${CSS.escape(id)}"]`); if (card) card.focus({ preventScroll: true });
+    return true;
+  }
+  function refreshSbModal() {
+    const m = sbModal(), fr = S.sb && S.sb.frames, i = fr ? fr.findIndex((f) => f.id === S.sbOpen) : -1;
+    if (!m) return; if (i < 0) { closeSbFrame(true); return; }
+    const f = fr[i], at = fr.slice(0, i).reduce((a, x) => a + (+x.duration || 0), 0), can = sbCanDraw();
+    const th = S.sbComments.filter((c) => c.target === "storyboard:" + f.id && !(c.request && c.request.type === "storyboard-approve"));
+    m.querySelector("[data-sbm-where]").textContent = `Frame ${String(i + 1).padStart(2, "0")} of ${fr.length} · ${fmtT(at)} – ${fmtT(at + (+f.duration || 0))} · ${+(+f.duration).toFixed(2)} s`;
+    m.querySelector("[data-sbm-title]").textContent = f.title || "Frame " + (i + 1);
+    const img = m.querySelector("[data-sbm-img]"), src = f.image ? sbImg(f) : ""; if (img.getAttribute("src") !== src) img.setAttribute("src", src);
+    m.querySelector("[data-sbm-cap]").textContent = f.caption || "";
+    const nt = m.querySelector("[data-sbm-notes]"); nt.textContent = f.notes || ""; nt.hidden = !f.notes;
+    m.querySelectorAll("[data-sbm-nav]").forEach((b) => { const j = i + +b.dataset.sbmNav; b.disabled = j < 0 || j >= fr.length; });
+    // the comments' marks: all of them, numbered; the one hovered or picked in the thread stands out
+    m.querySelector("[data-sbm-marks]").innerHTML = th.filter((c) => c.status !== "resolved" || c.id === S.sbFocus).filter((c) => c.marks && c.marks.length)
+      .map((c) => marksSvg(c.marks, { label: Number.isInteger(c.n) ? String(c.n) : "", dim: !!S.sbFocus && S.sbFocus !== c.id })).join("");
+    m.querySelector("[data-sbm-thread]").innerHTML = th.length ? sbThread(th) : `<p class="t-caption c-3">No comments on this frame yet.</p>`;
+    m.querySelector("[data-sbm-tools]").hidden = !can; m.querySelector("[data-sbm-form]").hidden = !can;
+    m.querySelector("[data-sbm-draw]").classList.toggle("is-on", can);
+    m.querySelector("[data-sbm-hint]").innerHTML = can ? "Draw on the picture to point at something: it's sent with your comment, numbered like it." : esc(sbApproved() ? "This storyboard is approved." : S.cantWhy || "Sign in to comment on the storyboard.");
+    m.querySelectorAll("[data-sbm-tool]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.sbmTool === S.sbTool)));
+    m.querySelectorAll("[data-sbm-color]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.sbmColor === S.sbColor)));
+    m.querySelector("[data-sbm-form] button[type=submit]").disabled = S.sbBusy;
+    renderSbDraft();
+  }
+  function renderSbDraft() {
+    const m = sbModal(); if (!m) return;
+    m.querySelector("[data-sbm-draw]").innerHTML = marksSvg(S.sbDraw);
+    m.querySelector("[data-sbm-count]").textContent = S.sbDraw.length ? plural(S.sbDraw.length, "mark") + " on the frame" : "⌘/Ctrl + Enter";
+    m.querySelector("[data-sbm-undo]").disabled = m.querySelector("[data-sbm-clear]").disabled = !S.sbDraw.length;
+  }
+  function sbDrawing(svg) {
+    let cur = null;
+    const pt = (e) => { const r = svg.getBoundingClientRect(); return [clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1)]; };
+    svg.addEventListener("pointerdown", (e) => {
+      if (!sbCanDraw() || e.button) return; e.preventDefault(); svg.setPointerCapture(e.pointerId);
+      const p = pt(e); cur = { kind: S.sbTool, color: S.sbColor, pts: S.sbTool === "box" ? [p, p] : [p] }; S.sbDraw.push(cur); renderSbDraft();
+    });
+    svg.addEventListener("pointermove", (e) => {
+      if (!cur) return; const p = pt(e);
+      if (cur.kind === "box") cur.pts[1] = p;
+      else { const l = cur.pts[cur.pts.length - 1]; if (Math.hypot(p[0] - l[0], p[1] - l[1]) < 0.003 || cur.pts.length >= 500) return; cur.pts.push(p); }
+      renderSbDraft();
+    });
+    const end = () => { if (!cur) return;
+      const [a, b] = [cur.pts[0], cur.pts[cur.pts.length - 1]];
+      if (cur.kind === "box" && (Math.abs(a[0] - b[0]) < 0.008 || Math.abs(a[1] - b[1]) < 0.008)) S.sbDraw.pop();     // a click, not a box
+      cur = null; renderSbDraft(); };
+    svg.addEventListener("pointerup", end); svg.addEventListener("pointercancel", end);
+  }
+  async function sbPost(body) {
+    S.sbBusy = true; renderSb();
+    try { await api("comments", { method: "POST", body: JSON.stringify({ t: 0, format: S.fmt ? S.fmt.id : "", scene: null, x: null, y: null, ...body }) }); S.comments = await api("comments"); return true; }
+    catch (e) { toast({ icon: "i-x", title: "Couldn't save", text: e.message }); return false; }
+    finally { S.sbBusy = false; renderSb(); }
+  }
+  document.addEventListener("click", async (e) => {
+    const m = e.target.closest("[data-sb-mode]"); if (m) { e.preventDefault(); setSbMode(m.dataset.sbMode === "sb"); return; }
+    if (!e.target.closest("#scrubline-sb, .scrubline-sbm")) return;
+    const cp = e.target.closest("[data-sb-copy]"); if (cp) { try { await navigator.clipboard.writeText(cp.dataset.sbCopy); toast({ title: "Copied", text: "Paste it to Claude." }); } catch { toast({ icon: "i-x", title: "Couldn't copy", text: cp.dataset.sbCopy }); } return; }
+    const op = e.target.closest("[data-sb-open]"); if (op) { openSbFrame(op.dataset.sbOpen); return; }
+    if (e.target.matches("[data-sbm-backdrop]") || e.target.closest("[data-sbm-close]")) { closeSbFrame(); return; }
+    const nav = e.target.closest("[data-sbm-nav]"); if (nav) { sbNav(+nav.dataset.sbmNav); return; }
+    const tl = e.target.closest("[data-sbm-tool]"); if (tl) { S.sbTool = tl.dataset.sbmTool; refreshSbModal(); return; }
+    const co = e.target.closest("[data-sbm-color]"); if (co) { S.sbColor = co.dataset.sbmColor; refreshSbModal(); return; }
+    if (e.target.closest("[data-sbm-undo]")) { S.sbDraw.pop(); renderSbDraft(); return; }
+    if (e.target.closest("[data-sbm-clear]")) { S.sbDraw = []; renderSbDraft(); return; }
+    const pick = e.target.closest(".scrubline-sbm [data-sb-cid]"); if (pick && !e.target.closest("button")) { S.sbFocus = S.sbFocus === pick.dataset.sbCid ? null : pick.dataset.sbCid; refreshSbModal(); return; }
+    const add = e.target.closest("[data-sb-comment]"); if (add) { S.sbCompose = add.dataset.sbComment; renderSb(); return; }
+    if (e.target.closest("[data-sb-cancel]")) { S.sbCompose = null; renderSb(); return; }
+    const rs = e.target.closest("[data-sb-resolve], [data-sb-reopen]");
+    if (rs) { const id = rs.dataset.sbResolve || rs.dataset.sbReopen;
+      try { await api("comments/" + id, { method: "PATCH", body: JSON.stringify(rs.dataset.sbResolve ? { status: "resolved" } : { status: "open", reply: "Still not right.", author: S.me || "you" }) }); S.comments = await api("comments"); }
+      catch (x) { toast({ icon: "i-x", title: "Couldn't save", text: x.message }); }
+      renderSb(); return; }
+    if (e.target.closest("[data-sb-approve]") && S.sb) {
+      const open = S.sbComments.filter((c) => c.status === "open" && !(c.request && c.request.type === "storyboard-approve")).length;
+      if (open && !confirm(`${plural(open, "comment")} on this storyboard ${open === 1 ? "is" : "are"} still open. Approve it anyway?`)) return;
+      if (await sbPost({ target: "storyboard:*", text: `Approved storyboard v${S.sb.version}.`, request: { type: "storyboard-approve", version: S.sb.version } }))
+        toast({ icon: "i-check", title: "Storyboard approved", text: "Tell Claude in the chat, and it builds the video in the Studio, scene by scene." });
+    }
+  });
+  function sbNav(d) {
+    const fr = S.sb && S.sb.frames, i = fr ? fr.findIndex((f) => f.id === S.sbOpen) : -1, j = i + d;
+    if (i < 0 || j < 0 || j >= fr.length) return;
+    if ((S.sbDraw.length || S.sbText.trim()) && !confirm("Discard your unsent comment and drawing?")) return;
+    openSbFrame(fr[j].id);
+  }
+  document.addEventListener("submit", async (e) => {
+    const mf = e.target.closest("[data-sbm-form]");
+    if (mf) { e.preventDefault(); const id = S.sbOpen; if (!id || !S.sb || S.sbBusy) return;
+      const text = S.sbText.trim() || (S.sbDraw.length ? "See my marks on the frame." : ""); if (!text) { mf.querySelector("textarea").focus(); return; }
+      const i = S.sb.frames.findIndex((x) => x.id === id), at = S.sb.frames.slice(0, Math.max(0, i)).reduce((a, x) => a + (+x.duration || 0), 0);
+      S.sbBusy = true; refreshSbModal();
+      const sent = await sbPost({ t: +at.toFixed(3), target: "storyboard:" + id, text, request: { type: "storyboard", frame: id, version: S.sb.version }, ...(S.sbDraw.length ? { marks: S.sbDraw } : {}) });
+      if (sent && S.sbOpen === id) { S.sbDraw = []; S.sbText = ""; mf.querySelector("textarea").value = ""; }
+      refreshSbModal(); return; }
+    const f = e.target.closest("[data-sb-form]"); if (!f) return; e.preventDefault();
+    const text = f.querySelector("textarea").value.trim(), id = f.dataset.sbForm; if (!text || !S.sb) return;
+    const at = id === "*" ? 0 : S.sb.frames.slice(0, Math.max(0, S.sb.frames.findIndex((x) => x.id === id))).reduce((a, x) => a + (+x.duration || 0), 0);
+    if (await sbPost({ t: +at.toFixed(3), target: "storyboard:" + id, text, request: { type: "storyboard", frame: id, version: S.sb.version } })) { S.sbCompose = null; renderSb(); }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (S.sbOpen && sbModal()) {                                             // the frame modal
+      const typing = e.target.matches && e.target.matches("input, textarea");
+      if (e.key === "Escape") { e.preventDefault(); closeSbFrame(); return; }
+      if (typing) { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sbModal().querySelector("[data-sbm-form]").requestSubmit(); } return; }
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); sbNav(e.key === "ArrowLeft" ? -1 : 1); return; }
+      if ((e.metaKey || e.ctrlKey) && (e.key === "z" || e.key === "Z")) { e.preventDefault(); S.sbDraw.pop(); renderSbDraft(); return; }
+      const k = { d: "pen", h: "highlight", b: "box" }[e.key.toLowerCase()]; if (k && !e.metaKey && !e.ctrlKey && !e.altKey && sbCanDraw()) { S.sbTool = k; refreshSbModal(); }
+      return;
+    }
+    const card = e.target.closest && e.target.closest("[data-sb-open]");
+    if (card && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openSbFrame(card.dataset.sbOpen); return; }
+    const f = e.target.closest && e.target.closest("[data-sb-form]"); if (!f) return;
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); f.requestSubmit(); }
+    if (e.key === "Escape") { S.sbCompose = null; renderSb(); }
+  });
   async function onEvent(ev) {
     if (ev.type === "export") { if (xpanel) xpanel.update(ev.job); if (ev.job && ev.job.state === "ready" && ev.job.by !== "claude" && !(xpanel && xpanel.isOpen())) toast({ icon: "i-download", title: "Export ready", text: ev.job.name, action: "Download", onAction: () => openExport({ sha: ev.job.sha }) }); return; }
     if (ev.type === "reload") { beforeReload("reload"); location.reload(); return; }
@@ -4074,12 +4352,13 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
       if (!ok) { beforeReload("files"); location.reload(); return; }
     }
     if (f.some((p) => p.endsWith(".scrubline/work.json"))) loadWork();
+    if (f.some((p) => p.endsWith(".scrubline/storyboard.json"))) loadSb();
     const fresh = f.includes("overrides.json") ? normOv(await api("overrides")) : null;
     // overrides.json changed: skip our own save coming back (or one still on its way, or a picture gesture in progress), so the field being typed in stays as it is
     if (fresh && S.saveState !== "saving" && !S.gest && stable(fresh) !== stable(S.overrides)) { S.overrides = fresh; hist.top = JSON.stringify(fresh); applyScenes(); applyOverrides(); applyTiming(); renderInspector(); renderTimeline(); repaintAll(); }
     if (f.some((p) => p.endsWith(".scrubline/comments.json"))) {
       const before = new Map(S.comments.map((c) => [c.id, c]));
-      S.comments = await api("comments"); renderComments(); renderTimeline(); renderPins(); loadUndo();
+      S.comments = await api("comments"); renderComments(); renderTimeline(); renderPins(); loadUndo(); renderSb();
       const nowFixed = S.comments.filter((c) => c.status === "fixed" && before.get(c.id) && before.get(c.id).status !== "fixed");
       if (nowFixed.length === 1) { const c = nowFixed[0]; toast({ icon: "i-claude", color: "var(--sl-status-claude)", title: `Claude fixed #${nOf(c)}`, text: ((c.replies || []).at(-1) || {}).text || "", action: "Show", ms: 10000, onAction: () => openThread(c) }); }
       else if (nowFixed.length > 1) toast({ icon: "i-claude", color: "var(--sl-status-claude)", title: `Claude fixed ${nowFixed.length} comments`, text: "Check each one, then resolve it.", action: "Show", onAction: () => { S.filter = "fixed"; renderComments(); showTab("com"); } });
@@ -4093,6 +4372,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (m.event === "details") { $("scrubline-details").hidden ? openDetails() : closeDetails(); }
     if (m.event === "versions") { S.leftTab = "versions"; if (Number.isInteger(m.round)) S.openRound = m.round; renderLeft(); }
     if (m.event === "preview") enterFull();
+    if (m.event === "mode" && (m.mode === "sb" || m.mode === "studio")) setSbMode(m.mode === "sb");
     if (m.event === "draft" && typeof m.nonce === "string") draftStep(m);
     if (m.event === "access") { S.canComment = !!m.comment; S.canEdit = !!m.edit; S.canRestore = !!m.restore; S.cantWhy = typeof m.why === "string" ? m.why.slice(0, 200) : ""; S.me = typeof m.login === "string" ? m.login : S.me;
       S.exportWhy = m.export === false && typeof m.exportWhy === "string" ? m.exportWhy.slice(0, 300) : ""; applyAccess(); }
@@ -4120,6 +4400,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     if (S.playing) pause(); root.classList.remove("is-recording"); exitFull(); if (was && was.muted !== S.muted) toggleMute();
   }
   function applyAccess() {
+    renderSb();
     if (S.leftTab === "versions") renderLeft();
     if (S.git) renderGit(S.git);
     const b = $("scrubline-comment-mode");
@@ -4475,6 +4756,7 @@ window.ScrublineRuntime = window.ScrublineRuntime || (function () {
     let nudgeGroup = null;
     document.addEventListener("keydown", (e) => {
       if (e.target.matches("input, textarea, select")) return;
+      if (S.sbOn) return;                                                    // the Storyboard tab is open: the studio's shortcuts are off
       if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === "z" || e.key === "Z") && S.canEdit && !FRAME_MODE) { e.preventDefault(); return stepHistory(e.shiftKey ? 1 : -1); }
       const it = S.sel && !S.full && !S.commenting ? selItem() : null, canv = it && S.canEdit && editKind(it.el) && !isHidden(it.key) && !isLocked(it.key);
       if (canv && !e.metaKey && !e.ctrlKey && !e.altKey) {

@@ -591,6 +591,7 @@
   }
 
   // ---------------------------------------------------------------- the API the scenes frame may call (nothing else)
+  const showMode = (m) => document.querySelectorAll("#b-mode [data-mode]").forEach((b) => b.setAttribute("aria-current", String(b.dataset.mode === m)));
   const OPS = Object.assign(Object.create(null), {
     hello: async () => ({ owner: OWNER, name: NAME, branch: BRANCH, project: PROJECT, defaultBranch: G.defaultBranch, head: G.head,
       public: !G.private, raw: G.private ? null : RAW, login: G.login, signedIn: !!G.login, github: `https://github.com/${OWNER}/${NAME}`, theme: theme.get(), access: accessNow() }),
@@ -631,11 +632,12 @@
       if (v.kind === "marker") { const mk = { id: rid(), ...M().markerOf({ t: num(v.t, "time", 0, 1e5), format: str(v.format, 60, "format"), label: v.label == null ? "" : str(v.label, 80, "label", { empty: true }), color: v.color }), author: G.login || "you", created: new Date().toISOString() };
         return writeData("comments", (list) => ({ value: [...list, mk], result: mk }), `Scrubline: marker at ${mk.t.toFixed(2)}s`); }   // a marker on the ruler (no number, never a review comment)
       const target = v.target == null ? null : str(v.target, 200, "target");
-      const sound = !!target && target.startsWith("audio:");               // a comment on a sound has no point in the frame
+      const sound = !!target && (target.startsWith("audio:") || M().isStoryboardTarget(target));   // a comment on a sound or a storyboard frame has no point in the frame
       const c = { id: rid(), t: num(v.t, "time", 0, 1e5), format: str(v.format, 60, "format"), scene: v.scene == null ? null : str(v.scene, 120, "scene"),
                   x: sound && v.x == null ? null : num(v.x, "x"), y: sound && v.y == null ? null : num(v.y, "y"), target, text: str(v.text, 4000, "comment"),
                   author: G.login || "you", status: "open", created: new Date().toISOString(), replies: [] };
-      if (v.request != null) { const r = M().cleanRequest(v.request); if (!r) throw err("Bad request to Claude.", 400); c.request = r; }   // a typed request (new scene, captions, …)
+      if (v.request != null) { const r = M().cleanRequest(v.request); if (!r) throw err("Bad request to Claude.", 400); c.request = r; }
+      if (v.marks != null) { const mk = M().cleanMarks(v.marks); if (!mk) throw err("Bad drawing.", 400); if (mk.length) c.marks = mk; }   // drawn over a storyboard frame   // a typed request (new scene, captions, …)
       return writeData("comments", (list) => { const n = { ...c, n: M().nextN(list) }; return { value: [...list, n], result: n }; }, `Scrubline: comment at ${c.t.toFixed(2)}s`);
     },
     "comment.update": async (v) => {
@@ -666,6 +668,7 @@
       if (!canRestore()) throw err(!G.login ? "Sign in with write access to restore a version." : G.readOnly || "Versions can only be restored on a review round (scrubline/…).", 403);
       restoreDialog(sha, label); return { ok: true };
     },
+    mode: async (v) => { if (v.mode !== "sb" && v.mode !== "studio") throw err("Bad mode.", 400); showMode(v.mode); return { ok: true }; },   // the studio's view changed: the bar's toggle follows (no write)
     "export.open": async (v) => {                                         // "Export MP4": only opens the broker's own Export panel (a version and a label to show)
       const sha = v.sha == null ? null : hex(v.sha, "sha"), label = v.label == null ? null : str(v.label, 120, "label");
       openExport({ sha, label }); return { ok: true };
@@ -950,6 +953,7 @@
     $("b-savenow").addEventListener("click", () => { if (openConflicts().length && G.decideLater) return showConflicts(openConflicts()); saveError = null; G.offline = false; flush("now"); });
     $("b-theme").addEventListener("click", theme.toggle);
     $("b-details").addEventListener("click", () => tell({ event: "details" }));
+    $("b-mode").addEventListener("click", (e) => { const b = e.target.closest("[data-mode]"); if (!b) return; showMode(b.dataset.mode); tell({ event: "mode", mode: b.dataset.mode }); });
     $("b-share").addEventListener("click", share);
     $("b-export").addEventListener("click", () => openExport({}));
     $("b-round").addEventListener("click", (e) => { e.stopPropagation(); const m = $("b-round-menu"); m.hidden = !m.hidden; $("b-round").setAttribute("aria-expanded", String(!m.hidden)); });
