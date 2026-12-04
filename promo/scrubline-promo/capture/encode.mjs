@@ -3,13 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import * as L from "./lib.mjs";
 export const CLIPS = [
-  { name: "studio-build", from: "build-0", to: "build-1", duration: 5.0 },
+  { name: "studio-build", from: "build-0", to: "build-1", duration: 4.0 },
   { name: "studio-comment", from: "comment-0", to: "comment-1", duration: 4.0 },
   { name: "studio-versions", from: "versions-0", to: "versions-1", duration: 3.0 },
-  { name: "studio-transform", from: "transform-0", to: "transform-1", duration: 1.5 },
-  { name: "studio-keys", from: "keys-0", to: "keys-1", duration: 2.3 },
-  { name: "studio-copy", from: "copy-0", to: "copy-1", duration: 1.4 },
-  { name: "studio-assets", from: "assets-0", to: "assets-1", duration: 1.3 },
+  { name: "studio-transform", from: "transform-0", to: "transform-1", duration: 2.0 },
+  { name: "studio-keys", from: "keys-0", to: "keys-1", duration: 2.8 },
+  { name: "studio-copy", from: "copy-0", to: "copy-1", duration: 1.9 },
+  { name: "studio-assets", from: "assets-0", to: "assets-1", duration: 1.8 },
 ];
 if (import.meta.url === `file://${process.argv[1]}`) {
   const WORK = path.join(process.env.SCRUBLINE_CAPTURE_TMP || "/tmp", "scrubline-capture");

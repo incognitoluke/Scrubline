@@ -385,10 +385,10 @@
         "capture"
       ],
       "after": [],
-      "state": "working",
+      "state": "done",
       "owner": "claude",
       "started": "2026-12-04T00:13:32.946Z",
-      "finished": null
+      "finished": "2026-12-04T00:13:39.432Z"
     },
     {
       "id": "r3-studio-cam",
@@ -427,5 +427,5 @@
       "finished": null
     }
   ],
-  "updated": "2026-12-04T00:13:35.051Z"
+  "updated": "2026-12-04T00:13:39.432Z"
 }

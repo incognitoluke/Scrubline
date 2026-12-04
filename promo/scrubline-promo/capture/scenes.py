@@ -54,14 +54,10 @@ def scene(cid, segs, pops, shots, dur, enter="dive", tail=None):
     js.append(f'tl.fromTo("#{p}-glow", {{ opacity: 0.5, scale: 0.9 }}, {{ opacity: 1, scale: 1.3, duration: {dur}, ease: "sine.inOut" }}, 0);')
     js.append(f'tl.fromTo("#{p}-floor", {{ backgroundPositionY: "0px" }}, {{ backgroundPositionY: "240px", duration: {dur}, ease: "none" }}, 0);')
     t0, d0, px, py, z, rx, ry, e = shots[0]
-    if enter == "dive":   # the studio opens out of the link: from deep and blurred, tilted hard
-        js.append(f'tl.fromTo("#{p}-cam", {{ ...cam({px}, {py}, {z * 0.3}) }}, {{ ...cam({px}, {py}, {z}), duration: {d0}, ease: "expo.out" }}, 0);')
-        js.append(f'tl.fromTo("#{p}-tilt", {{ rotationX: 48, rotationY: -34, z: -600 }}, {{ rotationX: {rx}, rotationY: {ry}, z: 0, duration: {d0}, ease: "expo.out" }}, 0);')
-        js.append(f'tl.fromTo("#{p}-rig", {{ opacity: 0, filter: "blur(40px)" }}, {{ opacity: 1, filter: "blur(0px)", duration: {d0 * 0.7}, ease: "power3.out" }}, 0);')
-    else:                 # whip in from the side
-        js.append(f'tl.fromTo("#{p}-cam", {{ ...cam({px + 700}, {py}, {z}) }}, {{ ...cam({px}, {py}, {z}), duration: {d0}, ease: "expo.out" }}, 0);')
-        js.append(f'tl.fromTo("#{p}-tilt", {{ rotationX: {rx}, rotationY: {ry - 30}, z: 0 }}, {{ rotationX: {rx}, rotationY: {ry}, z: 0, duration: {d0}, ease: "expo.out" }}, 0);')
-        js.append(f'tl.fromTo("#{p}-rig", {{ opacity: 1, filter: "blur(28px)" }}, {{ opacity: 1, filter: "blur(0px)", duration: {d0 * 0.8}, ease: "power3.out" }}, 0);')
+    # a clean cut in: the camera starts on the wide shot; only the tilt settles, there is no zoom
+    js.append(f'tl.fromTo("#{p}-cam", {{ ...cam({px}, {py}, {z}) }}, {{ ...cam({px}, {py}, {z}), duration: 0.01, ease: "none" }}, 0);')
+    js.append(f'tl.fromTo("#{p}-tilt", {{ rotationX: {rx}, rotationY: {ry + 6} }}, {{ rotationX: {rx}, rotationY: {ry}, duration: {min(0.6, shots[1][0]) if len(shots) > 1 else 0.6}, ease: "power2.out" }}, 0);')
+    js.append(f'tl.fromTo("#{p}-rig", {{ opacity: 0 }}, {{ opacity: 1, duration: 0.12, ease: "none" }}, 0);')
     js.append("S.slice(1).forEach(([t, d, px, py, z, rx, ry, e]) => {")
     js.append(f'  tl.to("#{p}-cam", {{ ...cam(px, py, z), duration: d, ease: e }}, t);')
     js.append(f'  tl.to("#{p}-tilt", {{ rotationX: rx, rotationY: ry, duration: d, ease: e }}, t);')
@@ -77,8 +73,6 @@ def scene(cid, segs, pops, shots, dur, enter="dive", tail=None):
         js.append(f'tl.to("#{p}-shade", {{ opacity: 0, duration: 0.22, ease: "power2.in" }}, {b - 0.22});')
     if tail:
         js.append(tail)
-    # whip out with a motion blur
-    js.append(f'tl.to("#{p}-rig", {{ filter: "blur(26px)", opacity: 0.4, x: -260, duration: 0.2, ease: "power3.in" }}, {dur - 0.2});')
     body = "\n".join("      " + l for l in js)
     return f'''<template>
   <style>{CSS}  </style>
@@ -119,48 +113,48 @@ def _merge(spans):
         else: out.append([a, b])
     return out
 
-W = (800, 450, 0.98)   # wide: the whole studio
+WIDE = (800, 450)
 def shot(t, d, at, z, rx=8, ry=-10, e="power3.inOut"):
     px, py = at
     return [t, d, px, py, z, rx, ry, e]
+def wide(t, d=0.45, rx=8, ry=-10):
+    return shot(t, d, WIDE, 0.92, rx, ry)
 
 C = lambda k: (P[k][0] + P[k][2] / 2, P[k][1] + P[k][3] / 2)
 
+# The camera stays on the wide shot and only zooms in to highlight a feature, then comes back out.
 SCENES = {
-    "03-studio.html": scene("studio", [("build", 0, 5.0)],
-        [("strip", 0, 1.0, 2.9, 140), ("canvas", 0, 3.2, 4.75, 110)],
-        [shot(0, 0.8, (800, 450), 0.92, 14, -16, "expo.out"),
-         shot(0.9, 0.7, C("strip"), 1.55, 10, 10),
-         shot(1.7, 1.2, (C("strip")[0] + 120, C("strip")[1] + 10), 1.7, 6, 14, "sine.inOut"),
-         shot(3.0, 0.6, C("canvas"), 1.45, 4, -12),
-         shot(3.6, 1.2, (C("canvas")[0] - 20, C("canvas")[1]), 1.55, 8, -18, "sine.inOut")], 5.0, enter="dive"),
+    "03-studio.html": scene("studio", [("build", 0, 4.0)],
+        [("strip", 0, 1.05, 2.6, 140)],
+        [shot(0, 0.6, WIDE, 0.92, 10, -12),
+         shot(0.75, 0.45, C("strip"), 1.55, 8, 4),
+         wide(2.55, 0.5, 10, -12)], 4.0),
     "04-comments.html": scene("comments", [("comment", 0, 4.0)],
-        [("composer", 0, 0.8, 1.6, 150), ("card", 0, 1.9, 3.1, 150), ("canvas", 0, 3.15, 3.85, 90)],
-        [shot(0, 0.45, (840, 230), 1.7, 8, -14, "expo.out"),
-         shot(0.55, 0.9, (C("composer")[0] + 20, C("composer")[1]), 1.95, 6, -8, "sine.inOut"),
-         shot(1.65, 0.45, C("card"), 1.9, 8, 16),
-         shot(2.1, 0.95, (C("card")[0] - 20, C("card")[1] + 10), 2.0, 4, 20, "sine.inOut"),
-         shot(3.05, 0.35, C("canvas"), 1.4, 10, -10, "power3.out")], 4.0, enter="whip"),
+        [("composer", 0, 0.8, 1.75, 150), ("card", 0, 2.4, 3.4, 150)],
+        [shot(0, 0.6, WIDE, 0.92, 8, -10),
+         shot(0.45, 0.4, (C("composer")[0] + 20, C("composer")[1]), 1.85, 6, -8),
+         wide(1.75, 0.4, 8, -4),
+         shot(2.15, 0.4, C("card"), 1.85, 6, 12),
+         wide(3.4, 0.45, 8, -8)], 4.0),
     "05-versions.html": scene("versions", [("versions", 0, 3.0)],
-        [("left", 0, 0.3, 1.25, 130), ("dialog", 0, 1.3, 2.05, 170), ("toasts", 0, 2.2, 2.85, 120)],
-        [shot(0, 0.4, (C("left")[0] + 40, 330), 1.7, 6, 22, "expo.out"),
-         shot(0.45, 0.75, (C("left")[0] + 40, 380), 1.8, 4, 26, "sine.inOut"),
-         shot(1.2, 0.35, C("dialog"), 1.75, 10, 0),
-         shot(1.55, 0.55, (C("dialog")[0], C("dialog")[1] - 10), 1.9, 8, -6, "sine.inOut"),
-         shot(2.12, 0.5, (760, 380), 1.2, 12, -16, "power3.out")], 3.0, enter="whip"),
-    "06-refine.html": scene("refine", [("transform", 0, 1.5), ("keys", 1.5, 2.3), ("copy", 3.8, 1.4), ("assets", 5.2, 1.3)],
-        [("canvas", 0, 0.2, 1.45, 120), ("effects", 1, 1.65, 2.75, 130), ("canvas2", 1, 2.85, 3.75, 110),
-         ("text", 2, 4.45, 5.15, 170), ("left", 3, 5.3, 6.35, 140)],
-        [shot(0, 0.35, (700, 250), 1.75, 6, -16, "expo.out"),
-         shot(0.4, 1.0, (720, 240), 1.9, 10, -10, "sine.inOut"),
-         shot(1.45, 0.35, (C("effects")[0], 330), 1.45, 6, 18),
-         shot(1.8, 0.95, (C("effects")[0] - 40, 350), 1.55, 8, 14, "sine.inOut"),
-         shot(2.8, 0.35, (640, 330), 1.6, 10, -14),
-         shot(3.15, 0.6, (660, 320), 1.7, 8, -8, "sine.inOut"),
-         shot(3.8, 0.3, (1180, 250), 1.9, 8, 20),
-         shot(4.1, 1.05, (1150, 260), 2.0, 4, 16, "sine.inOut"),
-         shot(5.2, 0.3, (C("left")[0] + 40, 330), 1.8, 6, 24),
-         shot(5.5, 0.8, (C("left")[0] + 40, 360), 1.9, 4, 28, "sine.inOut")], 6.5, enter="whip"),
+        [("left", 0, 0.55, 1.25, 130), ("dialog", 0, 1.45, 2.05, 170)],
+        [shot(0, 0.6, WIDE, 0.92, 8, 10),
+         shot(0.3, 0.4, (C("left")[0] + 40, 360), 1.75, 4, 22),
+         shot(1.15, 0.35, C("dialog"), 1.8, 8, 0),
+         wide(2.05, 0.45, 10, -8)], 3.0),
+    "06-refine.html": scene("refine", [("transform", 0, 2.0), ("keys", 2.0, 2.8), ("copy", 4.8, 1.9), ("assets", 6.7, 1.8)],
+        [("canvas", 0, 0.5, 1.65, 120), ("effects", 1, 2.65, 3.6, 130), ("canvas2", 1, 3.85, 4.45, 110),
+         ("text", 2, 5.6, 6.35, 170), ("left", 3, 7.05, 8.15, 140)],
+        [shot(0, 0.6, WIDE, 0.92, 8, -10),
+         shot(0.25, 0.4, (720, 245), 1.8, 8, -10),
+         wide(1.6, 0.4, 8, -6),
+         shot(2.3, 0.4, (C("effects")[0] - 40, 350), 1.5, 6, 16),
+         shot(3.55, 0.35, (660, 320), 1.65, 8, -8),
+         wide(4.4, 0.4, 8, -4),
+         shot(5.3, 0.4, (1150, 260), 1.95, 4, 16),
+         wide(6.3, 0.4, 8, 8),
+         shot(6.85, 0.4, (C("left")[0] + 40, 360), 1.8, 4, 24),
+         wide(8.1, 0.4, 8, 10)], 8.5),
 }
 
 if __name__ == "__main__":
