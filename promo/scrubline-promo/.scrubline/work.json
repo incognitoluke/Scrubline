@@ -404,9 +404,9 @@
       "after": [
         "r3-pace"
       ],
-      "state": "queued",
-      "owner": null,
-      "started": null,
+      "state": "working",
+      "owner": "claude",
+      "started": "2026-12-04T00:13:44.505Z",
       "finished": null
     },
     {
@@ -427,5 +427,5 @@
       "finished": "2026-12-04T00:13:42.476Z"
     }
   ],
-  "updated": "2026-12-04T00:13:42.476Z"
+  "updated": "2026-12-04T00:13:44.505Z"
 }
