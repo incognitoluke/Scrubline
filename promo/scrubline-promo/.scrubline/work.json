@@ -522,11 +522,11 @@
         "compositions/02-prompt.html"
       ],
       "after": [],
-      "state": "queued",
-      "owner": null,
-      "started": null,
+      "state": "working",
+      "owner": "claude",
+      "started": "2026-12-04T16:23:28.469Z",
       "finished": null
     }
   ],
-  "updated": "2026-12-04T16:23:26.368Z"
+  "updated": "2026-12-04T16:23:28.469Z"
 }
