@@ -108,10 +108,10 @@
       "after": [
         "skeleton"
       ],
-      "state": "working",
+      "state": "done",
       "owner": "claude",
       "started": "2026-12-04T01:31:36.504Z",
-      "finished": null
+      "finished": "2026-12-04T01:31:44.953Z"
     },
     {
       "id": "sb-outro",
@@ -132,5 +132,5 @@
       "finished": null
     }
   ],
-  "updated": "2026-12-04T01:31:42.918Z"
+  "updated": "2026-12-04T01:31:44.954Z"
 }
