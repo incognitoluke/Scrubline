@@ -1,0 +1,37 @@
+<template>
+  <style>#root { position: absolute; inset: 0; }</style>
+  <div id="root" data-composition-id="copies" data-width="1920" data-height="1080" class="scene">
+
+    <div class="kick">No copies</div>
+    <div class="head">The film never <em>leaves GitHub.</em></div>
+    <div id="cp-repo" style="position:absolute;left:120px;top:330px;width:640px;height:480px;background:#FFFDF8;border:2px solid var(--ink);border-radius:14px;padding:30px 34px">
+      <div class="lbl">GitHub · you/lumen</div>
+      <div style="margin-top:14px;display:inline-block;padding:6px 14px;border:1.5px solid var(--ink);border-radius:999px;font:500 18px var(--font-mono)">⎇ scrubline/lumen-launch</div>
+      <div style="margin-top:26px;font:500 18px/1.2 var(--font-mono);color:var(--muted);letter-spacing:.1em">HISTORY</div>
+      <div id="cp-new" style="margin-top:12px;padding:14px 16px;border-radius:10px;background:#F7E7DA;border:2px solid var(--burgundy);font:500 21px/1.35 var(--font-ui)">
+        <span style="color:var(--burgundy)">● new</span> Orbit headline — fixes comment #1</div>
+      <div style="padding:14px 16px;font:400 21px/1.35 var(--font-ui);border-bottom:1px solid var(--paper-2)">Comment on Orbit · 0:04.70</div>
+      <div style="padding:14px 16px;font:400 21px/1.35 var(--font-ui);border-bottom:1px solid var(--paper-2)">First cut: four scenes</div>
+      <div style="padding:14px 16px;font:400 21px/1.35 var(--font-ui);color:var(--muted)">Lumen: brand, fonts and music</div>
+    </div>
+    <div class="studio" id="cp-studio" style="left:1100px;top:330px;width:700px;height:480px"><div class="bar"><i></i><i></i><i></i><span>scrubline.video</span></div><div class="left"></div><div class="right"></div><div class="tl"></div><div class="film"><div class="film-word">LUMEN</div></div><div class="pin" style="left:420px;top:120px">1</div></div>
+    <svg style="position:absolute;left:760px;top:300px;width:340px;height:560px" viewBox="0 0 340 560">
+      <defs><marker id="cp-ah" markerWidth="12" markerHeight="12" refX="6" refY="6" orient="auto"><path d="M0 0 L12 6 L0 12 Z" fill="#141110"/></marker>
+            <marker id="cp-ah2" markerWidth="12" markerHeight="12" refX="6" refY="6" orient="auto"><path d="M0 0 L12 6 L0 12 Z" fill="#7A2232"/></marker></defs>
+      <path d="M20 120 C 120 30, 220 30, 320 120" fill="none" stroke="#141110" stroke-width="4" marker-end="url(#cp-ah)"/>
+      <path d="M320 420 C 220 520, 120 520, 30 430" fill="none" stroke="#7A2232" stroke-width="4" stroke-dasharray="14 10" marker-end="url(#cp-ah2)"/>
+    </svg>
+    <div class="lbl" style="position:absolute;left:820px;top:280px;width:240px;text-align:center;color:var(--ink)">reads the film</div>
+    <div class="lbl" style="position:absolute;left:790px;top:850px;width:300px;text-align:center;color:var(--burgundy)">writes back a new version</div>
+    <div class="board" id="copies-board"><div class="no">Scene 02 · 3–7 s<b>No copies</b></div><div><div class="on"><i>On screen</i>No copies. The film never leaves GitHub.</div><div class="mo"><i>Motion</i>The studio reads the film from the repo (top arc). A pinned comment is fixed, then travels back as a new commit (bottom arc) and lands at the top of the history.</div></div></div>
+  </div>
+  <script>
+    (() => {
+      // Storyboard still: no motion yet. The motion note in the caption is what this scene will do once it's built.
+      const tl = gsap.timeline({ paused: true });
+      tl.set({}, {}, 4);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["copies"] = tl;
+    })();
+  </script>
+</template>
