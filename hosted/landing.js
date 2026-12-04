@@ -26,11 +26,20 @@
   const CELLS = Array.from({ length: COLS * 2 }, (_, i) => (NOTES.has(i) ? "note" : LIT.has(i) ? "lit" : ""));
   const TL_LABELS = ["00:00", "00:02.40", "00:05.10", "00:07.20", "00:10.20"];   // placed by landing.css (.mm-tl__labels > span:nth-child)
 
+  // the fine print's icons: 28px line drawings in the GitHub icon's stroke, burgundy (landing.css)
+  const FINE_ICONS = {
+    sync: '<path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.7"/><path d="M20 4v4.7h-4.7"/><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15.3"/><path d="M4 20v-4.7h4.7"/>',
+    lock: '<rect x="5" y="10.5" width="14" height="10" rx="1.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/><path d="M12 14.5v2.5"/>',
+    repos: '<path d="M3.5 6.5a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8a1.5 1.5 0 0 1 1.5 1.5v9.5a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M9 14l2.2 2.2L15.5 12"/>',
+    devices: '<rect x="2.5" y="4.5" width="14" height="10" rx="1"/><path d="M6.5 18.5h6M9.5 14.5v4"/><rect x="15.5" y="9" width="6" height="11" rx="1.2"/><path d="M18 17.5h1"/>',
+  };
+  const fineIcon = (k) => `<svg class="mm-fine__ico" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${FINE_ICONS[k]}</svg>`;
+
   const FINE = [
-    { h: "No copies", t: "Scrubline reads the film straight from GitHub and writes comments and edits back as new versions there." },
-    { h: "Your sign-in stays put", t: "It lives in your browser and goes only to GitHub. The film’s own code runs separately and never sees it." },
-    { h: "You pick the repositories", t: "GitHub asks which ones Scrubline may open. Change it any time." },
-    { h: "Any browser", t: "Desktop for editing, a phone for watching and notes. Nothing to install." },
+    { i: "sync", h: "No copies", t: "Scrubline reads the film straight from GitHub and writes comments and edits back as new versions there." },
+    { i: "lock", h: "Your sign-in stays put", t: "It lives in your browser and goes only to GitHub. The film’s own code runs separately and never sees it." },
+    { i: "repos", h: "You pick the repositories", t: "GitHub asks which ones Scrubline may open. Change it any time." },
+    { i: "devices", h: "Any browser", t: "Desktop for editing, a phone for watching and notes. Nothing to install." },
   ];
 
   // Install (README "Quick start"), for Claude Code or Codex: a toggle picks the agent; a step with a command has a copy button.
@@ -135,7 +144,7 @@
     </div>
   </section>
 
-  <section class="mm-wrap mm-fine">${FINE.map((f) => `<div><span class="mm-smallcaps mm-c-burgundy">${f.h}</span><p>${f.t}</p></div>`).join("")}</section>
+  <section class="mm-wrap mm-fine">${FINE.map((f) => `<div>${fineIcon(f.i)}<span class="mm-smallcaps mm-c-burgundy">${f.h}</span><p>${f.t}</p></div>`).join("")}</section>
 
   <footer class="mm-band">
     <div class="mm-wrap mm-foot">

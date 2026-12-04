@@ -296,6 +296,7 @@ body:has(.mm-landing) > .b-bar { display: none; }
 .mm-fine { padding-top:80px; padding-bottom:80px; display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:32px; border-bottom:4px double var(--sl-p-ink-warm); }
 .mm-fine > div { display:grid; gap:8px; align-content:start; min-width:200px; }
 .mm-fine p { font:400 14px/1.6 var(--sl-font-ui); color:#3A3430; margin:0; }
+.mm-fine__ico { display:block; color:var(--sl-p-burgundy-800); margin-bottom:6px; }
 /* footer */
 .mm-foot { display:flex; align-items:center; gap:24px; height:96px; flex-wrap:wrap; }
 .mm-foot__name { font:400 24px/1 var(--sl-font-display); }
