@@ -371,7 +371,61 @@
       "owner": "claude",
       "started": "2026-12-03T23:59:39.813Z",
       "finished": "2026-12-03T23:59:45.467Z"
+    },
+    {
+      "id": "r3-pace",
+      "title": "Slower refine section (8.5 s): new timeline, clip speeds and music hits on the new cuts",
+      "comment_ids": [],
+      "scenes": [],
+      "files": [
+        "index.html",
+        "beats/scrubline-drive.json",
+        "assets/audio/scrubline-drive.mp3",
+        "assets/video",
+        "capture"
+      ],
+      "after": [],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "r3-studio-cam",
+      "title": "Studio scenes: cut in on the wide shot, zoom only to highlight a feature",
+      "comment_ids": [],
+      "scenes": [],
+      "files": [
+        "compositions/03-studio.html",
+        "compositions/04-comments.html",
+        "compositions/05-versions.html",
+        "compositions/06-refine.html"
+      ],
+      "after": [
+        "r3-pace"
+      ],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
+    },
+    {
+      "id": "r3-terminals",
+      "title": "Terminal, export and outro scenes: clean cuts instead of zoom transitions",
+      "comment_ids": [],
+      "scenes": [],
+      "files": [
+        "compositions/01-install.html",
+        "compositions/02-prompt.html",
+        "compositions/07-export.html",
+        "compositions/08-outro.html"
+      ],
+      "after": [],
+      "state": "queued",
+      "owner": null,
+      "started": null,
+      "finished": null
     }
   ],
-  "updated": "2026-12-03T23:59:45.467Z"
+  "updated": "2026-12-04T00:13:30.705Z"
 }
