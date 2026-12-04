@@ -125,7 +125,7 @@
   </section>
 
   <section id="how" class="mm-wrap mm-fig">
-    <div class="mm-fig__head"><h2>The studio, after Claude’s reply.</h2></div>
+    <div class="mm-fig__head"><h2>Get started in a few prompts</h2></div>
     <div class="mm-fig__frame"><video class="mm-fig__video" src="/art/studio-promo.mp4" poster="/art/studio-promo.jpg" width="1920" height="1080" muted loop playsinline preload="metadata" disablepictureinpicture aria-label="The Scrubline studio at work: notes pinned to the frame, the layered timeline, and Claude’s replies alongside."></video></div>
     <div class="mm-install">
       <div class="mm-install__head"><span id="mm-install-h" class="mm-smallcaps mm-c-burgundy">Install in</span>
