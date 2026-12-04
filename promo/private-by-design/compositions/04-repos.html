@@ -1,0 +1,29 @@
+<template>
+  <style>#root { position: absolute; inset: 0; }</style>
+  <div id="root" data-composition-id="repos" data-width="1920" data-height="1080" class="scene">
+
+    <div class="kick">You pick the repositories</div>
+    <div class="head">Change it <em>any time.</em></div>
+    <div id="rp-dialog" style="position:absolute;left:460px;top:300px;width:1000px;height:600px;background:#FFFDF8;border:2px solid var(--ink);border-radius:16px;padding:40px 50px;box-shadow:0 30px 80px rgba(20,17,16,.18)">
+      <div class="lbl">GitHub · Install Scrubline</div>
+      <div style="margin-top:16px;font:600 36px var(--font-ui)">Repository access</div>
+      <div style="margin-top:24px;display:flex;gap:18px;align-items:center;font:400 26px var(--font-ui);color:var(--muted)"><span style="width:26px;height:26px;border-radius:50%;border:2px solid var(--muted)"></span>All repositories</div>
+      <div style="margin-top:16px;display:flex;gap:18px;align-items:center;font:600 26px var(--font-ui)"><span style="width:26px;height:26px;border-radius:50%;border:8px solid var(--burgundy)"></span>Only select repositories</div>
+      <div style="margin:22px 0 0 44px;border:1.5px solid var(--paper-2);border-radius:12px">
+        <div style="display:flex;gap:18px;align-items:center;padding:14px 20px;font:500 24px var(--font-mono);border-bottom:1px solid var(--paper-2);color:var(--ink)"><span style="width:28px;height:28px;border-radius:6px;display:grid;place-items:center;background:var(--burgundy);color:#fff;font:700 20px var(--font-ui)">✓</span>you/lumen</div><div style="display:flex;gap:18px;align-items:center;padding:14px 20px;font:500 24px var(--font-mono);border-bottom:1px solid var(--paper-2);color:var(--ink)"><span style="width:28px;height:28px;border-radius:6px;display:grid;place-items:center;background:var(--burgundy);color:#fff;font:700 20px var(--font-ui)">✓</span>you/launch-film</div><div style="display:flex;gap:18px;align-items:center;padding:14px 20px;font:500 24px var(--font-mono);border-bottom:1px solid var(--paper-2);color:var(--muted)"><span style="width:28px;height:28px;border-radius:6px;display:grid;place-items:center;border:2px solid var(--muted);font:700 20px var(--font-ui)"></span>you/payments-api</div><div style="display:flex;gap:18px;align-items:center;padding:14px 20px;font:500 24px var(--font-mono);border-bottom:1px solid var(--paper-2);color:var(--muted)"><span style="width:28px;height:28px;border-radius:6px;display:grid;place-items:center;border:2px solid var(--muted);font:700 20px var(--font-ui)"></span>you/website</div>
+      </div>
+      <div style="position:absolute;right:50px;bottom:34px;font:500 20px var(--font-mono);color:var(--burgundy)">2 selected</div>
+    </div>
+    <div style="position:absolute;left:640px;top:600px"><svg class="cursor" viewBox="0 0 40 40"><path d="M6 4 L6 32 L14 25 L19 36 L24 34 L19 23 L30 23 Z" fill="#141110" stroke="#F4EDE0" stroke-width="2"/></svg></div>
+    <div class="board" id="repos-board"><div class="no">Scene 04 · 11–14.5 s<b>You pick the repositories</b></div><div><div class="on"><i>On screen</i>You pick the repositories. Change it any time.</div><div class="mo"><i>Motion</i>The cursor ticks two repositories; the others stay unticked. The selection count updates.</div></div></div>
+  </div>
+  <script>
+    (() => {
+      // Storyboard still: no motion yet. The motion note in the caption is what this scene will do once it's built.
+      const tl = gsap.timeline({ paused: true });
+      tl.set({}, {}, 3.5);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["repos"] = tl;
+    })();
+  </script>
+</template>
